@@ -417,6 +417,8 @@ export class PgAnalyticsStore implements AnalyticsStore {
     const client = await this.#pool.connect();
     try {
       await client.query('BEGIN');
+      // A busy day can take longer than the pool's interactive statement timeout; this is background work.
+      await client.query(`SET LOCAL statement_timeout = '15min'`);
       await client.query('DELETE FROM telemetry.analytics_daily WHERE day = $1', [dayStr(start)]);
       const res = await client.query(
         `WITH ev AS (

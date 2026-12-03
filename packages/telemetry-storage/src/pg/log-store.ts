@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { decodeCursor, encodeCursor } from '@moooni/shared';
 import type { NormalizedEvent } from '@moooni/telemetry-schema';
-import type { HistogramBucket, LogQuery, LogRecord, LogStore, Page, TenantScope } from '../types.ts';
+import type { HistogramBucket, LogQuery, LogRecord, LogStore, Page, TailQuery, TenantScope } from '../types.ts';
 
 const MAX_LIMIT = 500;
 
@@ -31,6 +31,30 @@ function where(q: Omit<LogQuery, 'cursor' | 'limit'>, params: unknown[]): string
   if (q.attributes)
     for (const [k, v] of Object.entries(q.attributes)) c.push(`attributes ->> ${p(k)} = ${p(v)}`);
   return c.join(' AND ');
+}
+
+const COLUMNS = `event_id, ts, received_at, severity, application_id, service, environment, release, host_id, container_id,
+  session_id, request_id, trace_id, span_id, message, attributes`;
+
+function toRecord(r: Record<string, unknown>): LogRecord {
+  return {
+    eventId: r.event_id as string,
+    ts: (r.ts as Date).toISOString(),
+    receivedAt: (r.received_at as Date).toISOString(),
+    severity: r.severity as number,
+    applicationId: r.application_id as string | null,
+    service: r.service as string | null,
+    environment: r.environment as string | null,
+    release: r.release as string | null,
+    hostId: r.host_id as string | null,
+    containerId: r.container_id as string | null,
+    sessionId: r.session_id as string | null,
+    requestId: r.request_id as string | null,
+    traceId: r.trace_id as string | null,
+    spanId: r.span_id as string | null,
+    message: r.message as string,
+    attributes: r.attributes as Record<string, unknown>,
+  };
 }
 
 export class PgLogStore implements LogStore {
@@ -99,26 +123,25 @@ export class PgLogStore implements LogStore {
        LIMIT $${params.length}`,
       params,
     );
-    const items: LogRecord[] = rows.slice(0, limit).map((r) => ({
-      eventId: r.event_id,
-      ts: (r.ts as Date).toISOString(),
-      receivedAt: (r.received_at as Date).toISOString(),
-      severity: r.severity,
-      applicationId: r.application_id,
-      service: r.service,
-      environment: r.environment,
-      release: r.release,
-      hostId: r.host_id,
-      containerId: r.container_id,
-      sessionId: r.session_id,
-      requestId: r.request_id,
-      traceId: r.trace_id,
-      spanId: r.span_id,
-      message: r.message,
-      attributes: r.attributes,
-    }));
+    const items: LogRecord[] = rows.slice(0, limit).map(toRecord);
     const last = items[items.length - 1];
     return { items, nextCursor: rows.length > limit && last ? encodeCursor([last.ts, last.eventId]) : null };
+  }
+
+  async tail(q: TailQuery, since: Date, limit: number): Promise<LogRecord[]> {
+    // Arrival order (received_at), so late-timestamped events still show up. Event time is bounded to the last
+    // 15 minutes to keep the scan on the newest partition and index range.
+    const now = Date.now();
+    const params: unknown[] = [];
+    let w = where({ ...q, from: new Date(now - 15 * 60_000), to: new Date(now + 5 * 60_000) }, params);
+    params.push(since);
+    w += ` AND received_at > $${params.length}`;
+    params.push(Math.min(Math.max(limit, 1), MAX_LIMIT));
+    const { rows } = await this.#pool.query(
+      `SELECT ${COLUMNS} FROM telemetry.logs WHERE ${w} ORDER BY received_at, event_id LIMIT $${params.length}`,
+      params,
+    );
+    return rows.map(toRecord);
   }
 
   async histogram(q: Omit<LogQuery, 'cursor' | 'limit'>, buckets: number) {

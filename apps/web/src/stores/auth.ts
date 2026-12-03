@@ -7,10 +7,10 @@ const ORG_KEY = 'moooni-org';
 /** Mirrors shared/rbac.ts so the UI hides actions the server would refuse. */
 const PERMS: Record<OrgRole, string[]> = {
   VIEWER: ['org:read', 'member:read', 'project:read', 'telemetry:read'],
-  OPERATOR: ['org:read', 'member:read', 'project:read', 'telemetry:read', 'incident:manage'],
-  DEVELOPER: ['org:read', 'member:read', 'project:read', 'telemetry:read', 'incident:manage', 'apikey:read', 'alert:manage'],
-  ADMIN: ['org:read', 'member:read', 'project:read', 'telemetry:read', 'incident:manage', 'apikey:read', 'alert:manage', 'org:update', 'member:manage', 'project:manage', 'apikey:manage', 'audit:read'],
-  ORGANIZATION_OWNER: ['org:read', 'member:read', 'project:read', 'telemetry:read', 'incident:manage', 'apikey:read', 'alert:manage', 'org:update', 'member:manage', 'project:manage', 'apikey:manage', 'audit:read', 'org:delete'],
+  OPERATOR: ['org:read', 'member:read', 'project:read', 'telemetry:read', 'incident:manage', 'issue:manage'],
+  DEVELOPER: ['org:read', 'member:read', 'project:read', 'telemetry:read', 'incident:manage', 'issue:manage', 'apikey:read', 'alert:manage'],
+  ADMIN: ['org:read', 'member:read', 'project:read', 'telemetry:read', 'incident:manage', 'issue:manage', 'apikey:read', 'alert:manage', 'org:update', 'member:manage', 'project:manage', 'apikey:manage', 'audit:read'],
+  ORGANIZATION_OWNER: ['org:read', 'member:read', 'project:read', 'telemetry:read', 'incident:manage', 'issue:manage', 'apikey:read', 'alert:manage', 'org:update', 'member:manage', 'project:manage', 'apikey:manage', 'audit:read', 'org:delete'],
 };
 
 export const useAuth = defineStore('auth', () => {

@@ -25,7 +25,7 @@ One permission matrix (`packages/shared/src/rbac.ts`), enforced server-side on e
 | Permission | VIEWER | OPERATOR | DEVELOPER | ADMIN | OWNER |
 |---|:-:|:-:|:-:|:-:|:-:|
 | read org, members, projects, telemetry | ✓ | ✓ | ✓ | ✓ | ✓ |
-| manage incidents | | ✓ | ✓ | ✓ | ✓ |
+| manage incidents; triage error issues (status, assignment, comments) | | ✓ | ✓ | ✓ | ✓ |
 | read API keys, manage alerts | | | ✓ | ✓ | ✓ |
 | manage projects, members, API keys; update org; read audit log | | | | ✓ | ✓ |
 | delete organization | | | | | ✓ |
@@ -49,6 +49,16 @@ Users cannot grant a role above their own; an organization always keeps at least
 - Changing a password signs out all other sessions.
 - Every configuration change is written to the audit log (actor, IP, request id).
 - Secrets stored for integrations use AES-256-GCM with `MOOONI_ENCRYPTION_KEY` (`SecretBox`; used from Phase 5).
+
+## Errors and logs
+- SDKs filter sensitive keys and URL parameters before sending; ingestion scrubs `ERROR` events again
+  (`scrubValue`/`scrubText` in `packages/telemetry-schema/src/errors.ts`): sensitive attribute/tag/breadcrumb keys,
+  sensitive query parameters, `Bearer`/`Basic` credentials, Moooni keys and URL user-info become `[Filtered]`.
+  Request bodies, cookies and auth headers are never captured. Test: `tests/integration/errors.int.test.ts`.
+- `user_id` is an opaque identifier; SDK docs tell users not to send e-mails or names.
+- Log export (`/logs/export`) requires `telemetry:read`, is capped at 100 000 rows and is written to the audit log;
+  CSV cells starting with `= + - @` are prefixed with `'` (formula injection).
+- Live tail (SSE) requires `telemetry:read`, is limited to 100 open streams per API process and closes after 1 hour.
 
 ## Privacy of website visitors
 - No cookies or persistent client identifiers. The browser SDK keeps a per-tab session id in `sessionStorage`.

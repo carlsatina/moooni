@@ -6,10 +6,11 @@
  *   Monitor.init({ endpoint: 'https://monitor.example.com', apiKey: 'mk_pub_…' });
  *   Monitor.track('checkout_completed', { amount: 500 });
  */
-import { Client } from './client';
+import { Client, type CaptureOptions } from './client';
 import type { MonitorConfig, Props, Severity } from './types';
 
 export type { MonitorConfig, OutgoingEvent, Props, Severity } from './types';
+export type { CaptureOptions } from './client';
 
 let client: Client | null = null;
 
@@ -43,6 +44,12 @@ export const Monitor = {
   info: safe((c, message: string, attributes?: Record<string, unknown>) => c.log('INFO', message, attributes), undefined),
   warn: safe((c, message: string, attributes?: Record<string, unknown>) => c.log('WARN', message, attributes), undefined),
   error: safe((c, message: string, attributes?: Record<string, unknown>) => c.log('ERROR', message, attributes), undefined),
+  /** Report an error you caught yourself. */
+  captureException: safe((c, err: unknown, opts?: CaptureOptions) => c.captureException(err, opts), undefined),
+  captureMessage: safe((c, message: string, level?: 'warning' | 'error' | 'fatal') => c.captureMessage(message, level), undefined),
+  addBreadcrumb: safe((c, category: string, message?: string, data?: Record<string, unknown>) => c.addBreadcrumb(category, message, data), undefined),
+  /** Opaque user id for "users affected" counts. Never pass e-mail addresses or names. */
+  setUser: safe((c, id: string | null) => c.setUser(id), undefined),
   setContext: safe((c, key: string, value: Record<string, unknown> | null) => c.setContext(key, value), undefined),
   flush: safe((c) => c.flush(), Promise.resolve()),
   /** Stop automatic instrumentation and hand pending events to sendBeacon. */

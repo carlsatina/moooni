@@ -21,7 +21,17 @@ export interface MonitorConfig {
     analytics?: boolean;
     /** Cookie-free session id (sessionStorage, 30 min inactivity). Default true. */
     sessions?: boolean;
+    /** Uncaught errors and unhandled promise rejections. Default true. */
+    errors?: boolean;
+    /** Report fetch/XHR responses with status ≥ 500 (and network failures) as errors. Default true. */
+    httpErrors?: boolean;
+    /** Failed <script>, <link>, <img> loads. Default true. */
+    resourceErrors?: boolean;
+    /** Record clicks, navigation, requests and console warnings as breadcrumbs. Default true. */
+    breadcrumbs?: boolean;
   };
+  /** Errors whose message matches are not reported (e.g. browser-extension noise). */
+  ignoreErrors?: (string | RegExp)[];
   /** Milliseconds between automatic flushes. Default 5000. */
   flushInterval?: number;
   /** Flush as soon as this many events are queued. Default 20. */
@@ -48,7 +58,7 @@ export interface MonitorConfig {
 export interface OutgoingEvent {
   schema_version: 1;
   event_id: string;
-  event_type: 'PAGE_VIEW' | 'CUSTOM_EVENT' | 'LOG';
+  event_type: 'PAGE_VIEW' | 'CUSTOM_EVENT' | 'LOG' | 'ERROR';
   timestamp: string;
   severity?: Severity;
   application_id?: string;

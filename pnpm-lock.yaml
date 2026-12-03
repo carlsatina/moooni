@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@arshii/monitor-node':
+        specifier: workspace:*
+        version: link:packages/sdk-node
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
@@ -300,6 +303,8 @@ importers:
       typescript:
         specifier: ~6.0.3
         version: 6.0.3
+
+  packages/sdk-node: {}
 
   packages/shared:
     dependencies:

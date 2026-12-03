@@ -15,12 +15,13 @@ export const PERMISSIONS = [
   'telemetry:read',
   'audit:read',
   'incident:manage',
+  'issue:manage',
   'alert:manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
 const VIEWER: Permission[] = ['org:read', 'member:read', 'project:read', 'telemetry:read'];
-const OPERATOR: Permission[] = [...VIEWER, 'incident:manage'];
+const OPERATOR: Permission[] = [...VIEWER, 'incident:manage', 'issue:manage'];
 const DEVELOPER: Permission[] = [...OPERATOR, 'apikey:read', 'alert:manage'];
 const ADMIN: Permission[] = [
   ...DEVELOPER,

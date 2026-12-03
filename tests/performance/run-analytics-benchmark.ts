@@ -14,7 +14,7 @@ import pg from 'pg';
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { PgQueue } from '@moooni/queue';
-import { PgAnalyticsStore, PgLogStore, PgPlatformMetricsStore, createPgPool } from '@moooni/telemetry-storage';
+import { PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, createPgPool } from '@moooni/telemetry-storage';
 import { buildApp } from '@moooni/api';
 import { runAllMigrations } from '../../apps/worker/src/migrate.ts';
 
@@ -36,10 +36,12 @@ await runAllMigrations(url);
 
 const config = loadConfig({ DATABASE_URL: url, NODE_ENV: 'production', MOOONI_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'), LOG_LEVEL: 'warn', COOKIE_SECURE: 'false' });
 const pool = createPgPool(url, 10);
+// Bulk generation and ANALYZE are setup, not measured: no statement timeout.
+const setupPool = new pg.Pool({ connectionString: url, max: 2 });
 const prisma = createPrisma({ url });
 const analytics = new PgAnalyticsStore(pool);
 const app = await buildApp(
-  { config, prisma, pool, logger: createLogger('bench', 'warn'), logs: new PgLogStore(pool), analytics, platformMetrics: new PgPlatformMetricsStore(pool), queue: new PgQueue(pool, { maxPendingEvents: 1000 }) },
+  { config, prisma, pool, logger: createLogger('bench', 'warn'), logs: new PgLogStore(pool), analytics, issues: new PgIssueStore(pool), platformMetrics: new PgPlatformMetricsStore(pool), queue: new PgQueue(pool, { maxPendingEvents: 1000 }) },
   { docs: false },
 );
 await app.ready();
@@ -58,14 +60,14 @@ log(`creating ${DAYS + 1} daily partitions`);
 for (let d = -DAYS; d <= 1; d++) {
   const s = new Date(today + d * DAY);
   const name = s.toISOString().slice(0, 10).replaceAll('-', '');
-  await pool.query(`CREATE TABLE IF NOT EXISTS telemetry.analytics_events_${name} PARTITION OF telemetry.analytics_events FOR VALUES FROM ('${s.toISOString()}') TO ('${new Date(s.getTime() + DAY).toISOString()}')`);
+  await setupPool.query(`CREATE TABLE IF NOT EXISTS telemetry.analytics_events_${name} PARTITION OF telemetry.analytics_events FOR VALUES FROM ('${s.toISOString()}') TO ('${new Date(s.getTime() + DAY).toISOString()}')`);
 }
 const perDay = Math.ceil(total / DAYS);
 const genStart = performance.now();
 for (let d = DAYS; d >= 1; d--) {
   const dayStart = new Date(today - d * DAY + 3_600_000); // leave the current day nearly empty, like early morning
   // Session s has 3 page views (≈ 3 min apart); visitors repeat ~1.3 sessions/day.
-  await pool.query(
+  await setupPool.query(
     `INSERT INTO telemetry.analytics_events (organization_id, project_id, application_id, event_id, ts, received_at, event_type,
        session_id, visitor_hash, environment, path, title, event_name, referrer_domain, utm_source, utm_medium, utm_campaign,
        utm_term, utm_content, country, browser, os, device, screen, language, properties)
@@ -87,14 +89,14 @@ for (let d = DAYS; d >= 1; d--) {
   );
   if (d % 10 === 0) log(`generated day -${d}`);
 }
-await pool.query('ANALYZE telemetry.analytics_events');
+await setupPool.query('ANALYZE telemetry.analytics_events');
 const { rows: [{ n: rawCount }] } = await pool.query(`SELECT count(*)::bigint n FROM telemetry.analytics_events`);
 const genSec = (performance.now() - genStart) / 1000;
 log(`generated ${rawCount} page views in ${genSec.toFixed(0)} s`);
 
 const rollStart = performance.now();
 for (let d = DAYS; d >= 1; d--) await analytics.rollupDay(new Date(today - d * DAY));
-await pool.query('ANALYZE telemetry.analytics_daily');
+await setupPool.query('ANALYZE telemetry.analytics_daily');
 const rollSec = (performance.now() - rollStart) / 1000;
 log(`rollups for ${DAYS} days in ${rollSec.toFixed(0)} s (${(rollSec / DAYS).toFixed(2)} s/day)`);
 
@@ -184,3 +186,4 @@ log(`report: ${file} — ${pass ? 'PASS' : 'FAIL'}`);
 await app.close();
 await prisma.$disconnect();
 await pool.end();
+await setupPool.end();

@@ -14,3 +14,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0007 | pnpm workspaces without Turborepo | Accepted |
 | 0008 | Run backend TypeScript natively on Node | Accepted |
 | 0009 | Analytics storage: raw events + daily rollups, read as a hybrid | Accepted |
+| 0010 | Error issues: grouping, storage and workflow | Accepted |

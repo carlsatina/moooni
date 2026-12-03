@@ -55,10 +55,14 @@ export interface HistogramBucket {
   counts: Record<number, number>;
 }
 
+export type TailQuery = Omit<LogQuery, 'cursor' | 'limit' | 'from' | 'to'>;
+
 export interface LogStore {
   /** Idempotent bulk insert (duplicates by event id are ignored). Returns rows actually inserted. */
   insert(events: NormalizedEvent[]): Promise<number>;
   query(q: LogQuery): Promise<Page<LogRecord>>;
+  /** Live tail: events received after `since` (arrival order, oldest first). Callers de-duplicate by event id. */
+  tail(q: TailQuery, since: Date, limit: number): Promise<LogRecord[]>;
   histogram(
     q: Omit<LogQuery, 'cursor' | 'limit'>,
     buckets: number,

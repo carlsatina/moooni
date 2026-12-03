@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { PgQueue } from '@moooni/queue';
-import { PgAnalyticsStore, PgLogStore, PgPlatformMetricsStore, createPgPool } from '@moooni/telemetry-storage';
+import { PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, createPgPool } from '@moooni/telemetry-storage';
 import { buildApp } from '@moooni/api';
 
 const config = loadConfig({ DATABASE_URL: 'postgresql://unused/unused', NODE_ENV: 'development' });
@@ -16,6 +16,7 @@ const app = await buildApp({
   logger: createLogger('openapi', 'silent'),
   logs: new PgLogStore(pool),
   analytics: new PgAnalyticsStore(pool),
+  issues: new PgIssueStore(pool),
   platformMetrics: new PgPlatformMetricsStore(pool),
   queue: new PgQueue(pool, { maxPendingEvents: 1 }),
 });

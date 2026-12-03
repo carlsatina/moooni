@@ -2,6 +2,10 @@ import { Compile } from 'typebox/compile';
 import {
   CustomEventDataSchema,
   EnvelopeSchema,
+  ErrorDataSchema,
+  scrubText,
+  scrubValue,
+  type ErrorData,
   PageViewDataSchema,
   LIMITS,
   LogDataSchema,
@@ -18,6 +22,7 @@ import { uuidv7 } from '@moooni/shared';
 const envelopeValidator = Compile(EnvelopeSchema);
 const dataValidators: Partial<Record<EventType, ReturnType<typeof Compile>>> = {
   LOG: Compile(LogDataSchema),
+  ERROR: Compile(ErrorDataSchema),
   PAGE_VIEW: Compile(PageViewDataSchema),
   CUSTOM_EVENT: Compile(CustomEventDataSchema),
 };
@@ -91,6 +96,8 @@ export function normalizeEvent(raw: unknown, ctx: NormalizeContext): NormalizeRe
       message: d.message.slice(0, LIMITS.maxMessageLength),
       ...(d.logger ? { logger: d.logger } : {}),
     };
+  } else if (e.event_type === 'ERROR') {
+    normalizedData = scrubError(data as ErrorData) as unknown as Record<string, unknown>;
   } else if (e.event_type === 'PAGE_VIEW' || e.event_type === 'CUSTOM_EVENT') {
     if (!ctx.analytics) return { ok: false, reason: 'analytics_context_missing' };
     const r = enrichAnalytics(
@@ -129,4 +136,40 @@ export function normalizeEvent(raw: unknown, ctx: NormalizeContext): NormalizeRe
       data: normalizedData,
     },
   };
+}
+
+/**
+ * Server-side scrubbing for ERROR payloads: secrets in messages, URLs, breadcrumbs and tags are filtered
+ * whatever the SDK did. Only known fields are kept.
+ */
+export function scrubError(d: ErrorData): ErrorData {
+  const out: ErrorData = {
+    exceptions: d.exceptions.map((x) => ({
+      ...x,
+      ...(x.value !== undefined ? { value: scrubText(x.value) } : {}),
+      ...(x.stacktrace
+        ? {
+            stacktrace: {
+              frames: x.stacktrace.frames.map((f) => ({
+                ...f,
+                ...(f.filename ? { filename: scrubText(f.filename) } : {}),
+                ...(f.abs_path ? { abs_path: scrubText(f.abs_path) } : {}),
+              })),
+            },
+          }
+        : {}),
+    })),
+  };
+  if (d.fingerprint) out.fingerprint = d.fingerprint;
+  if (d.level) out.level = d.level;
+  if (d.user_id) out.user_id = d.user_id;
+  if (d.request) out.request = { ...d.request, ...(d.request.url ? { url: scrubText(d.request.url) } : {}) };
+  if (d.tags) out.tags = scrubValue('', d.tags) as Record<string, unknown>;
+  if (d.breadcrumbs)
+    out.breadcrumbs = d.breadcrumbs.map((b) => ({
+      ...b,
+      ...(b.message ? { message: scrubText(b.message) } : {}),
+      ...(b.data ? { data: scrubValue('', b.data) as Record<string, unknown> } : {}),
+    }));
+  return out;
 }

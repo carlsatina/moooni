@@ -2,11 +2,13 @@ import type { Logger } from '@moooni/shared';
 import type { QueueJob, TelemetryQueue } from '@moooni/queue';
 import type { AnalyticsStore, LogStore, MetricsBuffer } from '@moooni/telemetry-storage';
 import type { EventType, NormalizedEvent } from '@moooni/telemetry-schema';
+import type { ErrorProcessor } from './errors/processor.ts';
 
 export interface TelemetryWorkerDeps {
   queue: TelemetryQueue;
   logs: LogStore;
   analytics: AnalyticsStore;
+  errors: ErrorProcessor;
   metrics: MetricsBuffer;
   logger: Logger;
   batchJobs: number;
@@ -16,7 +18,7 @@ export interface TelemetryWorkerDeps {
 }
 
 /** Event types that have a storage sink in the current phase. Ingestion only accepts these. */
-export const SUPPORTED_EVENT_TYPES: ReadonlySet<EventType> = new Set<EventType>(['LOG', 'PAGE_VIEW', 'CUSTOM_EVENT']);
+export const SUPPORTED_EVENT_TYPES: ReadonlySet<EventType> = new Set<EventType>(['LOG', 'ERROR', 'PAGE_VIEW', 'CUSTOM_EVENT']);
 
 /**
  * Drains the ingest queue into telemetry storage. Bulk-writes all events from a lease in one
@@ -121,6 +123,14 @@ export class TelemetryWorker {
           const inserted = await this.#d.logs.insert(list);
           this.#d.metrics.inc('worker.events.written', inserted);
           this.#d.metrics.inc('worker.events.duplicate', list.length - inserted);
+          break;
+        }
+        case 'ERROR': {
+          const r = await this.#d.errors.process(list);
+          this.#d.metrics.inc('worker.events.written', r.stored);
+          this.#d.metrics.inc('worker.events.duplicate', list.length - r.stored);
+          this.#d.metrics.inc('worker.issues.new', r.newIssues.length);
+          this.#d.metrics.inc('worker.issues.regressed', r.regressed.length);
           break;
         }
         default:

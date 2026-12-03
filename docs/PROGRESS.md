@@ -5,8 +5,8 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 **Legend:** `[ ]` not started · `[~]` in progress · `[x]` done (implemented **and** tested) · `[!]` blocked
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
-**Current phase:** Phase 2 — Website analytics (implemented; 10 M-pageview dashboard benchmark pending). Phase 1 complete.
-**Next up:** Phase 3 — Error monitoring & centralized logging (start with browser error capture in `packages/sdk-browser`, then `packages/sdk-node`).
+**Current phase:** Phase 3 — Error monitoring & centralized logging (SDKs, issues, logs features done; source maps + acceptance benchmark remaining). Phase 1 complete; Phase 2 complete except its 10 M benchmark report (running).
+**Next up:** Phase 3 source maps (upload API + CLI, storage, symbolication behind `Symbolicator` in `apps/worker/src/errors/processor.ts`), then the Phase 3 acceptance benchmark (10 000× same error → 1 issue; log search over 50 M rows < 500 ms).
 
 ---
 
@@ -91,16 +91,16 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [~] Acceptance tests & benchmark — 2026-12-04: deterministic fixture test (`tests/integration/analytics.int.test.ts`, 4 tests) and real-browser e2e (`tests/e2e/web-analytics.spec.ts`) pass; 10 M-pageview dashboard benchmark (`pnpm bench:analytics`) running
 
 ## Phase 3 — Error monitoring & centralized logging
-- [ ] Browser error capture (errors, rejections, resource errors, failed HTTP, breadcrumbs)
-- [ ] Node SDK (init, Express/Fastify middleware, AsyncLocalStorage, process metrics, pino integration)
-- [ ] Fingerprinting + issue grouping + overrides
-- [ ] Issue workflow (states, assignment, comments, regression detection)
-- [ ] Source map upload (API + CLI), storage (local/S3), symbolication
-- [ ] Errors UI (issue list, detail, stack trace, breakdowns, related logs/traces)
-- [ ] Log search (filters, full-text, trace/request lookup, cursor pagination)
-- [ ] Live tail (SSE), saved queries, export
-- [ ] Sensitive-data scrubbing tests
-- [ ] Acceptance tests & benchmark
+- [x] Browser error capture (errors, rejections, resource errors, failed HTTP, breadcrumbs) — 2026-12-04: `packages/sdk-browser/src/errors.ts` + client instrumentation (window error incl. resource errors, `unhandledrejection`, fetch/XHR 5xx, click/console/navigation/http breadcrumbs, `captureException`/`captureMessage`/`setUser`, `ignoreErrors`, 1 s dedup); 8 tests in `test/errors.test.ts`; bundle 6.4 KB gzip
+- [~] Node SDK (init, Express/Fastify middleware, AsyncLocalStorage, process metrics, pino integration) — 2026-12-04: `packages/sdk-node` (`@arshii/monitor-node`): errors with source context + causes, logs, AsyncLocalStorage request scope (W3C `traceparent`, `x-request-id`), Express + Fastify integrations, pino stream, uncaught/unhandled handlers that keep Node's exit behaviour, gzip batching with backoff/`Retry-After`; 6 unit tests + end-to-end test against real ingestion (`tests/integration/logs-advanced.int.test.ts`). **Missing: process metrics** (moves with the metrics pipeline, Phase 4)
+- [x] Fingerprinting + issue grouping + overrides — 2026-12-04: ADR 0010; `apps/worker/src/errors/fingerprint.ts` (type + in-app frames, message fallback, custom `fingerprint` with `{{default}}`); 5 unit tests; 1 000 occurrences → 1 issue integration test
+- [x] Issue workflow (states, assignment, comments, regression detection) — 2026-12-04: `telemetry.issues` / `issue_activity`; resolve/ignore/reopen, assignee must be an org member, comments, regression only for events newer than `resolved_at`; permission `issue:manage` (OPERATOR+); audit `issue.updated`; integration test
+- [ ] Source map upload (API + CLI), storage (local/S3), symbolication — `Symbolicator` hook exists in the worker (currently `noSymbolication`)
+- [x] Errors UI (issue list, detail, stack trace, breakdowns, related logs/traces) — 2026-12-04: `/issues` (filters in URL, sparklines, infinite list) and `/issues/:id` (stats, 14-day chart, event navigation, stack trace with context, breadcrumbs, tags, release/environment breakdowns, activity + comments, trace link to related logs); e2e `tests/e2e/triage-and-tail.spec.ts`. Trace view itself arrives with APM (Phase 6)
+- [x] Log search (filters, full-text, trace/request lookup, cursor pagination) — 2026-12-03 (Phase 1): `/logs` explorer; covered by `pipeline.int.test.ts` + onboarding e2e
+- [x] Live tail (SSE), saved queries, export — 2026-12-04: `GET /projects/:id/logs/stream` (SSE, arrival order with 30 s look-back so late-stored events are delivered, heartbeat, 1 h cap, 100 streams/process), `GET /projects/:id/logs/export` (NDJSON/CSV, 100 k rows, formula-injection-safe CSV, audited), saved queries (private or shared; author or project manager deletes); Logs page UI; integration + e2e tests
+- [x] Sensitive-data scrubbing tests — 2026-12-04: server-side `scrubValue`/`scrubText` (keys, URL query params, Bearer/Basic, `mk_*` keys, URL user-info) + SDK-side scrubbing; integration test asserts no secret reaches storage
+- [~] Acceptance tests & benchmark — 2026-12-04: grouping (1 000×), idempotency, workflow, scrubbing, live tail, export, Node SDK end-to-end all tested; **pending**: 10 000× grouping run, source-map fixtures, 50 M-row log search benchmark
 
 ## Phase 4 — Infrastructure monitoring
 - [ ] Go agent: config, collectors (CPU, load, temp, mem, swap, disk, IO, net, uptime, sysinfo, processes)
@@ -187,6 +187,12 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - Analytics: events arriving > 2 days late are missing from rollups until the worker restarts (it recomputes 4 days on start).
 - `excludedIps` and journeys have no dashboard UI yet (API only). No GeoIP test fixture.
 - The SDK's offline buffer persists at most 100 events and only when `sendBeacon` fails on page hide.
+- Errors: dedup by event id assumes the client sends `timestamp` (both SDKs do); a retried event without one gets the receive time and is stored again.
+- Errors: no source-map symbolication yet; minified browser stacks group less precisely.
+- Live tail polls the database once per second per open stream (max 100 per API process); it needs `LISTEN/NOTIFY` or Redis fan-out for many viewers.
+- Export is capped at 100 000 rows per request; larger exports need an async job.
+- Node SDK: no process/runtime metrics yet; source context is read synchronously from disk (cached, ≤1 MiB files) on capture.
+- Web: in full-page screenshots the sidebar ends at viewport height (cosmetic).
 - Chrome Local Network Access: a public website reporting to a Moooni instance on a private address may be blocked by the browser; ingestion answers PNA preflights, but newer Chrome versions also prompt the user. Host Moooni on a public address for public sites.
 
 ## Change log
@@ -196,3 +202,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-03 | Phase 1 backend: monorepo, schema/migrations, auth/RBAC/audit, management API, ingestion, PG queue, worker, log storage, self-metrics, 41 tests |
 | 2026-12-03 | Phase 1 complete: Vue dashboard, typed API client, Dockerfile + compose, CI, protocol/security/self-hosting docs, Playwright e2e, 10-minute ingestion benchmark PASS |
 | 2026-12-04 | Phase 2: browser SDK, analytics ingestion enrichment (visitor hash, UA, bots, GeoIP, internal IPs), analytics storage + rollups (ADR 0009), analytics API, goals, funnels, dashboard page, project/org deletion purges analytics; SQL-migration bookkeeping moved to schema `moooni_meta` |
+| 2026-12-04 | Phase 3: error ingestion (`/ingest/errors`, scrubbing), fingerprinting + issues (ADR 0010), issue API/workflow, Issues UI, browser error capture, Node SDK (`@arshii/monitor-node`), live tail (SSE), log export, saved queries; analytics rollups get a 15 min statement timeout; Phase 2 3 M-pageview benchmark PASS |

@@ -23,6 +23,7 @@
     "bench:analytics": "node tests/performance/run-analytics-benchmark.ts"
   },
   "devDependencies": {
+    "@arshii/monitor-node": "workspace:*",
     "@eslint/js": "^10.0.1",
     "@moooni/api": "workspace:*",
     "@moooni/database": "workspace:*",

@@ -1,0 +1,209 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
+import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, EyeOff, RotateCcw } from '@lucide/vue';
+import { api, errorMessage, unwrap, type IssueStatus } from '@/lib/api';
+import { useAuth } from '@/stores/auth';
+import { formatDateTime, formatNumber, timeAgo } from '@/lib/format';
+import ErrorState from '@/components/app/ErrorState.vue';
+import EChart from '@/components/app/EChart.vue';
+import StackTrace from '@/components/app/StackTrace.vue';
+import CopyButton from '@/components/app/CopyButton.vue';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Textarea } from '@/components/ui/textarea';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+
+const props = defineProps<{ issueId: string }>();
+const auth = useAuth();
+const qc = useQueryClient();
+const canManage = computed(() => auth.can('issue:manage'));
+const orgId = auth.currentOrg!.id;
+
+const issue = useQuery({
+  queryKey: ['issue', () => props.issueId],
+  queryFn: () => unwrap(api.GET('/api/v1/issues/{issueId}', { params: { path: { issueId: props.issueId } } })),
+});
+const eventsCursor = ref<string | undefined>(undefined);
+const cursorStack = ref<(string | undefined)[]>([]);
+const events = useQuery({
+  queryKey: ['issue-events', () => props.issueId, eventsCursor],
+  queryFn: () =>
+    unwrap(api.GET('/api/v1/issues/{issueId}/events', { params: { path: { issueId: props.issueId }, query: { limit: 1, ...(eventsCursor.value ? { cursor: eventsCursor.value } : {}) } } })),
+  placeholderData: (p) => p,
+});
+const event = computed(() => events.data.value?.data[0]);
+function older() {
+  cursorStack.value.push(eventsCursor.value);
+  eventsCursor.value = events.data.value?.nextCursor ?? undefined;
+}
+function newer() {
+  eventsCursor.value = cursorStack.value.pop();
+}
+const activity = useQuery({
+  queryKey: ['issue-activity', () => props.issueId],
+  queryFn: () => unwrap(api.GET('/api/v1/issues/{issueId}/activity', { params: { path: { issueId: props.issueId } } })),
+});
+const members = useQuery({
+  queryKey: ['members', orgId],
+  queryFn: () => unwrap(api.GET('/api/v1/organizations/{orgId}/members', { params: { path: { orgId } } })),
+  enabled: canManage,
+});
+
+const actionError = ref('');
+const patch = useMutation({
+  mutationFn: (body: { status?: IssueStatus; assigneeId?: string | null }) =>
+    unwrap(api.PATCH('/api/v1/issues/{issueId}', { params: { path: { issueId: props.issueId } }, body })),
+  onSuccess: () => {
+    actionError.value = '';
+    qc.invalidateQueries({ queryKey: ['issue'] });
+    qc.invalidateQueries({ queryKey: ['issue-activity'] });
+    qc.invalidateQueries({ queryKey: ['issues'] });
+  },
+  onError: (e) => (actionError.value = errorMessage(e)),
+});
+const assignee = ref('none');
+watch(() => issue.data.value?.data.assignee?.id, (id) => (assignee.value = id ?? 'none'), { immediate: true });
+function onAssign(v: unknown) {
+  const id = String(v);
+  if (id !== (issue.data.value?.data.assignee?.id ?? 'none')) patch.mutate({ assigneeId: id === 'none' ? null : id });
+}
+
+const comment = ref('');
+const addComment = useMutation({
+  mutationFn: () => unwrap(api.POST('/api/v1/issues/{issueId}/comments', { params: { path: { issueId: props.issueId } }, body: { text: comment.value } })),
+  onSuccess: () => {
+    comment.value = '';
+    qc.invalidateQueries({ queryKey: ['issue-activity'] });
+  },
+  onError: (e) => (actionError.value = errorMessage(e)),
+});
+
+const chart = computed(() => ({
+  tooltip: { trigger: 'axis', valueFormatter: (v: number) => formatNumber(v) },
+  series: [{ name: 'Events', type: 'bar', barMaxWidth: 6, itemStyle: { color: '#ef4444' }, data: (issue.data.value?.stats.series ?? []).map((p) => [p.ts, p.count]) }],
+  xAxis: { type: 'time', min: Date.now() - 14 * 86_400_000, max: Date.now() },
+}));
+
+interface Crumb { timestamp?: string; category?: string; level?: string; message?: string; data?: Record<string, unknown> }
+const data = computed(() => (event.value?.data ?? {}) as { exceptions?: never[]; breadcrumbs?: Crumb[]; request?: Record<string, unknown>; tags?: Record<string, unknown>; user_id?: string });
+const context = computed(() => {
+  const e = event.value;
+  if (!e) return [];
+  return ([
+    ['Time', formatDateTime(e.ts)], ['Environment', e.environment], ['Release', e.release], ['Service', e.service], ['Host', e.hostId],
+    ['User', e.userId], ['Session', e.sessionId], ['Request', e.requestId], ['Span', e.spanId], ['Event ID', e.eventId],
+  ] as [string, string | null][]).filter(([, v]) => v);
+});
+const statusLabel: Record<string, string> = { first_seen: 'First seen', regressed: 'Regressed', status: 'Status changed', assigned: 'Assigned', comment: 'Comment' };
+</script>
+
+<template>
+  <RouterLink to="/issues" class="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft class="size-4" /> Issues</RouterLink>
+  <ErrorState v-if="issue.error.value" :error="issue.error.value" />
+  <Skeleton v-else-if="issue.isPending.value" class="h-24 w-full" />
+  <template v-else-if="issue.data.value">
+    <div class="mb-4 flex flex-wrap items-start gap-4">
+      <div class="min-w-0 flex-1">
+        <h1 class="break-words text-xl font-semibold">{{ issue.data.value.data.title }}</h1>
+        <p v-if="issue.data.value.data.culprit" class="mt-1 font-mono text-sm text-muted-foreground">{{ issue.data.value.data.culprit }}</p>
+        <div class="mt-2 flex flex-wrap gap-2 text-xs">
+          <span class="rounded bg-muted px-2 py-0.5 capitalize">{{ issue.data.value.data.status }}</span>
+          <span v-if="issue.data.value.data.regressedAt && issue.data.value.data.status === 'unresolved'" class="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700 dark:text-amber-300">Regressed {{ timeAgo(issue.data.value.data.regressedAt) }}</span>
+          <span class="rounded bg-muted px-2 py-0.5 capitalize">{{ issue.data.value.data.level }}</span>
+          <span class="rounded bg-muted px-2 py-0.5" title="How this issue was grouped">grouped by {{ issue.data.value.data.grouping }}</span>
+          <span v-for="env in issue.data.value.data.environments" :key="env" class="rounded bg-muted px-2 py-0.5">{{ env }}</span>
+        </div>
+      </div>
+      <div v-if="canManage" class="flex flex-wrap items-center gap-2">
+        <Select v-model="assignee" @update:model-value="onAssign">
+          <SelectTrigger class="w-44" aria-label="Assignee"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">Unassigned</SelectItem>
+            <SelectItem v-for="m in members.data.value?.data ?? []" :key="m.userId" :value="m.userId">{{ m.name }}</SelectItem>
+          </SelectContent>
+        </Select>
+        <template v-if="issue.data.value.data.status === 'unresolved'">
+          <Button @click="patch.mutate({ status: 'resolved' })"><CheckCircle2 class="size-4" /> Resolve</Button>
+          <Button variant="outline" @click="patch.mutate({ status: 'ignored' })"><EyeOff class="size-4" /> Ignore</Button>
+        </template>
+        <Button v-else variant="outline" @click="patch.mutate({ status: 'unresolved' })"><RotateCcw class="size-4" /> Reopen</Button>
+      </div>
+    </div>
+    <p v-if="actionError" role="alert" class="mb-3 text-sm text-destructive">{{ actionError }}</p>
+
+    <div class="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">Events</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ formatNumber(issue.data.value.data.timesSeen) }}</div></div>
+      <div class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">Users</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ formatNumber(issue.data.value.stats.users) }}</div></div>
+      <div class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">First seen</div><div class="mt-1 font-medium">{{ timeAgo(issue.data.value.data.firstSeen) }}</div><div class="text-xs text-muted-foreground">{{ issue.data.value.data.firstRelease ?? 'no release' }}</div></div>
+      <div class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">Last seen</div><div class="mt-1 font-medium">{{ timeAgo(issue.data.value.data.lastSeen) }}</div><div class="text-xs text-muted-foreground">{{ issue.data.value.data.lastRelease ?? 'no release' }}</div></div>
+    </div>
+    <div class="mb-4 rounded-xl border bg-card px-3 pt-2"><EChart :option="chart" height="140px" /></div>
+
+    <div class="grid gap-4 lg:grid-cols-[1fr_340px]">
+      <section class="min-w-0 rounded-xl border bg-card p-4">
+        <div class="mb-3 flex items-center gap-2">
+          <h2 class="font-medium">Event</h2>
+          <span v-if="event" class="text-sm text-muted-foreground">{{ formatDateTime(event.ts) }}</span>
+          <div class="ml-auto flex gap-1">
+            <Button variant="outline" size="icon" aria-label="Newer event" :disabled="cursorStack.length === 0" @click="newer"><ChevronLeft class="size-4" /></Button>
+            <Button variant="outline" size="icon" aria-label="Older event" :disabled="!events.data.value?.nextCursor" @click="older"><ChevronRight class="size-4" /></Button>
+          </div>
+        </div>
+        <template v-if="event">
+          <StackTrace :exceptions="(data.exceptions ?? []) as never" />
+
+          <h3 class="mb-2 mt-6 text-sm font-medium">Context</h3>
+          <dl class="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1 text-xs">
+            <template v-for="[k, v] in context" :key="k"><dt class="text-muted-foreground">{{ k }}</dt><dd class="truncate font-mono">{{ v }}</dd></template>
+            <template v-if="event.traceId">
+              <dt class="text-muted-foreground">Trace</dt>
+              <dd><RouterLink :to="{ path: '/logs', query: { project: issue.data.value.data.projectId, trace: event.traceId, range: '24h' } }" class="font-mono text-primary hover:underline">{{ event.traceId }} → related logs</RouterLink></dd>
+            </template>
+            <template v-if="data.request">
+              <dt class="text-muted-foreground">Request</dt><dd class="break-all font-mono">{{ data.request.method }} {{ data.request.route ?? data.request.url }}</dd>
+            </template>
+          </dl>
+
+          <template v-if="data.breadcrumbs?.length">
+            <h3 class="mb-2 mt-6 text-sm font-medium">Breadcrumbs</h3>
+            <ol class="overflow-hidden rounded-lg border text-xs">
+              <li v-for="(b, i) in [...data.breadcrumbs].reverse()" :key="i" class="grid grid-cols-[5.5rem_5.5rem_1fr] gap-2 border-b px-3 py-1.5 last:border-b-0" :class="b.level === 'error' ? 'bg-red-500/5' : ''">
+                <span class="text-muted-foreground">{{ b.timestamp ? new Date(b.timestamp).toLocaleTimeString() : '' }}</span>
+                <span class="font-medium">{{ b.category }}</span>
+                <span class="break-all font-mono">{{ b.message }}<span v-if="b.data" class="text-muted-foreground"> {{ JSON.stringify(b.data) }}</span></span>
+              </li>
+            </ol>
+          </template>
+
+          <template v-if="Object.keys(event.attributes).length || data.tags">
+            <div class="mb-2 mt-6 flex items-center justify-between text-sm font-medium">Tags &amp; attributes <CopyButton :text="JSON.stringify({ ...data.tags, ...event.attributes }, null, 2)" /></div>
+            <pre class="max-h-64 overflow-auto rounded-md bg-muted p-2 font-mono text-[11px]">{{ JSON.stringify({ ...data.tags, ...event.attributes }, null, 2) }}</pre>
+          </template>
+        </template>
+      </section>
+
+      <aside class="space-y-4">
+        <section v-if="issue.data.value.stats.releases.length" class="rounded-xl border bg-card p-4 text-sm">
+          <h2 class="mb-2 font-medium">Releases</h2>
+          <div v-for="r in issue.data.value.stats.releases" :key="r.release" class="flex justify-between py-0.5"><span class="truncate font-mono text-xs">{{ r.release }}</span><span class="tabular-nums">{{ formatNumber(r.count) }}</span></div>
+        </section>
+        <section class="rounded-xl border bg-card p-4 text-sm">
+          <h2 class="mb-3 font-medium">Activity</h2>
+          <ol class="space-y-3">
+            <li v-for="a in activity.data.value?.data ?? []" :key="a.id">
+              <div class="text-xs text-muted-foreground">{{ statusLabel[a.kind] ?? a.kind }} · {{ a.user?.name ?? 'Moooni' }} · {{ timeAgo(a.ts) }}</div>
+              <p v-if="a.kind === 'comment'" class="mt-0.5 whitespace-pre-wrap break-words">{{ a.data.text }}</p>
+              <p v-else-if="a.kind === 'status'" class="mt-0.5">{{ a.data.from }} → {{ a.data.to }}</p>
+              <p v-else-if="a.kind === 'regressed' && a.data.release" class="mt-0.5">in {{ a.data.release }}</p>
+            </li>
+          </ol>
+          <form v-if="canManage" class="mt-4 space-y-2" @submit.prevent="addComment.mutate()">
+            <Textarea v-model="comment" rows="3" placeholder="Add a comment…" aria-label="Comment" />
+            <Button type="submit" size="sm" :disabled="!comment.trim() || addComment.isPending.value">Comment</Button>
+          </form>
+        </section>
+      </aside>
+    </div>
+  </template>
+</template>

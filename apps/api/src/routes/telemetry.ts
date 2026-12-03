@@ -4,6 +4,7 @@ import { SEVERITIES, SEVERITY_LEVEL, severityFromLevel } from '@moooni/telemetry
 import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, errorResponses } from '../schemas.ts';
 import { orgAccess, projectAccess } from '../plugins/auth.ts';
+import { audit } from '../services/audit.ts';
 
 const MAX_RANGE_MS = 31 * 86_400_000;
 
@@ -88,7 +89,134 @@ function toQuery(organizationId: string, projectId: string, f: Filters) {
   };
 }
 
+const MAX_STREAMS = 100;
+const STREAM_MAX_MS = 60 * 60_000;
+const LOOKBACK_MS = 30_000;
+const EXPORT_MAX_ROWS = 100_000;
+let openStreams = 0;
+
+function csvCell(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  // Quote everything; neutralize spreadsheet formula injection.
+  return `"${(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s).replaceAll('"', '""')}"`;
+}
+
 export async function telemetryRoutes(app: App, s: Services): Promise<void> {
+  app.get(
+    '/projects/:projectId/logs/stream',
+    {
+      schema: {
+        tags: ['logs'],
+        description:
+          'Live tail as Server-Sent Events. `event: logs` carries a JSON array of new log records (arrival order); ' +
+          'a comment heartbeat is sent every 15 s; the stream ends after 1 hour (`event: end`). Reconnect to continue.',
+        params: IdParams('projectId'),
+        querystring: Type.Object({ ...LogFilters.properties }),
+      },
+    },
+    async (req, reply) => {
+      const { project } = await projectAccess(req, s, req.params.projectId, 'telemetry:read');
+      if (openStreams >= MAX_STREAMS) throw new AppError('RATE_LIMITED', 'Too many live tails are open; try again later');
+      const { from: _f, to: _t, ...q } = toQuery(project.organizationId, project.id, req.query as Filters);
+      openStreams++;
+      reply.hijack();
+      const res = reply.raw;
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      res.write('retry: 3000\n\n');
+      const started = Date.now();
+      const seen = new Map<string, number>();
+      let closed = false;
+      let lastBeat = Date.now();
+      req.raw.on('close', () => (closed = true));
+      try {
+        while (!closed && Date.now() - started < STREAM_MAX_MS) {
+          // Re-read a short look-back window: the worker may store events a little after they were received.
+          const windowStart = Math.max(started - 2000, Date.now() - LOOKBACK_MS);
+          const rows = await s.logs.tail(q, new Date(windowStart), 500);
+          const fresh = rows.filter((r) => !seen.has(r.eventId));
+          for (const r of fresh) seen.set(r.eventId, Date.parse(r.receivedAt));
+          for (const [id, t] of seen) if (t < windowStart) seen.delete(id);
+          if (fresh.length) {
+            res.write(`event: logs\ndata: ${JSON.stringify(fresh.map((i) => ({ ...i, severity: severityFromLevel(i.severity) })))}\n\n`);
+            lastBeat = Date.now();
+          } else if (Date.now() - lastBeat > 15_000) {
+            res.write(': keep-alive\n\n');
+            lastBeat = Date.now();
+          }
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        if (!closed) res.write('event: end\ndata: {}\n\n');
+      } catch (err) {
+        req.log.error({ err }, 'live tail failed');
+        if (!closed) res.write(`event: error\ndata: ${JSON.stringify({ message: 'Live tail failed' })}\n\n`);
+      } finally {
+        openStreams--;
+        res.end();
+      }
+    },
+  );
+
+  app.get(
+    '/projects/:projectId/logs/export',
+    {
+      schema: {
+        tags: ['logs'],
+        description: `Download matching logs (newest first) as NDJSON or CSV, at most ${EXPORT_MAX_ROWS.toLocaleString('en')} rows. Default range: last hour.`,
+        params: IdParams('projectId'),
+        querystring: Type.Object({ ...LogFilters.properties, format: Type.Optional(Type.Union([Type.Literal('ndjson'), Type.Literal('csv')])) }),
+      },
+    },
+    async (req, reply) => {
+      const { project } = await projectAccess(req, s, req.params.projectId, 'telemetry:read');
+      const query = toQuery(project.organizationId, project.id, req.query as Filters);
+      const format = req.query.format ?? 'ndjson';
+      await audit(s.prisma, req, {
+        organizationId: project.organizationId,
+        action: 'logs.exported',
+        targetType: 'project',
+        targetId: project.id,
+        metadata: { format, from: query.from.toISOString(), to: query.to.toISOString() },
+      });
+      reply.hijack();
+      const res = reply.raw;
+      const stamp = new Date().toISOString().slice(0, 19).replaceAll(':', '-');
+      res.writeHead(200, {
+        'content-type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/x-ndjson; charset=utf-8',
+        'content-disposition': `attachment; filename="logs-${project.slug}-${stamp}.${format === 'csv' ? 'csv' : 'ndjson'}"`,
+        'cache-control': 'no-store',
+      });
+      const cols = ['ts', 'severity', 'service', 'environment', 'release', 'hostId', 'containerId', 'requestId', 'traceId', 'spanId', 'message', 'attributes'] as const;
+      if (format === 'csv') res.write(cols.join(',') + '\n');
+      let closed = false;
+      req.raw.on('close', () => (closed = true));
+      let cursor: string | undefined;
+      let rows = 0;
+      try {
+        do {
+          const page = await s.logs.query({ ...query, limit: 500, ...(cursor ? { cursor } : {}) });
+          let chunk = '';
+          for (const i of page.items) {
+            const rec = { ...i, severity: severityFromLevel(i.severity) };
+            chunk += format === 'csv' ? cols.map((c) => csvCell(rec[c])).join(',') + '\n' : JSON.stringify(rec) + '\n';
+          }
+          rows += page.items.length;
+          if (chunk && !res.write(chunk)) await new Promise((r) => res.once('drain', r));
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor && rows < EXPORT_MAX_ROWS && !closed);
+      } catch (err) {
+        req.log.error({ err }, 'log export failed');
+      } finally {
+        res.end();
+      }
+    },
+  );
+
   app.get(
     '/projects/:projectId/logs',
     {

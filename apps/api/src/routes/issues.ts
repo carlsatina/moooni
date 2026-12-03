@@ -1,0 +1,273 @@
+import { Type } from '@fastify/type-provider-typebox';
+import { AppError, notFound } from '@moooni/shared';
+import type { App, Services } from '../types.ts';
+import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
+import { projectAccess } from '../plugins/auth.ts';
+import { audit } from '../services/audit.ts';
+
+const DAY = 86_400_000;
+const Status = Type.Union([Type.Literal('unresolved'), Type.Literal('resolved'), Type.Literal('ignored')]);
+const Person = Type.Object({ id: Uuid, name: Type.String(), email: Type.String() });
+
+const Issue = Type.Object({
+  id: Uuid,
+  projectId: Uuid,
+  title: Type.String(),
+  culprit: Nullable(Type.String()),
+  exceptionType: Type.String(),
+  level: Type.String(),
+  status: Status,
+  grouping: Type.String({ description: 'custom | stacktrace | message' }),
+  firstSeen: DateTime,
+  lastSeen: DateTime,
+  timesSeen: Type.Integer(),
+  firstRelease: Nullable(Type.String()),
+  lastRelease: Nullable(Type.String()),
+  environments: Type.Array(Type.String()),
+  resolvedAt: Nullable(DateTime),
+  regressedAt: Nullable(DateTime),
+  assignee: Nullable(Person),
+});
+
+const ErrorEvent = Type.Object({
+  eventId: Uuid,
+  issueId: Uuid,
+  ts: DateTime,
+  level: Type.String(),
+  applicationId: Nullable(Type.String()),
+  environment: Nullable(Type.String()),
+  release: Nullable(Type.String()),
+  service: Nullable(Type.String()),
+  hostId: Nullable(Type.String()),
+  sessionId: Nullable(Type.String()),
+  requestId: Nullable(Type.String()),
+  traceId: Nullable(Type.String()),
+  spanId: Nullable(Type.String()),
+  userId: Nullable(Type.String()),
+  title: Type.String(),
+  data: Type.Record(Type.String(), Type.Unknown()),
+  attributes: Type.Record(Type.String(), Type.Unknown()),
+});
+
+const Activity = Type.Object({
+  id: Uuid,
+  ts: DateTime,
+  kind: Type.String(),
+  user: Nullable(Person),
+  data: Type.Record(Type.String(), Type.Unknown()),
+});
+
+const PERIODS = { '24h': 1, '7d': 7, '14d': 14, '30d': 30 } as const;
+
+export async function issueRoutes(app: App, s: Services): Promise<void> {
+  async function people(ids: (string | null)[]) {
+    const unique = [...new Set(ids.filter((x): x is string => !!x))];
+    if (!unique.length) return new Map<string, { id: string; name: string; email: string }>();
+    const users = await s.prisma.user.findMany({ where: { id: { in: unique } }, select: { id: true, name: true, email: true } });
+    return new Map(users.map((u) => [u.id, u]));
+  }
+  async function withAssignees<T extends { assigneeId: string | null }>(items: T[]) {
+    const map = await people(items.map((i) => i.assigneeId));
+    return items.map(({ assigneeId, ...rest }) => ({ ...rest, assignee: assigneeId ? (map.get(assigneeId) ?? null) : null }));
+  }
+  /** Resolves an issue id to its project and checks the caller's permission there (404 when not visible). */
+  async function issueAccess(req: Parameters<typeof projectAccess>[0], issueId: string, perm: 'telemetry:read' | 'issue:manage') {
+    const where = await s.issues.findProject(issueId);
+    if (!where) throw notFound('Issue');
+    const { project } = await projectAccess(req, s, where.projectId, perm).catch((err) => {
+      throw err instanceof AppError && err.code === 'NOT_FOUND' ? notFound('Issue') : err;
+    });
+    return { organizationId: project.organizationId, projectId: project.id };
+  }
+
+  app.get(
+    '/projects/:projectId/issues',
+    {
+      schema: {
+        tags: ['issues'],
+        description: 'Error issues, most recently seen first by default. `hourly` is the occurrence count per hour for the last 24 h.',
+        params: IdParams('projectId'),
+        querystring: Type.Object({
+          status: Type.Optional(Status),
+          environment: Type.Optional(Type.String({ maxLength: 64 })),
+          assignee: Type.Optional(Type.String({ description: '`me`, `none` or a user id', maxLength: 36 })),
+          q: Type.Optional(Type.String({ maxLength: 200 })),
+          period: Type.Optional(Type.Union(Object.keys(PERIODS).map((k) => Type.Literal(k)), { description: 'only issues seen in this period' })),
+          sort: Type.Optional(Type.Union([Type.Literal('last_seen'), Type.Literal('first_seen'), Type.Literal('events')])),
+          cursor: Type.Optional(Type.String({ maxLength: 500 })),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+        }),
+        response: {
+          200: Type.Object({
+            data: Type.Array(Type.Object({ ...Issue.properties, hourly: Type.Array(Type.Integer()) })),
+            nextCursor: Nullable(Type.String()),
+          }),
+          ...errorResponses,
+        },
+      },
+    },
+    async (req) => {
+      const { project } = await projectAccess(req, s, req.params.projectId, 'telemetry:read');
+      const q = req.query;
+      let assigneeId: string | null | undefined;
+      if (q.assignee === 'none') assigneeId = null;
+      else if (q.assignee === 'me') assigneeId = req.principal?.kind === 'user' ? req.principal.userId : undefined;
+      else if (q.assignee) {
+        if (!/^[0-9a-f-]{36}$/i.test(q.assignee)) throw new AppError('VALIDATION_FAILED', 'assignee must be me, none or a user id');
+        assigneeId = q.assignee;
+      }
+      const page = await s.issues.list({
+        organizationId: project.organizationId,
+        projectId: project.id,
+        ...(q.status ? { status: q.status } : {}),
+        ...(q.environment ? { environment: q.environment } : {}),
+        ...(assigneeId !== undefined ? { assigneeId } : {}),
+        ...(q.q?.trim() ? { search: q.q.trim() } : {}),
+        ...(q.period ? { since: new Date(Date.now() - PERIODS[q.period as keyof typeof PERIODS] * DAY) } : {}),
+        sort: q.sort ?? 'last_seen',
+        ...(q.cursor ? { cursor: q.cursor } : {}),
+        limit: q.limit ?? 25,
+      });
+      return { data: await withAssignees(page.items), nextCursor: page.nextCursor };
+    },
+  );
+
+  app.get(
+    '/issues/:issueId',
+    {
+      schema: {
+        tags: ['issues'],
+        params: IdParams('issueId'),
+        response: {
+          200: Type.Object({
+            data: Issue,
+            stats: Type.Object({
+              series: Type.Array(Type.Object({ ts: DateTime, count: Type.Integer() }), { description: 'hourly, last 14 days' }),
+              users: Type.Integer(),
+              releases: Type.Array(Type.Object({ release: Type.String(), count: Type.Integer() })),
+              environments: Type.Array(Type.Object({ environment: Type.String(), count: Type.Integer() })),
+            }),
+          }),
+          ...errorResponses,
+        },
+      },
+    },
+    async (req) => {
+      const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
+      const issue = await s.issues.get(scope, req.params.issueId);
+      if (!issue) throw notFound('Issue');
+      const stats = await s.issues.stats(scope, issue.id, new Date(Date.now() - 14 * DAY));
+      return { data: (await withAssignees([issue]))[0]!, stats };
+    },
+  );
+
+  app.get(
+    '/issues/:issueId/events',
+    {
+      schema: {
+        tags: ['issues'],
+        params: IdParams('issueId'),
+        querystring: Type.Object({
+          cursor: Type.Optional(Type.String({ maxLength: 500 })),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+        }),
+        response: { 200: Type.Object({ data: Type.Array(ErrorEvent), nextCursor: Nullable(Type.String()) }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
+      const page = await s.issues.events(scope, req.params.issueId, req.query.cursor, req.query.limit ?? 20);
+      return { data: page.items, nextCursor: page.nextCursor };
+    },
+  );
+
+  app.get(
+    '/issues/:issueId/events/:eventId',
+    {
+      schema: {
+        tags: ['issues'],
+        params: Type.Object({ issueId: Uuid, eventId: Uuid }),
+        response: { 200: Type.Object({ data: ErrorEvent }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
+      const e = await s.issues.event(scope, req.params.issueId, req.params.eventId);
+      if (!e) throw notFound('Event');
+      return { data: e };
+    },
+  );
+
+  app.patch(
+    '/issues/:issueId',
+    {
+      schema: {
+        tags: ['issues'],
+        description: 'Change status and/or assignee. Resolved issues that occur again are reopened automatically (regression).',
+        params: IdParams('issueId'),
+        body: Type.Object({ status: Type.Optional(Status), assigneeId: Type.Optional(Nullable(Uuid)) }, { minProperties: 1 }),
+        response: { 200: Type.Object({ data: Issue }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const scope = await issueAccess(req, req.params.issueId, 'issue:manage');
+      if (req.body.assigneeId) {
+        const m = await s.prisma.membership.findUnique({
+          where: { organizationId_userId: { organizationId: scope.organizationId, userId: req.body.assigneeId } },
+        });
+        if (!m) throw new AppError('VALIDATION_FAILED', 'The assignee must be a member of this organization');
+      }
+      const actor = req.principal?.kind === 'user' ? req.principal.userId : null;
+      const updated = await s.issues.update(scope, req.params.issueId, actor, {
+        ...(req.body.status ? { status: req.body.status } : {}),
+        ...(req.body.assigneeId !== undefined ? { assigneeId: req.body.assigneeId } : {}),
+      });
+      if (!updated) throw notFound('Issue');
+      await audit(s.prisma, req, {
+        organizationId: scope.organizationId,
+        action: 'issue.updated',
+        targetType: 'issue',
+        targetId: updated.id,
+        metadata: req.body,
+      });
+      return { data: (await withAssignees([updated]))[0]! };
+    },
+  );
+
+  app.get(
+    '/issues/:issueId/activity',
+    {
+      schema: {
+        tags: ['issues'],
+        params: IdParams('issueId'),
+        response: { 200: Type.Object({ data: Type.Array(Activity) }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
+      const items = await s.issues.activity(scope, req.params.issueId);
+      const map = await people(items.map((a) => a.userId));
+      return { data: items.map(({ userId, ...a }) => ({ ...a, user: userId ? (map.get(userId) ?? null) : null })) };
+    },
+  );
+
+  app.post(
+    '/issues/:issueId/comments',
+    {
+      schema: {
+        tags: ['issues'],
+        params: IdParams('issueId'),
+        body: Type.Object({ text: Type.String({ minLength: 1, maxLength: 10_000 }) }),
+        response: { 201: Type.Object({ data: Activity }), ...errorResponses },
+      },
+    },
+    async (req, reply) => {
+      const scope = await issueAccess(req, req.params.issueId, 'issue:manage');
+      if (req.principal?.kind !== 'user') throw new AppError('FORBIDDEN', 'Only users can comment');
+      const a = await s.issues.comment(scope, req.params.issueId, req.principal.userId, req.body.text);
+      const map = await people([a.userId]);
+      const { userId, ...rest } = a;
+      return reply.code(201).send({ data: { ...rest, user: userId ? (map.get(userId) ?? null) : null } });
+    },
+  );
+}

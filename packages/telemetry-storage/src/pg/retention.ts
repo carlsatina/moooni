@@ -5,6 +5,7 @@ export interface PgRetentionOptions {
   logsDays: number;
   analyticsDays: number;
   analyticsRollupDays: number;
+  errorsDays: number;
   platformMetricsDays: number;
   /** Days ahead to pre-create partitions for. */
   precreateDays?: number;
@@ -18,6 +19,7 @@ const fmt = (t: number) => new Date(t).toISOString().slice(0, 10).replaceAll('-'
 const PARTITIONED = (o: PgRetentionOptions) => [
   { table: 'logs', days: o.logsDays },
   { table: 'analytics_events', days: o.analyticsDays },
+  { table: 'error_events', days: o.errorsDays },
 ];
 
 /**
@@ -72,6 +74,8 @@ export class PgRetentionManager implements RetentionManager {
     await this.#pool.query(`DELETE FROM telemetry.platform_metrics WHERE bucket < now() - ($1::int * interval '1 day')`, [
       this.#opts.platformMetricsDays,
     ]);
+    // Issues with no occurrence left within retention disappear with their last events.
+    await this.#pool.query(`DELETE FROM telemetry.issues WHERE last_seen < now() - ($1::int * interval '1 day')`, [this.#opts.errorsDays]);
     await this.#pool.query(`DELETE FROM telemetry.analytics_daily WHERE day < (now() - ($1::int * interval '1 day'))::date`, [
       this.#opts.analyticsRollupDays,
     ]);

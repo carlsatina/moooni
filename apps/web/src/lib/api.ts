@@ -44,3 +44,9 @@ export type AnalyticsBreakdownRow = Get<'/api/v1/projects/{projectId}/analytics/
 export type AnalyticsDimension = paths['/api/v1/projects/{projectId}/analytics/breakdown/{dimension}']['get']['parameters']['path']['dimension'];
 export type GoalWithStats = Get<'/api/v1/projects/{projectId}/goals'>['data'][number];
 export type AnalyticsQuery = NonNullable<paths['/api/v1/projects/{projectId}/analytics/summary']['get']['parameters']['query']>;
+
+export type IssueListItem = Get<'/api/v1/projects/{projectId}/issues'>['data'][number];
+export type IssueDetail = Get<'/api/v1/issues/{issueId}'>;
+export type ErrorEventItem = Get<'/api/v1/issues/{issueId}/events'>['data'][number];
+export type IssueActivityItem = Get<'/api/v1/issues/{issueId}/activity'>['data'][number];
+export type IssueStatus = IssueListItem['status'];

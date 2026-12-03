@@ -56,6 +56,7 @@ const KEY_TYPE_EVENTS: Record<'BROWSER_INGEST' | 'SERVER_INGEST' | 'AGENT', Read
 const ENDPOINTS: Record<string, ReadonlySet<EventType> | 'any'> = {
   events: 'any',
   logs: new Set(['LOG']),
+  errors: new Set(['ERROR']),
   analytics: new Set(['PAGE_VIEW', 'CUSTOM_EVENT']),
 };
 

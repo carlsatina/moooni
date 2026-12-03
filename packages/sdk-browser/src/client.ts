@@ -2,8 +2,11 @@ import type { MonitorConfig, OutgoingEvent, Props, Severity } from './types';
 import { Transport } from './transport';
 import { Sessions } from './session';
 import { cleanProps, uuid } from './util';
+import { Breadcrumbs, describeElement, scrubUrl, toExceptions, type ExceptionPayload } from './errors';
 
 type Kind = OutgoingEvent['event_type'];
+
+type OnHttp = (method: string, url: string, status: number, started: number, reportErrors: boolean, crumbs: boolean) => void;
 
 export class Client {
   readonly cfg: MonitorConfig;
@@ -16,6 +19,9 @@ export class Client {
   #countThisMinute = 0;
   #lastUrl: string | null = null;
   #cleanup: (() => void)[] = [];
+  readonly #crumbs = new Breadcrumbs();
+  #userId: string | null = null;
+  #lastError = { key: '', at: 0 };
 
   constructor(cfg: MonitorConfig) {
     this.cfg = cfg;
@@ -33,6 +39,7 @@ export class Client {
     this.transport.kick();
     this.#listenLifecycle();
     if (cfg.features?.pageViews !== false && this.#analyticsAllowed) this.#instrumentRouting();
+    this.#instrumentErrors();
   }
 
   // ---------- public API ----------
@@ -65,6 +72,23 @@ export class Client {
 
   log(severity: Severity, message: string, attributes?: Record<string, unknown>): void {
     this.#emit('LOG', { message: String(message).slice(0, 32_768) }, severity, attributes);
+  }
+
+  captureException(err: unknown, opts: CaptureOptions = {}): void {
+    this.#captureError(toExceptions(err, this.#origin(), 'manual', opts.handled ?? true), opts);
+  }
+
+  captureMessage(message: string, level: 'warning' | 'error' | 'fatal' = 'error'): void {
+    this.#captureError([{ type: 'Message', value: String(message).slice(0, 8192) }], { level });
+  }
+
+  addBreadcrumb(category: string, message?: string, data?: Record<string, unknown>): void {
+    this.#crumbs.add({ category: String(category).slice(0, 64), ...(message ? { message: String(message) } : {}), ...(data ? { data: cleanProps(data as Props) } : {}) });
+  }
+
+  /** An opaque, non-personal user id (never an e-mail address or name). null clears it. */
+  setUser(id: string | null): void {
+    this.#userId = id ? String(id).slice(0, 256) : null;
   }
 
   setContext(key: string, value: Record<string, unknown> | null): void {
@@ -118,6 +142,159 @@ export class Client {
     if (event) this.transport.push(event);
   }
 
+  #origin(): string {
+    return typeof location !== 'undefined' ? location.origin : '';
+  }
+
+  #captureError(exceptions: ExceptionPayload[], opts: CaptureOptions = {}): void {
+    const first = exceptions[0];
+    if (!first) return;
+    const msg = `${first.type}: ${first.value ?? ''}`;
+    if ((this.cfg.ignoreErrors ?? []).some((p) => (typeof p === 'string' ? msg.includes(p) : p.test(msg)))) return;
+    // The same error thrown in a loop is reported once per second.
+    const top = first.stacktrace?.frames[first.stacktrace.frames.length - 1];
+    const key = `${msg}|${top?.filename}:${top?.lineno}`;
+    const now = Date.now();
+    if (key === this.#lastError.key && now - this.#lastError.at < 1000) return;
+    this.#lastError = { key, at: now };
+    const level = opts.level ?? 'error';
+    this.#emit(
+      'ERROR',
+      {
+        exceptions,
+        breadcrumbs: this.#crumbs.snapshot(),
+        ...(typeof location !== 'undefined' ? { request: { url: scrubUrl(location.href).slice(0, 2048) } } : {}),
+        ...(this.#userId ? { user_id: this.#userId } : {}),
+        level,
+        ...(opts.tags ? { tags: cleanProps(opts.tags) } : {}),
+        ...(opts.fingerprint ? { fingerprint: opts.fingerprint } : {}),
+      },
+      level === 'fatal' ? 'FATAL' : level === 'warning' ? 'WARN' : 'ERROR',
+    );
+    this.#crumbs.add({ category: 'error', level: 'error', message: msg.slice(0, 200) });
+  }
+
+  /** Global error handlers, failed-request reporting and breadcrumbs. Everything is undone by close(). */
+  #instrumentErrors(): void {
+    if (typeof window === 'undefined') return;
+    const f = this.cfg.features ?? {};
+    const on = <K extends keyof WindowEventMap>(type: K, fn: (e: WindowEventMap[K]) => void, capture = false) => {
+      const h = (e: WindowEventMap[K]) => {
+        try {
+          fn(e);
+        } catch {
+          /* never break the page */
+        }
+      };
+      window.addEventListener(type, h, capture);
+      this.#cleanup.push(() => window.removeEventListener(type, h, capture));
+    };
+    on(
+      'error',
+      (e) => {
+        const target = e.target as Element | null;
+        if (target && target !== (window as unknown) && target.tagName) {
+          if (f.resourceErrors === false) return;
+          const src = (target as HTMLScriptElement).src || (target as HTMLLinkElement).href || '';
+          this.#captureError([{ type: 'ResourceError', value: `Failed to load ${target.tagName.toLowerCase()} ${scrubUrl(src)}`, mechanism: { type: 'resource', handled: true } }]);
+        } else if (f.errors !== false) {
+          const ev = e as ErrorEvent;
+          this.#captureError(
+            ev.error
+              ? toExceptions(ev.error, this.#origin(), 'onerror', false)
+              : [{ type: 'Error', value: ev.message || 'Script error', mechanism: { type: 'onerror', handled: false }, ...(ev.filename ? { stacktrace: { frames: [{ filename: scrubUrl(ev.filename), lineno: ev.lineno, colno: ev.colno, in_app: true }] } } : {}) }],
+            { level: 'error' },
+          );
+        }
+      },
+      true,
+    );
+    if (f.errors !== false) on('unhandledrejection', (e) => this.#captureError(toExceptions(e.reason, this.#origin(), 'onunhandledrejection', false)));
+
+    const crumbs = f.breadcrumbs !== false;
+    if (crumbs) {
+      on('click', (e) => this.#crumbs.add({ category: 'ui.click', message: describeElement(e.target as Element) }), true);
+      for (const level of ['warn', 'error'] as const) {
+        const original = console[level];
+        const crumb = (b: Parameters<Breadcrumbs['add']>[0]) => this.#crumbs.add(b);
+        const patched = function (this: Console, ...args: unknown[]) {
+          try {
+            crumb({ category: 'console', level, message: args.map((a) => (typeof a === 'string' ? a : a instanceof Error ? a.message : safeJson(a))).join(' ').slice(0, 1024) });
+          } catch {
+            /* ignore */
+          }
+          return original.apply(this, args);
+        };
+        console[level] = patched;
+        this.#cleanup.push(() => {
+          if (console[level] === patched) console[level] = original;
+        });
+      }
+    }
+    if (crumbs || f.httpErrors !== false) this.#instrumentHttp(crumbs, f.httpErrors !== false);
+  }
+
+  #onHttp(method: string, url: string, status: number, started: number, reportErrors: boolean, crumbs: boolean): void {
+    const clean = scrubUrl(url).slice(0, 2048);
+    if (crumbs) this.#crumbs.add({ category: 'http', level: status >= 400 || status === 0 ? 'error' : 'info', message: `${method} ${clean}`, data: { status, duration_ms: Math.round(now() - started) } });
+    if (reportErrors && status >= 500)
+      this.#captureError([{ type: 'HTTPError', value: `${method} ${clean.split('?')[0]} → ${status}`, mechanism: { type: 'http', handled: true } }], { fingerprint: ['http', method, clean.split('?')[0]!, String(status)] });
+  }
+
+  #instrumentHttp(crumbs: boolean, reportErrors: boolean): void {
+    const ingest = this.cfg.endpoint.replace(/\/+$/, '');
+    const own = (u: string) => u.startsWith(ingest);
+    if (typeof fetch === 'function') {
+      const original = fetch;
+      const onHttp = (...a: Parameters<OnHttp>) => this.#onHttp(...a);
+      const patched = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
+        const method = (init?.method ?? (input as Request)?.method ?? 'GET').toUpperCase();
+        const started = now();
+        const p = original.call(this as typeof globalThis, input, init);
+        if (own(url)) return p;
+        p.then(
+          (r) => onHttp(method, url, r.status, started, reportErrors, crumbs),
+          () => onHttp(method, url, 0, started, false, crumbs),
+        ).catch(() => undefined);
+        return p;
+      } as typeof fetch;
+      globalThis.fetch = patched;
+      this.#cleanup.push(() => {
+        if (globalThis.fetch === patched) globalThis.fetch = original;
+      });
+    }
+    if (typeof XMLHttpRequest !== 'undefined') {
+      const proto = XMLHttpRequest.prototype;
+      const open = proto.open;
+      const send = proto.send;
+      const onHttp = (...a: Parameters<OnHttp>) => this.#onHttp(...a);
+      type Tagged = XMLHttpRequest & { __m?: { method: string; url: string; started: number } };
+      proto.open = function (this: Tagged, method: string, url: string | URL, ...rest: unknown[]) {
+        this.__m = { method: String(method).toUpperCase(), url: String(url), started: 0 };
+        return (open as (...a: unknown[]) => void).call(this, method, url, ...rest);
+      } as typeof proto.open;
+      proto.send = function (this: Tagged, body?: Document | XMLHttpRequestBodyInit | null) {
+        const m = this.__m;
+        if (m && !own(m.url)) {
+          m.started = now();
+          this.addEventListener('loadend', () => {
+            try {
+              onHttp(m.method, m.url, this.status, m.started, reportErrors && this.status !== 0, crumbs);
+            } catch {
+              /* ignore */
+            }
+          });
+        }
+        return send.call(this, body);
+      };
+      this.#cleanup.push(() => {
+        proto.open = open;
+        proto.send = send;
+      });
+    }
+  }
+
   #currentRoute(): string {
     if (this.cfg.hashRouting) return (location.hash.replace(/^#/, '') || '/') ;
     return location.pathname + location.search;
@@ -140,6 +317,7 @@ export class Client {
       const now = this.#currentRoute();
       if (now === last) return;
       last = now;
+      this.#crumbs.add({ category: 'navigation', message: now });
       // Let the router update document.title first.
       setTimeout(() => this.pageView(now), 0);
     };
@@ -186,5 +364,22 @@ export class Client {
       window.removeEventListener('pagehide', hide);
       window.removeEventListener('online', online);
     });
+  }
+}
+
+export interface CaptureOptions {
+  handled?: boolean;
+  level?: 'warning' | 'error' | 'fatal';
+  tags?: Props;
+  /** Overrides grouping; "{{default}}" stands for the automatic fingerprint. */
+  fingerprint?: string[];
+}
+
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+function safeJson(v: unknown): string {
+  try {
+    return JSON.stringify(v) ?? String(v);
+  } catch {
+    return String(v);
   }
 }

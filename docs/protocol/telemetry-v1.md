@@ -10,8 +10,9 @@ How SDKs, agents and custom clients send telemetry to Moooni. Contracts live in
 | `POST /api/v1/ingest/events` | any event type the key may send |
 | `POST /api/v1/ingest/logs` | `LOG` |
 | `POST /api/v1/ingest/analytics` | `PAGE_VIEW`, `CUSTOM_EVENT` |
+| `POST /api/v1/ingest/errors` | `ERROR` |
 
-More endpoints (`/errors`, `/metrics`, `/traces`, `/heartbeat`) are added as each type gets storage.
+More endpoints (`/metrics`, `/traces`, `/heartbeat`) are added as each type gets storage.
 Until then, unsupported types are rejected **per event** with `event_type_not_supported_yet`.
 
 ## Authentication
@@ -88,6 +89,30 @@ GeoIP database is configured. **The IP address is never stored.** Analytics even
 | `bot_filtered` | The user agent is a known crawler, headless browser or monitoring bot (or missing). |
 | `excluded_internal_traffic` | The client IP matches the application's `excludedIps` (IPs or CIDR ranges). |
 
+### Error `data`
+
+`ERROR` events are grouped into issues on the server ([ADR 0010](../adr/0010-error-issues.md)).
+
+| Field | Required | Notes |
+|---|---|---|
+| `exceptions` | yes | 1–5 entries, outermost first (then its `cause` chain). Each: `type` (≤ 256), `value` (message, ≤ 8 KiB), `stacktrace.frames` (≤ 100, **oldest call first**), `mechanism { type, handled }` |
+| `fingerprint` | no | Array of strings that replaces the grouping key. `{{default}}` inserts the server's own key. |
+| `breadcrumbs` | no | ≤ 100 × `{ timestamp, category, level?, message?, data? }` |
+| `request` | no | `{ method, url, route, status_code }` — `url` without credentials; sensitive query parameters are filtered |
+| `user_id` | no | Opaque id only (no e-mail or name). Counted as distinct users per issue. |
+| `level` | no | `warning`, `error` (default), `fatal` |
+| `tags` | no | Flat key/value, bounded like `attributes` |
+
+Frame fields: `filename`, `abs_path`, `module`, `function`, `lineno`, `colno`, `in_app`, `context_line`,
+`pre_context[]`, `post_context[]`. Grouping uses exception type + up to 10 **in-app** frames (module/filename,
+function, `context_line`; line numbers are ignored), so sending `in_app` and `context_line` makes grouping stable
+across releases. Without frames, the normalized message is used.
+
+The server scrubs again before storage: keys that look sensitive (password, secret, token, auth, cookie, card, …) become
+`[Filtered]` in `attributes`, `tags` and breadcrumb `data`; sensitive URL query parameters, `Bearer`/`Basic` credentials,
+Moooni keys and URL user-info are filtered in messages and URLs. **Send `timestamp`** with every error: deduplication of a
+retried event relies on the same `(event_id, timestamp)`.
+
 ### Envelope fields
 | Field | Required | Notes |
 |---|---|---|
@@ -98,7 +123,8 @@ GeoIP database is configured. **The IP address is never stored.** Analytics even
 | `application_id` | no | must belong to the key's project; a key bound to an application overrides it |
 | `schema_version` | no | 1 (versions above 1 are rejected by this server) |
 | `attributes` | no | flat key/value. Max 64 keys, keys ≤ 128 chars, string values ≤ 2048 chars; nested values are stored as JSON strings |
-| `data` | per type | LOG: `{ message (required, ≤ 32 KiB, longer is truncated), logger? }` |
+| `data` | per type | LOG: `{ message (required, ≤ 32 KiB, longer is truncated), logger? }`; ERROR and analytics: see above |
+| `request_id`, `trace_id`, `span_id` | no | Correlate logs, errors and (later) traces; `trace_id` is the W3C trace id |
 
 Unknown fields are ignored (forward compatibility).
 

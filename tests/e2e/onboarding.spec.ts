@@ -48,7 +48,7 @@ test('first run: setup, create project and key, ingest and search logs', async (
   }).toPass({ timeout: 15_000 });
   await expect(page.getByText('listing products')).toBeVisible();
 
-  await page.getByLabel('Search').fill('declined');
+  await page.getByLabel('Search', { exact: true }).fill('declined');
   await expect(page.getByText('listing products')).toBeHidden();
   await page.getByText('card declined by issuer').click();
   await expect(page.getByRole('button', { name: 'trace-e2e' })).toBeVisible();

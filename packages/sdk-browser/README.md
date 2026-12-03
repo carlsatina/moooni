@@ -1,7 +1,7 @@
 # @arshii/monitor
 
-Moooni's browser SDK: page views (including SPA navigation), sessions, custom events and logs.
-Cookie-free, framework-independent, **about 4 KB gzipped**, and it never throws into your app.
+Moooni's browser SDK: page views (including SPA navigation), sessions, custom events, logs and error tracking.
+Cookie-free, framework-independent, **about 6.5 KB gzipped**, and it never throws into your app.
 
 ```bash
 npm install @arshii/monitor
@@ -30,6 +30,22 @@ Without a bundler:
 <script>Moooni.init({ endpoint: 'https://monitor.example.com', apiKey: 'mk_pub_…' });</script>
 ```
 
+## Errors
+Uncaught errors, unhandled promise rejections, failed resource loads and `fetch`/XHR responses with status ≥ 500
+are reported automatically and grouped into issues in the dashboard. Breadcrumbs (clicks, navigation, requests,
+console warnings/errors) are attached to each error.
+
+```ts
+try { await pay(); } catch (err) { Monitor.captureException(err, { tags: { gateway: 'stripe' } }); }
+Monitor.captureMessage('Checkout reached an unexpected state', 'warning');
+Monitor.addBreadcrumb('cart', 'coupon applied', { code: 'SPRING' });
+Monitor.setUser(user.id);   // opaque id only — never an e-mail or name
+```
+
+Errors from scripts on other origins appear only as "Script error." unless those scripts are served with CORS
+(`crossorigin` attribute + `Access-Control-Allow-Origin`). Frames are marked in-app when they come from the page's
+own origin. Upload source maps to see original file names and lines (planned; until then minified stacks are shown).
+
 ## Options
 | Option | Default | |
 |---|---|---|
@@ -40,6 +56,8 @@ Without a bundler:
 | `features.sessions` | `true` | per-tab session id, rotated after 30 minutes of inactivity (sessionStorage, no cookies) |
 | `hashRouting` | `false` | use the URL hash as the route |
 | `excludePaths` | `[]` | strings (prefix) or RegExps that never produce page views |
+| `features.errors` / `httpErrors` / `resourceErrors` / `breadcrumbs` | `true` | automatic error capture |
+| `ignoreErrors` | `[]` | strings (substring) or RegExps matched against `Type: message`; matching errors are dropped |
 | `respectDoNotTrack` | `false` | skip analytics when the browser sends Do Not Track |
 | `sampleRate` | `1` | fraction of page loads that send analytics |
 | `maxEventsPerMinute` | `300` | client-side rate limit (protects against loops) |

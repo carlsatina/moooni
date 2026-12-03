@@ -5,12 +5,13 @@ import { PgQueue } from '@moooni/queue';
 import {
   MetricsBuffer,
   PgAnalyticsStore,
+  PgIssueStore,
   PgLogStore,
   PgPlatformMetricsStore,
   PgRetentionManager,
   createPgPool,
 } from '@moooni/telemetry-storage';
-import { SUPPORTED_EVENT_TYPES, TelemetryWorker } from '@moooni/worker';
+import { ErrorProcessor, SUPPORTED_EVENT_TYPES, TelemetryWorker } from '@moooni/worker';
 import { createIngestion } from '@moooni/ingestion';
 import { buildApp, type App, type Services } from '@moooni/api';
 
@@ -43,6 +44,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     logger,
     logs: new PgLogStore(pool),
     analytics: new PgAnalyticsStore(pool),
+    issues: new PgIssueStore(pool),
     platformMetrics: new PgPlatformMetricsStore(pool),
     queue,
   };
@@ -54,6 +56,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     queue,
     logs: s.logs,
     analytics: s.analytics,
+    errors: new ErrorProcessor(s.issues, logger),
     metrics,
     logger,
     ...config.worker,
@@ -71,7 +74,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
         `TRUNCATE public.users, public.organizations, public.sessions, public.audit_logs, public.system_settings CASCADE`,
       );
       await pool.query(
-        'TRUNCATE telemetry.logs, telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
+        'TRUNCATE telemetry.logs, telemetry.error_events, telemetry.issues CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
       );
     },
     async close() {

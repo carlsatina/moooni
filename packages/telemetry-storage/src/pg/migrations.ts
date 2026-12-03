@@ -96,4 +96,81 @@ CREATE TABLE telemetry.analytics_daily (
 );
 `,
   },
+  {
+    name: '0003_errors',
+    sql: `
+-- Issues are mutable workflow state and stay in PostgreSQL in every deployment profile (ADR 0010).
+CREATE TABLE telemetry.issues (
+  id              uuid PRIMARY KEY,
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  fingerprint     text        NOT NULL,
+  title           text        NOT NULL,
+  culprit         text,
+  exception_type  text        NOT NULL,
+  level           text        NOT NULL DEFAULT 'error',
+  status          text        NOT NULL DEFAULT 'unresolved' CHECK (status IN ('unresolved', 'resolved', 'ignored')),
+  grouping        text        NOT NULL,
+  first_seen      timestamptz NOT NULL,
+  last_seen       timestamptz NOT NULL,
+  times_seen      bigint      NOT NULL DEFAULT 0,
+  first_release   text,
+  last_release    text,
+  environments    text[]      NOT NULL DEFAULT '{}',
+  resolved_at     timestamptz,
+  regressed_at    timestamptz,
+  assignee_id     uuid REFERENCES public.users (id) ON DELETE SET NULL,
+  UNIQUE (project_id, fingerprint)
+);
+CREATE INDEX issues_project_last_seen_idx ON telemetry.issues (project_id, status, last_seen DESC, id);
+CREATE INDEX issues_project_first_seen_idx ON telemetry.issues (project_id, first_seen DESC, id);
+CREATE INDEX issues_title_fts_idx ON telemetry.issues USING gin (to_tsvector('simple', title || ' ' || coalesce(culprit, '')));
+
+-- Error occurrences (append-only, partitioned by day like logs).
+CREATE TABLE telemetry.error_events (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  application_id  uuid,
+  issue_id        uuid        NOT NULL,
+  event_id        uuid        NOT NULL,
+  ts              timestamptz NOT NULL,
+  received_at     timestamptz NOT NULL,
+  level           text        NOT NULL,
+  environment     text,
+  release         text,
+  service         text,
+  host_id         text,
+  session_id      text,
+  request_id      text,
+  trace_id        text,
+  span_id         text,
+  user_id         text,
+  title           text        NOT NULL,
+  data            jsonb       NOT NULL,
+  attributes      jsonb       NOT NULL DEFAULT '{}'
+) PARTITION BY RANGE (ts);
+CREATE UNIQUE INDEX error_events_dedup_idx ON telemetry.error_events (project_id, event_id, ts);
+CREATE INDEX error_events_issue_idx ON telemetry.error_events (issue_id, ts DESC, event_id);
+CREATE INDEX error_events_trace_idx ON telemetry.error_events (project_id, trace_id) WHERE trace_id IS NOT NULL;
+
+-- Hourly occurrence counts per issue (sparklines, charts, "events in range"). Kept as long as issues.
+CREATE TABLE telemetry.issue_hourly (
+  issue_id   uuid        NOT NULL REFERENCES telemetry.issues (id) ON DELETE CASCADE,
+  hour       timestamptz NOT NULL,
+  count      bigint      NOT NULL,
+  PRIMARY KEY (issue_id, hour)
+);
+
+-- Timeline: first seen, regressions, status changes, assignment, comments.
+CREATE TABLE telemetry.issue_activity (
+  id        uuid PRIMARY KEY,
+  issue_id  uuid        NOT NULL REFERENCES telemetry.issues (id) ON DELETE CASCADE,
+  ts        timestamptz NOT NULL DEFAULT now(),
+  user_id   uuid REFERENCES public.users (id) ON DELETE SET NULL,
+  kind      text        NOT NULL,
+  data      jsonb       NOT NULL DEFAULT '{}'
+);
+CREATE INDEX issue_activity_issue_idx ON telemetry.issue_activity (issue_id, ts);
+`,
+  },
 ];

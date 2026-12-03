@@ -48,6 +48,7 @@ model User {
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
   memberships  Membership[]
   sessions     Session[]
+  savedQueries SavedQuery[]
 
   @@map("users")
 }
@@ -107,6 +108,7 @@ model Project {
   applications   Application[]
   apiKeys        ApiKey[]
   goals          Goal[]
+  savedQueries   SavedQuery[]
 
   @@unique([organizationId, slug])
   @@map("projects")
@@ -204,4 +206,22 @@ model Goal {
 
   @@index([projectId])
   @@map("goals")
+}
+
+/// A named log search (filters + range) saved by a user; optionally shared with the organization.
+model SavedQuery {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  projectId      String       @map("project_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  name           String
+  kind           String       @default("logs")
+  query          Json
+  shared         Boolean      @default(false)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, kind])
+  @@map("saved_queries")
 }

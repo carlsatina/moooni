@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useInfiniteQuery, useQuery } from '@tanstack/vue-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { refDebounced } from '@vueuse/core';
-import { RefreshCw, ScrollText, Search, X } from '@lucide/vue';
-import { api, unwrap, type LogItem } from '@/lib/api';
+import { Bookmark, Download, RefreshCw, ScrollText, Search, Trash2, X } from '@lucide/vue';
+import { api, errorMessage, unwrap, type LogItem } from '@/lib/api';
 import { useAuth } from '@/stores/auth';
 import { formatDateTime, formatNumber, formatTime } from '@/lib/format';
 import PageHeader from '@/components/app/PageHeader.vue';
@@ -110,14 +110,86 @@ const services = useQuery({
   enabled,
 });
 
-// Live mode: move the window forward every 5s (paused automatically while the tab is hidden).
-let timer: ReturnType<typeof setInterval> | null = null;
-watch(live, (on) => {
-  if (timer) clearInterval(timer);
-  timer = on ? setInterval(() => !document.hidden && (anchor.value = Date.now()), 5000) : null;
-});
+// Live tail: Server-Sent Events from the API; newest first, capped in memory.
+const LIVE_MAX = 2000;
+const liveRows = ref<LogItem[]>([]);
+const liveState = ref<'off' | 'connecting' | 'open' | 'error'>('off');
+let source: EventSource | null = null;
+function stopLive() {
+  source?.close();
+  source = null;
+  liveState.value = 'off';
+}
+function startLive() {
+  stopLive();
+  if (!projectId.value) return;
+  const { from: _f, to: _t, ...f } = filters.value;
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(f)) for (const x of Array.isArray(v) ? v : [v]) params.append(k, String(x));
+  liveRows.value = [];
+  liveState.value = 'connecting';
+  source = new EventSource(`/api/v1/projects/${projectId.value}/logs/stream?${params}`);
+  source.onopen = () => (liveState.value = 'open');
+  source.addEventListener('logs', (e) => {
+    const items = JSON.parse((e as MessageEvent).data) as LogItem[];
+    liveRows.value = [...items.reverse(), ...liveRows.value].slice(0, LIVE_MAX);
+  });
+  source.addEventListener('end', () => startLive());
+  source.onerror = () => (liveState.value = source?.readyState === EventSource.CLOSED ? 'error' : 'connecting');
+}
+watch([live, projectId, filters], () => (live.value ? startLive() : stopLive()));
+onBeforeUnmount(stopLive);
 
-const rows = computed(() => logs.data.value?.pages.flatMap((p) => p.data) ?? []);
+const rows = computed(() => (live.value ? liveRows.value : (logs.data.value?.pages.flatMap((p) => p.data) ?? [])));
+
+// Export: a plain link (GET, cookie-authenticated) to a streamed download of the current search.
+function exportUrl(format: 'ndjson' | 'csv') {
+  const params = new URLSearchParams({ format });
+  for (const [k, v] of Object.entries(filters.value)) for (const x of Array.isArray(v) ? v : [v]) params.append(k, String(x));
+  return `/api/v1/projects/${projectId.value}/logs/export?${params}`;
+}
+
+// Saved searches
+const qc = useQueryClient();
+const saved = useQuery({
+  queryKey: ['saved-queries', projectId],
+  queryFn: () => unwrap(api.GET('/api/v1/projects/{projectId}/saved-queries', { params: { path: { projectId: projectId.value } } })),
+  enabled: () => !!projectId.value,
+});
+const saveName = ref('');
+const saveShared = ref(false);
+const saveOpen = ref(false);
+const saveError = ref('');
+const saveQuery = useMutation({
+  mutationFn: () =>
+    unwrap(
+      api.POST('/api/v1/projects/{projectId}/saved-queries', {
+        params: { path: { projectId: projectId.value } },
+        body: { name: saveName.value, shared: saveShared.value, query: Object.fromEntries(Object.entries(route.query).filter(([k, v]) => k !== 'project' && typeof v === 'string')) as Record<string, string> },
+      }),
+    ),
+  onSuccess: () => {
+    saveOpen.value = false;
+    saveName.value = '';
+    saveError.value = '';
+    qc.invalidateQueries({ queryKey: ['saved-queries'] });
+  },
+  onError: (e) => (saveError.value = errorMessage(e)),
+});
+const deleteSaved = useMutation({
+  mutationFn: (id: string) => unwrap(api.DELETE('/api/v1/saved-queries/{savedQueryId}', { params: { path: { savedQueryId: id } } })),
+  onSuccess: () => qc.invalidateQueries({ queryKey: ['saved-queries'] }),
+});
+function applySaved(id: unknown) {
+  const q = saved.data.value?.data.find((x) => x.id === id)?.query as Record<string, string> | undefined;
+  if (!q) return;
+  range.value = (q.range as RangeKey) in RANGES ? (q.range as RangeKey) : '1h';
+  minSeverity.value = q.severity || 'all';
+  service.value = q.service || 'all';
+  search.value = q.q ?? '';
+  traceId.value = q.trace ?? '';
+}
+const selectedSaved = ref('');
 const total = computed(() =>
   (histogram.data.value?.data ?? []).reduce((sum, b) => sum + Object.values(b.counts).reduce((a, n) => a + n, 0), 0),
 );
@@ -202,12 +274,33 @@ function filterTrace(id: string) {
       </div>
       <div class="flex items-center gap-2 px-1">
         <Checkbox id="live" v-model="live" />
-        <Label for="live" class="text-sm font-normal">Live</Label>
+        <Label for="live" class="text-sm font-normal">Live tail</Label>
+        <span v-if="live" class="size-2 rounded-full" :class="{ 'bg-success': liveState === 'open', 'animate-pulse bg-amber-500': liveState === 'connecting', 'bg-destructive': liveState === 'error' }" :title="liveState" />
       </div>
+      <Select v-model="selectedSaved" @update:model-value="applySaved">
+        <SelectTrigger class="w-44" aria-label="Saved searches"><SelectValue placeholder="Saved searches" /></SelectTrigger>
+        <SelectContent>
+          <p v-if="!saved.data.value?.data.length" class="px-2 py-1.5 text-sm text-muted-foreground">None yet</p>
+          <SelectItem v-for="q in saved.data.value?.data ?? []" :key="q.id" :value="q.id">{{ q.name }}<span v-if="q.shared" class="ml-1 text-xs text-muted-foreground">· shared</span></SelectItem>
+        </SelectContent>
+      </Select>
+      <Button variant="outline" size="icon" aria-label="Save this search" @click="saveOpen = !saveOpen"><Bookmark class="size-4" /></Button>
+      <a :href="exportUrl('ndjson')" class="inline-flex" download><Button variant="outline" size="icon" aria-label="Export NDJSON" title="Export (NDJSON)" as="span"><Download class="size-4" /></Button></a>
+      <a :href="exportUrl('csv')" class="text-xs text-muted-foreground hover:text-foreground" download>CSV</a>
       <Button variant="outline" size="icon" aria-label="Refresh" @click="refresh"><RefreshCw class="size-4" :class="{ 'animate-spin': logs.isFetching.value }" /></Button>
     </div>
 
-    <div class="mb-3 rounded-xl border bg-card px-3 pt-2">
+    <form v-if="saveOpen" class="mb-3 flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3" @submit.prevent="saveQuery.mutate()">
+      <Input v-model="saveName" placeholder="Name this search" class="w-64" aria-label="Saved search name" required maxlength="100" />
+      <div class="flex items-center gap-2"><Checkbox id="share" v-model="saveShared" /><Label for="share" class="text-sm font-normal">Share with the organization</Label></div>
+      <Button type="submit" size="sm" :disabled="saveQuery.isPending.value">Save</Button>
+      <template v-if="selectedSaved && saved.data.value?.data.find((q) => q.id === selectedSaved)?.mine">
+        <Button type="button" variant="ghost" size="sm" @click="deleteSaved.mutate(selectedSaved); selectedSaved = ''"><Trash2 class="size-4" /> Delete selected</Button>
+      </template>
+      <p v-if="saveError" class="w-full text-sm text-destructive">{{ saveError }}</p>
+    </form>
+
+    <div v-if="!live" class="mb-3 rounded-xl border bg-card px-3 pt-2">
       <div class="flex items-center justify-between text-xs text-muted-foreground">
         <span>{{ formatNumber(total) }} events</span>
         <span v-if="histogram.data.value">{{ histogram.data.value.bucketSeconds }}s buckets</span>

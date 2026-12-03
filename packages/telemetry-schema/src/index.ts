@@ -172,7 +172,8 @@ export function sanitizeAttributes(
     const key = rawKey.slice(0, LIMITS.maxAttributeKeyLength);
     if (!key) continue;
     let v: AttributeValue;
-    if (value === null || value === undefined) v = null;
+    if (SENSITIVE_KEY.test(key)) v = FILTERED;
+    else if (value === null || value === undefined) v = null;
     else if (typeof value === 'string') v = value.slice(0, LIMITS.maxAttributeValueLength);
     else if (typeof value === 'number') v = Number.isFinite(value) ? value : null;
     else if (typeof value === 'boolean') v = value;
@@ -191,3 +192,5 @@ export function sanitizeAttributes(
   return out;
 }
 export * from './analytics.ts';
+import { FILTERED, SENSITIVE_KEY } from './errors.ts';
+export * from './errors.ts';
