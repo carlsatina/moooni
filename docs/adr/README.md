@@ -1,0 +1,13 @@
+# Architecture Decision Records
+
+Format: Context → Decision → Consequences. Status: Proposed | Accepted | Superseded by NNNN.
+New decisions get the next number; never rewrite an accepted ADR — supersede it.
+
+| # | Title | Status |
+|---|---|---|
+| 0001 | Modular monolith with role-based entry points | Accepted |
+| 0002 | Pluggable telemetry storage (PostgreSQL / ClickHouse) | Accepted |
+| 0003 | Pluggable batch queue (PostgreSQL / Redis) | Accepted |
+| 0004 | TypeBox as single source of truth for contracts | Accepted |
+| 0005 | At-least-once delivery with idempotent writes | Accepted |
+| 0006 | Cookie-free analytics via daily-salted visitor hash | Accepted |
