@@ -20,7 +20,8 @@
     "openapi:generate": "node scripts/generate-openapi.ts && pnpm --filter @moooni/api-client generate",
     "test:e2e": "pnpm --filter @moooni/web --filter @arshii/monitor build && playwright test",
     "bench:ingest": "node tests/performance/run-ingest-benchmark.ts",
-    "bench:analytics": "node tests/performance/run-analytics-benchmark.ts"
+    "bench:analytics": "node tests/performance/run-analytics-benchmark.ts",
+    "bench:logs": "node tests/performance/run-logs-benchmark.ts"
   },
   "devDependencies": {
     "@arshii/monitor-node": "workspace:*",

@@ -6,7 +6,7 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
 **Current phase:** Phase 3 — Error monitoring & centralized logging (SDKs, issues, logs features, source maps done; acceptance benchmark remaining). Phases 1 and 2 complete.
-**Next up:** Phase 3 acceptance: log search over 50 M rows < 500 ms (needs ~25 GB free disk; write `tests/performance/run-logs-benchmark.ts` like the analytics one). Optional: S3 artifact store, Node SDK process metrics. Then Phase 4 (upgrade Go toolchain ≥ 1.23 first).
+**Next up:** (1) log histogram is slow at scale (20 M rows: 24 h p95 1.8 s, 7 d p95 8.7 s) — add per-minute log volume rollups or a time-bounded approximate count; (2) run `pnpm bench:logs` with `LOGS=50000000` on a machine with ≥ 30 GB free to close Phase 3 acceptance; optional: S3 artifact store, Node SDK process metrics. Then Phase 4 (upgrade Go toolchain ≥ 1.23 first).
 
 ---
 
@@ -100,7 +100,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [x] Log search (filters, full-text, trace/request lookup, cursor pagination) — 2026-12-03 (Phase 1): `/logs` explorer; covered by `pipeline.int.test.ts` + onboarding e2e
 - [x] Live tail (SSE), saved queries, export — 2026-12-04: `GET /projects/:id/logs/stream` (SSE, arrival order with 30 s look-back so late-stored events are delivered, heartbeat, 1 h cap, 100 streams/process), `GET /projects/:id/logs/export` (NDJSON/CSV, 100 k rows, formula-injection-safe CSV, audited), saved queries (private or shared; author or project manager deletes); Logs page UI; integration + e2e tests
 - [x] Sensitive-data scrubbing tests — 2026-12-04: server-side `scrubValue`/`scrubText` (keys, URL query params, Bearer/Basic, `mk_*` keys, URL user-info) + SDK-side scrubbing; integration test asserts no secret reaches storage
-- [~] Acceptance tests & benchmark — 2026-12-04: same exception 10 000× → 1 issue (`errors.int.test.ts`, ~2 s), idempotency, workflow, scrubbing (no bodies/cookies/auth headers stored), live tail, export, Node SDK end-to-end and source-map fixtures all tested; **pending**: 50 M-row log search benchmark (< 500 ms first page) — needs ~25 GB free disk, only 13 GB available on the dev machine
+- [~] Acceptance tests & benchmark — 2026-12-04: same exception 10 000× → 1 issue (`errors.int.test.ts`, ~2 s), idempotency, workflow, scrubbing (no bodies/cookies/auth headers stored), live tail, export, Node SDK end-to-end and source-map fixtures all tested; log search benchmark `pnpm bench:logs` (`tests/performance/run-logs-benchmark.ts`): **20 M rows PASS, worst first-page p95 18 ms** (`reports/logs-2026-12-03-20M.md`; found and fixed rare-word full-text search, 2.2 s → ms). **Pending: the 50 M-row run** — ~560 bytes/row ⇒ ~28 GB, the dev machine has ~16 GB free; rerun with `LOGS=50000000` on a larger disk
 
 ## Phase 4 — Infrastructure monitoring
 - [ ] Go agent: config, collectors (CPU, load, temp, mem, swap, disk, IO, net, uptime, sysinfo, processes)
@@ -178,7 +178,9 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 ## Known limitations / open issues
 - Rate limits and the queue-depth cache are per process; with several ingestion replicas the effective limit is N× (fixed with Redis in Phase 7).
 - Revoking an ingestion key takes effect within `INGEST_KEY_CACHE_TTL_MS` (default 30 s).
-- Log search is token-based (`plainto_tsquery('simple')`): it matches whole words, not substrings.
+- Log search is token-based (`plainto_tsquery('simple')`): it matches whole words, not substrings. Plan choice: words among the most common lexemes of the two newest partitions (≥ 0.2 % of rows) walk the time index; other words use the GIN index (2026-12-04 fix: a rare word over 14 days took 2.2 s at 1 M rows, now ~40 ms). A query of common words that rarely co-occur falls back to GIN after a 250 ms budget (observed ~400 ms before cancellation).
+- Log attribute filters (`attr=key:value`) are not indexed.
+- Log histogram counts raw rows: slow on large ranges (20 M rows / 14 days: 24 h p95 1.8 s, 7 d p95 8.7 s). Services list 24 h p95 208 ms.
 - Retention is global (`RETENTION_LOGS_DAYS`); per-project retention arrives in Phase 8.
 - Deleting an organization/project deletes its logs synchronously (fine at Phase 1 volumes; make async later).
 - MFA (TOTP) and OIDC not implemented yet (planned Phase 8).
@@ -205,3 +207,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 2: browser SDK, analytics ingestion enrichment (visitor hash, UA, bots, GeoIP, internal IPs), analytics storage + rollups (ADR 0009), analytics API, goals, funnels, dashboard page, project/org deletion purges analytics; SQL-migration bookkeeping moved to schema `moooni_meta` |
 | 2026-12-04 | Phase 3: error ingestion (`/ingest/errors`, scrubbing), fingerprinting + issues (ADR 0010), issue API/workflow, Issues UI, browser error capture, Node SDK (`@arshii/monitor-node`), live tail (SSE), log export, saved queries; analytics rollups get a 15 min statement timeout; Phase 2 3 M-pageview benchmark PASS |
 | 2026-12-04 | Phase 3 source maps (ADR 0011): upload API, `moooni-cli`, filesystem artifact store, worker symbolication, fixture + integration tests; Phase 2 10 M benchmark: FAIL → fixed summary visitor count → PASS (56 ms) |
+| 2026-12-04 | Phase 3 log search benchmark (`bench:logs`): adaptive full-text plan (common lexemes walk the time index, rare ones use GIN); 20 M rows PASS (worst p95 18 ms); 50 M run pending (disk) |

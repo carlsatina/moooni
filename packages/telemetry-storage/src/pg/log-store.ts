@@ -4,6 +4,10 @@ import type { NormalizedEvent } from '@moooni/telemetry-schema';
 import type { HistogramBucket, LogQuery, LogRecord, LogStore, Page, TailQuery, TenantScope } from '../types.ts';
 
 const MAX_LIMIT = 500;
+/** How long a full-text search may walk the time index before switching to the GIN index. */
+const SEARCH_WALK_BUDGET_MS = 250;
+/** A lexeme in at least this share of rows is "common": walking the time index finds 100 matches quickly. */
+const COMMON_LEXEME_FREQ = 0.002;
 
 /** Build the shared WHERE clause. All values are bound parameters. */
 function where(q: Omit<LogQuery, 'cursor' | 'limit'>, params: unknown[]): string {
@@ -115,17 +119,64 @@ export class PgLogStore implements LogStore {
       w += ` AND (ts, event_id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`;
     }
     params.push(limit + 1);
-    const { rows } = await this.#pool.query(
-      `SELECT event_id, ts, received_at, severity, application_id, service, environment, release, host_id, container_id,
-              session_id, request_id, trace_id, span_id, message, attributes
-       FROM telemetry.logs WHERE ${w}
-       ORDER BY ts DESC, event_id DESC
-       LIMIT $${params.length}`,
-      params,
-    );
+    const sql = (order: string) =>
+      `SELECT ${COLUMNS} FROM telemetry.logs WHERE ${w} ORDER BY ${order} LIMIT $${params.length}`;
+    let rows: Record<string, unknown>[];
+    if (!q.search?.trim()) {
+      ({ rows } = await this.#pool.query(sql('ts DESC, event_id DESC'), params));
+    } else {
+      // Full-text: PostgreSQL estimates any lexeme outside its most-common list at ~0.5 % of rows, so it walks the
+      // time index and evaluates to_tsvector() row by row: fast for common words, very slow for rare ones.
+      // Try that plan under a short budget; if it doesn't finish, the term is rare: order by an expression the time
+      // index can't provide, which makes the planner use the GIN index (few matches) and sort them.
+      rows = await this.#searchAdaptive(sql, params, q.search.trim());
+    }
     const items: LogRecord[] = rows.slice(0, limit).map(toRecord);
     const last = items[items.length - 1];
     return { items, nextCursor: rows.length > limit && last ? encodeCursor([last.ts, last.eventId]) : null };
+  }
+
+  async #searchAdaptive(sql: (order: string) => string, params: unknown[], search: string): Promise<Record<string, unknown>[]> {
+    const ginOrder = `ts + interval '0 seconds' DESC, event_id DESC`;
+    // Rare term (not among the most common lexemes of recent partitions): go straight to the GIN index.
+    if (!(await this.#allCommon(search))) return (await this.#pool.query(sql(ginOrder), params)).rows;
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SET LOCAL statement_timeout = ${SEARCH_WALK_BUDGET_MS}`);
+      try {
+        const { rows } = await client.query(sql('ts DESC, event_id DESC'), params);
+        await client.query('COMMIT');
+        return rows;
+      } catch (err) {
+        await client.query('ROLLBACK');
+        if ((err as { code?: string }).code !== '57014') throw err; // query_canceled: our budget ran out
+      }
+      const { rows } = await client.query(sql(ginOrder), params);
+      return rows;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Lexeme → frequency from the statistics of the two newest log partitions' full-text index (refreshed every 10 min). */
+  #common: { at: number; freq: Map<string, number> } | null = null;
+
+  async #allCommon(search: string): Promise<boolean> {
+    if (!this.#common || Date.now() - this.#common.at > 10 * 60_000) {
+      const { rows } = await this.#pool.query<{ e: string; f: number }>(
+        `SELECT u.e, max(u.f) AS f
+         FROM (SELECT most_common_elems, most_common_elem_freqs FROM pg_stats
+               WHERE schemaname = 'telemetry' AND tablename LIKE 'logs\\_%\\_to\\_tsvector\\_idx' ESCAPE '\\'
+               ORDER BY tablename DESC LIMIT 2) s,
+              unnest(s.most_common_elems::text::text[], s.most_common_elem_freqs) AS u(e, f)
+         WHERE u.e IS NOT NULL GROUP BY u.e`,
+      );
+      this.#common = { at: Date.now(), freq: new Map(rows.map((r) => [r.e, Number(r.f)])) };
+    }
+    const { rows } = await this.#pool.query<{ l: string[] }>(`SELECT tsvector_to_array(to_tsvector('simple', $1)) AS l`, [search]);
+    const lexemes = rows[0]?.l ?? [];
+    return lexemes.length > 0 && lexemes.every((l) => (this.#common!.freq.get(l) ?? 0) >= COMMON_LEXEME_FREQ);
   }
 
   async tail(q: TailQuery, since: Date, limit: number): Promise<LogRecord[]> {

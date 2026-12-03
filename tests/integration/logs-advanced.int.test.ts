@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NodeClient } from '@arshii/monitor-node';
 import { call, createCtx, createKey, createProject, drain, ingest, login, setupAdmin, type Ctx, type Session } from './helpers.ts';
@@ -116,5 +117,42 @@ describe('Node SDK end-to-end', () => {
     expect(ev).toMatchObject({ requestId: 'req-e2e', traceId: 'a'.repeat(32), service: 'checkout' });
     const logs = (await call(ctx, s, 'GET', `/api/v1/projects/${project}/logs?traceId=${'a'.repeat(32)}`)).json().data;
     expect(logs.map((l: { message: string }) => l.message)).toEqual(['charging card']);
+  });
+});
+
+describe('full-text search plans', () => {
+  it('returns the same newest-first pages for common words (time-index walk) and rare words (GIN)', async () => {
+    const N = 2400;
+    const t0 = Date.now() - 50 * 60_000; // 2 400 s of logs, inside the default 1 h range
+    const events = Array.from({ length: N }, (_, i) => ({
+      event_type: 'LOG',
+      event_id: randomUUID(),
+      timestamp: new Date(t0 + i * 1000).toISOString(),
+      data: { message: `request handled ${i}${i % 600 === 0 ? ' zebra' : ''}` },
+    }));
+    const fast = (await createKey(ctx, s, { type: 'SERVER_INGEST', projectId: project, rateLimitPerSec: 10_000 })).token;
+    for (let i = 0; i < N; i += 1000) expect((await ingest(ctx, fast, events.slice(i, i + 1000))).statusCode).toBe(202);
+    await drain(ctx);
+    await ctx.s.pool.query('ANALYZE telemetry.logs');
+    // Precondition for the two plans: "handled" is a common lexeme (walk), "zebra" (4 in 2 400) is not (GIN).
+    const { rows } = await ctx.s.pool.query(
+      `SELECT u.e, u.f FROM pg_stats, unnest(most_common_elems::text::text[], most_common_elem_freqs) u(e, f)
+       WHERE schemaname = 'telemetry' AND tablename LIKE 'logs%to_tsvector_idx' AND u.e IN ('handled', 'zebra')`,
+    );
+    const freq = Object.fromEntries(rows.map((r) => [r.e, Number(r.f)]));
+    expect(freq.handled).toBeGreaterThanOrEqual(0.002);
+    expect(freq.zebra ?? 0).toBeLessThan(0.002);
+
+    const page = async (q: string, limit: number, cursor?: string) =>
+      (await call(ctx, s, 'GET', `/api/v1/projects/${project}/logs?q=${q}&limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)).json();
+    const common1 = await page('handled', 100);
+    expect(common1.data.map((l: { message: string }) => l.message.split(' ')[2])).toEqual(Array.from({ length: 100 }, (_, i) => String(N - 1 - i)));
+    expect((await page('handled', 100, common1.nextCursor)).data[0].message).toMatch(new RegExp(`^request handled ${N - 101}`));
+
+    const rare1 = await page('zebra', 2);
+    expect(rare1.data.map((l: { message: string }) => l.message)).toEqual(['request handled 1800 zebra', 'request handled 1200 zebra']);
+    const rare2 = await page('zebra', 2, rare1.nextCursor);
+    expect(rare2.data.map((l: { message: string }) => l.message)).toEqual(['request handled 600 zebra', 'request handled 0 zebra']);
+    expect(rare2.nextCursor).toBeNull();
   });
 });
