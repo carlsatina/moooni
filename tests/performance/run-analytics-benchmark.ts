@@ -14,7 +14,7 @@ import pg from 'pg';
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { PgQueue } from '@moooni/queue';
-import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgMetricStore, createPgPool } from '@moooni/telemetry-storage';
+import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgMetricStore, PgUptimeStore, createPgPool } from '@moooni/telemetry-storage';
 import { buildApp } from '@moooni/api';
 import { runAllMigrations } from '../../apps/worker/src/migrate.ts';
 
@@ -46,7 +46,8 @@ const prisma = createPrisma({ url });
 const analytics = new PgAnalyticsStore(pool);
 const app = await buildApp(
   { config, prisma, pool, logger: createLogger('bench', 'warn'), logs: new PgLogStore(pool), analytics, issues: new PgIssueStore(pool), artifacts: new FsArtifactStore(config.artifacts.dir), platformMetrics: new PgPlatformMetricsStore(pool),
-    infraMetrics: new PgMetricStore(pool), queue: new PgQueue(pool, { maxPendingEvents: 1000 }) },
+    infraMetrics: new PgMetricStore(pool),
+    uptime: new PgUptimeStore(pool), queue: new PgQueue(pool, { maxPendingEvents: 1000 }) },
   { docs: false },
 );
 await app.ready();

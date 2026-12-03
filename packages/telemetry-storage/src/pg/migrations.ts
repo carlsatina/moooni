@@ -278,4 +278,49 @@ CREATE TABLE telemetry.metrics_container_1h (
 );
 `,
   },
+  {
+    name: '0006_uptime',
+    sql: `
+-- One row per uptime check (ADR 0014).
+CREATE TABLE telemetry.uptime_results (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  monitor_id      uuid        NOT NULL,
+  ts              timestamptz NOT NULL,
+  ok              boolean     NOT NULL,
+  status_code     smallint,
+  latency_ms      integer     NOT NULL,
+  error           text,
+  region          text        NOT NULL DEFAULT ''
+) PARTITION BY RANGE (ts);
+CREATE INDEX uptime_results_monitor_ts_idx ON telemetry.uptime_results (monitor_id, ts DESC);
+
+-- Daily per-monitor figures for long-range reports (latency percentiles are exact per day).
+CREATE TABLE telemetry.uptime_daily (
+  organization_id uuid    NOT NULL,
+  project_id      uuid    NOT NULL,
+  monitor_id      uuid    NOT NULL,
+  day             date    NOT NULL,
+  checks          integer NOT NULL,
+  failures        integer NOT NULL,
+  latency_avg     real,
+  latency_p50     real,
+  latency_p95     real,
+  latency_max     integer,
+  PRIMARY KEY (monitor_id, day)
+);
+CREATE INDEX uptime_daily_project_day_idx ON telemetry.uptime_daily (project_id, day);
+
+-- Confirmed status transitions (up, down, paused): time-weighted availability and outage history.
+CREATE TABLE telemetry.uptime_state_changes (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  monitor_id      uuid        NOT NULL,
+  ts              timestamptz NOT NULL,
+  status          text        NOT NULL,
+  error           text
+);
+CREATE INDEX uptime_state_changes_monitor_ts_idx ON telemetry.uptime_state_changes (monitor_id, ts);
+`,
+  },
 ];

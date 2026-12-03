@@ -25,9 +25,15 @@ export interface Config {
     maxAttempts: number;
     concurrency: number;
   };
-  retention: { logsDays: number; analyticsDays: number; analyticsRollupDays: number; errorsDays: number; metricsDays: number; metricsRollupDays: number; platformMetricsDays: number };
+  retention: { logsDays: number; analyticsDays: number; analyticsRollupDays: number; errorsDays: number; metricsDays: number; metricsRollupDays: number; uptimeDays: number; uptimeRollupDays: number; platformMetricsDays: number };
   analytics: { geoipDbPath: string | undefined };
   artifacts: { dir: string; maxSourceMapBytes: number };
+  uptime: {
+    /** Internal ranges uptime checks and webhooks may reach (default: none — private addresses are refused). */
+    allowCidrs: string[];
+    concurrency: number;
+    perOrgConcurrency: number;
+  };
   trustProxy: boolean;
 }
 
@@ -97,6 +103,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       errorsDays: int(env, 'RETENTION_ERRORS_DAYS', 30),
       metricsDays: int(env, 'RETENTION_METRICS_DAYS', 7),
       metricsRollupDays: int(env, 'RETENTION_METRICS_ROLLUP_DAYS', 90),
+      uptimeDays: int(env, 'RETENTION_UPTIME_DAYS', 30),
+      uptimeRollupDays: int(env, 'RETENTION_UPTIME_ROLLUP_DAYS', 400),
       platformMetricsDays: int(env, 'RETENTION_PLATFORM_METRICS_DAYS', 7),
     },
     trustProxy: bool(env, 'TRUST_PROXY', false),
@@ -104,6 +112,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     artifacts: {
       dir: env.ARTIFACTS_DIR || './data/artifacts',
       maxSourceMapBytes: int(env, 'SOURCEMAP_MAX_BYTES', 50 * 1024 * 1024),
+    },
+    uptime: {
+      allowCidrs: (env.UPTIME_ALLOW_CIDRS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+      concurrency: int(env, 'UPTIME_CONCURRENCY', 50),
+      perOrgConcurrency: int(env, 'UPTIME_ORG_CONCURRENCY', 10),
     },
   };
 }

@@ -80,6 +80,8 @@ model Organization {
   applications Application[]
   apiKeys      ApiKey[]
 
+  notificationChannels NotificationChannel[]
+
   @@map("organizations")
 }
 
@@ -112,6 +114,10 @@ model Project {
   sourceMaps     SourceMapArtifact[]
   servers        Server[]
   containers     Container[]
+  monitors       UptimeMonitor[]
+  maintenance    MaintenanceWindow[]
+  alertRules     AlertRule[]
+  incidents      Incident[]
 
   @@unique([organizationId, slug])
   @@map("projects")
@@ -305,4 +311,232 @@ model Container {
   @@unique([projectId, hostId, containerId])
   @@index([projectId, hostId, lastSeenAt])
   @@map("containers")
+}
+
+/// An uptime check (ADR 0014). `config` holds the kind-specific settings (URL, keyword, port, record type…).
+model UptimeMonitor {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  organizationId      String    @map("organization_id") @db.Uuid
+  projectId           String    @map("project_id") @db.Uuid
+  name                String
+  kind                String // http | tcp | dns
+  config              Json
+  intervalSec         Int       @default(60) @map("interval_sec")
+  /// Interval while failing (until confirmed down) and while down: confirms and clears outages faster.
+  retryIntervalSec    Int       @default(20) @map("retry_interval_sec")
+  timeoutMs           Int       @default(10000) @map("timeout_ms")
+  /// Consecutive failed checks before the monitor is DOWN.
+  failureThreshold    Int       @default(3) @map("failure_threshold")
+  /// Consecutive successful checks before a DOWN monitor is UP again.
+  recoveryThreshold   Int       @default(1) @map("recovery_threshold")
+  enabled             Boolean   @default(true)
+  /// up | down | pending (failing, not yet confirmed) | unknown (no check yet) | paused
+  status              String    @default("unknown")
+  statusSince         DateTime  @default(now()) @map("status_since") @db.Timestamptz(3)
+  consecutiveFailures Int       @default(0) @map("consecutive_failures")
+  consecutiveOk       Int       @default(0) @map("consecutive_ok")
+  lastCheckedAt       DateTime? @map("last_checked_at") @db.Timestamptz(3)
+  lastLatencyMs       Int?      @map("last_latency_ms")
+  lastStatusCode      Int?      @map("last_status_code")
+  lastError           String?   @map("last_error")
+  certExpiresAt       DateTime? @map("cert_expires_at") @db.Timestamptz(3)
+  nextRunAt           DateTime  @default(now()) @map("next_run_at") @db.Timestamptz(3)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  project             Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([enabled, nextRunAt])
+  @@index([projectId])
+  @@map("uptime_monitors")
+}
+
+/// Planned maintenance: checks and alert evaluation continue, notifications are suppressed and the time is excluded
+/// from SLA figures. Applies to the listed monitors / servers, or to the whole project when both lists are empty.
+model MaintenanceWindow {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  name           String
+  startsAt       DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt         DateTime @map("ends_at") @db.Timestamptz(3)
+  /// none | daily | weekly — repeats [startsAt, endsAt) every day / week.
+  recurrence     String   @default("none")
+  monitorIds     String[] @default([]) @map("monitor_ids")
+  hostIds        String[] @default([]) @map("host_ids")
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("maintenance_windows")
+}
+
+/// An alert condition (ADR 0015). `config` is kind-specific (targets, metric, threshold, window).
+model AlertRule {
+  id                   String       @id @default(uuid(7)) @db.Uuid
+  organizationId       String       @map("organization_id") @db.Uuid
+  projectId            String       @map("project_id") @db.Uuid
+  name                 String
+  /// uptime_down | server_offline | host_metric | container_down | error_new_issue | error_spike | log_match
+  kind                 String
+  config               Json         @default("{}")
+  severity             String       @default("critical") // critical | warning | info
+  enabled              Boolean      @default(true)
+  channelIds           String[]     @default([]) @map("channel_ids")
+  /// Minimum minutes between repeated notifications for the same incident while it stays open (0 = never repeat).
+  renotifyMinutes      Int          @default(0) @map("renotify_minutes")
+  escalateAfterMinutes Int?         @map("escalate_after_minutes")
+  escalationChannelIds String[]     @default([]) @map("escalation_channel_ids")
+  createdAt            DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  project              Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  states               AlertState[]
+
+  @@index([projectId])
+  @@index([enabled, kind])
+  @@map("alert_rules")
+}
+
+/// State of one alert: a rule applied to one target (dedupKey, e.g. "monitor:<id>", "host:<id>").
+model AlertState {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  ruleId         String    @map("rule_id") @db.Uuid
+  dedupKey       String    @map("dedup_key")
+  /// ok | pending | firing
+  status         String    @default("ok")
+  /// Consecutive evaluations meeting the condition.
+  hits           Int       @default(0)
+  label          String
+  message        String?
+  value          Float?
+  pendingSince   DateTime? @map("pending_since") @db.Timestamptz(3)
+  firedAt        DateTime? @map("fired_at") @db.Timestamptz(3)
+  resolvedAt     DateTime? @map("resolved_at") @db.Timestamptz(3)
+  incidentId     String?   @map("incident_id") @db.Uuid
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  rule           AlertRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  incident       Incident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+
+  @@unique([ruleId, dedupKey])
+  @@index([incidentId])
+  @@map("alert_states")
+}
+
+model Incident {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  organizationId   String          @map("organization_id") @db.Uuid
+  projectId        String          @map("project_id") @db.Uuid
+  title            String
+  severity         String
+  /// OPEN | ACKNOWLEDGED | INVESTIGATING | RESOLVED
+  status           String          @default("OPEN")
+  /// Alerts with the same group key join an open incident (storm protection).
+  groupKey         String          @map("group_key")
+  ruleIds          String[]        @default([]) @map("rule_ids")
+  openedAt         DateTime        @default(now()) @map("opened_at") @db.Timestamptz(3)
+  lastAlertAt      DateTime        @default(now()) @map("last_alert_at") @db.Timestamptz(3)
+  acknowledgedAt   DateTime?       @map("acknowledged_at") @db.Timestamptz(3)
+  acknowledgedById String?         @map("acknowledged_by_id") @db.Uuid
+  assigneeId       String?         @map("assignee_id") @db.Uuid
+  resolvedAt       DateTime?       @map("resolved_at") @db.Timestamptz(3)
+  resolvedById     String?         @map("resolved_by_id") @db.Uuid
+  /// Alerts that joined since the last notification (sent as one batched update).
+  pendingUpdate    Boolean         @default(false) @map("pending_update")
+  lastNotifiedAt   DateTime?       @map("last_notified_at") @db.Timestamptz(3)
+  escalatedAt      DateTime?       @map("escalated_at") @db.Timestamptz(3)
+  project          Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  alerts           AlertState[]
+  events           IncidentEvent[]
+
+  @@index([projectId, status, lastAlertAt])
+  @@index([organizationId, openedAt])
+  @@map("incidents")
+}
+
+model IncidentEvent {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  incidentId String   @map("incident_id") @db.Uuid
+  ts         DateTime @default(now()) @db.Timestamptz(3)
+  /// opened | alert_fired | alert_resolved | status | assigned | comment | notified | escalated | resolved | suppressed
+  type       String
+  userId     String?  @map("user_id") @db.Uuid
+  data       Json     @default("{}")
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId, ts])
+  @@map("incident_events")
+}
+
+/// Mutes notifications for matching alerts until endsAt (evaluation continues).
+model Silence {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  projectId      String?  @map("project_id") @db.Uuid
+  ruleId         String?  @map("rule_id") @db.Uuid
+  /// Matches alert dedup keys by prefix (empty = all alerts in scope).
+  matcher        String   @default("")
+  reason         String?
+  startsAt       DateTime @default(now()) @map("starts_at") @db.Timestamptz(3)
+  endsAt         DateTime @map("ends_at") @db.Timestamptz(3)
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([organizationId, endsAt])
+  @@map("silences")
+}
+
+/// Where notifications go. `config` is encrypted (SecretBox, AES-256-GCM): webhook URLs and bot tokens are secrets.
+model NotificationChannel {
+  id             String                 @id @default(uuid(7)) @db.Uuid
+  organizationId String                 @map("organization_id") @db.Uuid
+  name           String
+  /// email | telegram | slack | discord | teams | webhook
+  type           String
+  configEnc      String                 @map("config_enc")
+  enabled        Boolean                @default(true)
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  organization   Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  deliveries     NotificationDelivery[]
+
+  @@index([organizationId])
+  @@map("notification_channels")
+}
+
+model NotificationDelivery {
+  id             String              @id @default(uuid(7)) @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
+  channelId      String              @map("channel_id") @db.Uuid
+  incidentId     String?             @map("incident_id") @db.Uuid
+  /// opened | update | resolved | escalation | reminder | test
+  kind           String
+  message        Json
+  /// pending | sending | sent | failed
+  status         String              @default("pending")
+  attempts       Int                 @default(0)
+  nextAttemptAt  DateTime            @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError      String?             @map("last_error")
+  sentAt         DateTime?           @map("sent_at") @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  channel        NotificationChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([incidentId])
+  @@map("notification_deliveries")
+}
+
+/// In-app notification for one user (incidents opened/resolved in organizations they belong to).
+model InAppNotification {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  incidentId     String?   @map("incident_id") @db.Uuid
+  title          String
+  body           String
+  severity       String    @default("info")
+  readAt         DateTime? @map("read_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId, readAt, createdAt])
+  @@map("in_app_notifications")
 }

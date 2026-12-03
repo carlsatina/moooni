@@ -34,6 +34,7 @@
     "@moooni/shared": "workspace:*",
     "@moooni/telemetry-schema": "workspace:*",
     "@moooni/telemetry-storage": "workspace:*",
+    "@moooni/uptime": "workspace:*",
     "@moooni/worker": "workspace:*",
     "@playwright/test": "^1.65.2",
     "@types/node": "^24.19.4",

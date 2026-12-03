@@ -29,3 +29,5 @@ export { PgIssueStore } from './pg/issue-store.ts';
 export * from './artifacts.ts';
 export * from './metric-types.ts';
 export { PgMetricStore } from './pg/metric-store.ts';
+export * from './uptime-types.ts';
+export { PgUptimeStore, subtractIntervals } from './pg/uptime-store.ts';

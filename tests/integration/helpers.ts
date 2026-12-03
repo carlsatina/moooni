@@ -12,6 +12,7 @@ import {
   PgLogStore,
   PgPlatformMetricsStore,
   PgMetricStore,
+  PgUptimeStore,
   PgRetentionManager,
   createPgPool,
   FsArtifactStore,
@@ -55,6 +56,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     artifacts: new FsArtifactStore(config.artifacts.dir),
     platformMetrics: new PgPlatformMetricsStore(pool),
     infraMetrics: new PgMetricStore(pool),
+    uptime: new PgUptimeStore(pool),
     queue,
   };
   const ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
@@ -74,7 +76,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
   });
   const retention = new PgRetentionManager(pool, config.retention);
   await retention.ensurePartitions();
-  const maintenance = new Maintenance(retention, s.analytics, prisma, logger, s.infraMetrics);
+  const maintenance = new Maintenance(retention, s.analytics, prisma, logger, { metrics: s.infraMetrics, uptime: s.uptime });
   return {
     app,
     s,
@@ -86,7 +88,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
         `TRUNCATE public.users, public.organizations, public.sessions, public.audit_logs, public.system_settings CASCADE`,
       );
       await pool.query(
-        'TRUNCATE telemetry.logs, telemetry.log_volume, telemetry.error_events, telemetry.issues, telemetry.metrics_host, telemetry.metrics_container, telemetry.metrics_host_1h, telemetry.metrics_container_1h CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
+        'TRUNCATE telemetry.logs, telemetry.log_volume, telemetry.error_events, telemetry.issues, telemetry.metrics_host, telemetry.metrics_container, telemetry.metrics_host_1h, telemetry.metrics_container_1h, telemetry.uptime_results, telemetry.uptime_daily, telemetry.uptime_state_changes CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
       );
     },
     async close() {

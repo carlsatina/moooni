@@ -20,6 +20,7 @@ import { issueRoutes } from './routes/issues.ts';
 import { savedQueryRoutes } from './routes/saved-queries.ts';
 import { sourceMapRoutes } from './routes/source-maps.ts';
 import { infrastructureRoutes } from './routes/infrastructure.ts';
+import { uptimeRoutes } from './routes/uptime.ts';
 import { adminRoutes } from './routes/admin.ts';
 
 export interface BuildOptions {
@@ -118,6 +119,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       await savedQueryRoutes(a, s);
       await sourceMapRoutes(a, s);
       await infrastructureRoutes(a, s);
+      await uptimeRoutes(a, s);
       await adminRoutes(a, s);
     },
     { prefix: '/api/v1' },

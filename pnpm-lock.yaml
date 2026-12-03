@@ -38,6 +38,9 @@ importers:
       '@moooni/telemetry-storage':
         specifier: workspace:*
         version: link:packages/telemetry-storage
+      '@moooni/uptime':
+        specifier: workspace:*
+        version: link:packages/uptime
       '@moooni/worker':
         specifier: workspace:*
         version: link:apps/worker
@@ -116,6 +119,9 @@ importers:
       '@moooni/telemetry-storage':
         specifier: workspace:*
         version: link:../../packages/telemetry-storage
+      '@moooni/uptime':
+        specifier: workspace:*
+        version: link:../../packages/uptime
       '@moooni/worker':
         specifier: workspace:*
         version: link:../worker
@@ -255,6 +261,9 @@ importers:
       '@moooni/telemetry-storage':
         specifier: workspace:*
         version: link:../../packages/telemetry-storage
+      '@moooni/uptime':
+        specifier: workspace:*
+        version: link:../../packages/uptime
 
   packages/api-client:
     dependencies:
@@ -347,6 +356,8 @@ importers:
       '@types/pg':
         specifier: ^8.15.0
         version: 8.23.1
+
+  packages/uptime: {}
 
 packages:
 

@@ -1,5 +1,5 @@
 import type { Logger } from '@moooni/shared';
-import type { AnalyticsStore, MetricStore, RetentionManager } from '@moooni/telemetry-storage';
+import type { AnalyticsStore, MetricStore, RetentionManager, UptimeStore } from '@moooni/telemetry-storage';
 import type { PrismaClient } from '@moooni/database';
 
 const DAY = 86_400_000;
@@ -19,9 +19,17 @@ export class Maintenance {
   readonly #prisma: PrismaClient;
   readonly #logger: Logger;
   readonly #metricStore: MetricStore | null;
+  readonly #uptimeStore: UptimeStore | null;
   #metricHoursDone = false;
-  constructor(retention: RetentionManager, analytics: AnalyticsStore, prisma: PrismaClient, logger: Logger, metricStore: MetricStore | null = null) {
-    this.#metricStore = metricStore;
+  constructor(
+    retention: RetentionManager,
+    analytics: AnalyticsStore,
+    prisma: PrismaClient,
+    logger: Logger,
+    stores: { metrics?: MetricStore; uptime?: UptimeStore } = {},
+  ) {
+    this.#metricStore = stores.metrics ?? null;
+    this.#uptimeStore = stores.uptime ?? null;
     this.#retention = retention;
     this.#analytics = analytics;
     this.#prisma = prisma;
@@ -36,7 +44,10 @@ export class Maintenance {
   async rollups(now = new Date()): Promise<void> {
     const today = Math.floor(now.getTime() / DAY) * DAY;
     const back = this.#lastFinalized === null ? 4 : 2;
-    for (let d = back; d >= 1; d--) await this.#analytics.rollupDay(new Date(today - d * DAY));
+    for (let d = back; d >= 1; d--) {
+      await this.#analytics.rollupDay(new Date(today - d * DAY));
+      await this.#uptimeStore?.rollupDay(new Date(today - d * DAY));
+    }
     this.#lastFinalized = new Date(today).toISOString().slice(0, 10);
   }
 
