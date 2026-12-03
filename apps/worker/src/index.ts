@@ -5,6 +5,7 @@ import {
   PgAnalyticsStore,
   PgIssueStore,
   PgLogStore,
+  PgMetricStore,
   PgPlatformMetricsStore,
   PgRetentionManager,
   FsArtifactStore,
@@ -13,11 +14,13 @@ import {
 import type { PrismaClient } from '@moooni/database';
 import { TelemetryWorker } from './telemetry-worker.ts';
 import { Maintenance } from './maintenance.ts';
+import { InfraProcessor } from './infra/processor.ts';
 import { ErrorProcessor } from './errors/processor.ts';
 import { SourceMapSymbolicator, prismaSourceMapLookup } from './errors/sourcemaps.ts';
 
 export { TelemetryWorker, SUPPORTED_EVENT_TYPES } from './telemetry-worker.ts';
 export { Maintenance } from './maintenance.ts';
+export { InfraProcessor } from './infra/processor.ts';
 export { runAllMigrations } from './migrate.ts';
 
 export interface WorkerRuntime {
@@ -35,9 +38,11 @@ export async function startWorker(
   metrics.start();
   const retention = new PgRetentionManager(pool, config.retention);
   const analytics = new PgAnalyticsStore(pool);
-  const maintenance = new Maintenance(retention, analytics, prisma, logger);
+  const metricStore = new PgMetricStore(pool);
+  const maintenance = new Maintenance(retention, analytics, prisma, logger, metricStore);
   await maintenance.runOnce(); // partitions must exist before the first insert
   void maintenance.rollups().catch((err) => logger.error({ err }, 'initial analytics rollup failed'));
+  void maintenance.metricRollups().catch((err) => logger.error({ err }, 'initial metric rollup failed'));
   maintenance.start();
   const worker = new TelemetryWorker({
     queue: new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents }),
@@ -48,6 +53,7 @@ export async function startWorker(
       logger,
       new SourceMapSymbolicator(prismaSourceMapLookup(prisma), new FsArtifactStore(config.artifacts.dir)),
     ),
+    infra: new InfraProcessor(prisma, metricStore),
     metrics,
     logger,
     ...config.worker,

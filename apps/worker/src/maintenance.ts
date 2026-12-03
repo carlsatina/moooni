@@ -1,8 +1,9 @@
 import type { Logger } from '@moooni/shared';
-import type { AnalyticsStore, RetentionManager } from '@moooni/telemetry-storage';
+import type { AnalyticsStore, MetricStore, RetentionManager } from '@moooni/telemetry-storage';
 import type { PrismaClient } from '@moooni/database';
 
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 
 /**
  * Housekeeping: partitions ahead of time, retention, expired sessions and old analytics salts (hourly);
@@ -11,12 +12,16 @@ const DAY = 86_400_000;
 export class Maintenance {
   #timer: NodeJS.Timeout | null = null;
   #rollupTimer: NodeJS.Timeout | null = null;
+  #metricTimer: NodeJS.Timeout | null = null;
   #lastFinalized: string | null = null;
   readonly #retention: RetentionManager;
   readonly #analytics: AnalyticsStore;
   readonly #prisma: PrismaClient;
   readonly #logger: Logger;
-  constructor(retention: RetentionManager, analytics: AnalyticsStore, prisma: PrismaClient, logger: Logger) {
+  readonly #metricStore: MetricStore | null;
+  #metricHoursDone = false;
+  constructor(retention: RetentionManager, analytics: AnalyticsStore, prisma: PrismaClient, logger: Logger, metricStore: MetricStore | null = null) {
+    this.#metricStore = metricStore;
     this.#retention = retention;
     this.#analytics = analytics;
     this.#prisma = prisma;
@@ -33,6 +38,19 @@ export class Maintenance {
     const back = this.#lastFinalized === null ? 4 : 2;
     for (let d = back; d >= 1; d--) await this.#analytics.rollupDay(new Date(today - d * DAY));
     this.#lastFinalized = new Date(today).toISOString().slice(0, 10);
+  }
+
+  /**
+   * Hourly infrastructure rollups (ADR 0013). The last 2 complete hours are recomputed every run (late samples and
+   * agent backfill after short outages); after a start, the last 26 hours, so a restart or a longer agent outage
+   * (backfilled from its disk buffer) is covered.
+   */
+  async metricRollups(now = new Date()): Promise<void> {
+    if (!this.#metricStore) return;
+    const hour = Math.floor(now.getTime() / HOUR) * HOUR;
+    const back = this.#metricHoursDone ? 2 : 26;
+    for (let h = back; h >= 1; h--) await this.#metricStore.rollupHour(new Date(hour - h * HOUR));
+    this.#metricHoursDone = true;
   }
 
   async runOnce(): Promise<void> {
@@ -56,10 +74,16 @@ export class Maintenance {
       60 * 60_000,
     );
     this.#rollupTimer.unref();
+    this.#metricTimer ??= setInterval(
+      () => void this.metricRollups().catch((err) => this.#logger.error({ err }, 'metric rollup failed')),
+      10 * 60_000,
+    );
+    this.#metricTimer.unref();
   }
   stop(): void {
     if (this.#timer) clearInterval(this.#timer);
     if (this.#rollupTimer) clearInterval(this.#rollupTimer);
-    this.#timer = this.#rollupTimer = null;
+    if (this.#metricTimer) clearInterval(this.#metricTimer);
+    this.#timer = this.#rollupTimer = this.#metricTimer = null;
   }
 }

@@ -57,6 +57,8 @@ const ENDPOINTS: Record<string, ReadonlySet<EventType> | 'any'> = {
   events: 'any',
   logs: new Set(['LOG']),
   errors: new Set(['ERROR']),
+  metrics: new Set(['METRIC']),
+  heartbeat: new Set(['HEARTBEAT']),
   analytics: new Set(['PAGE_VIEW', 'CUSTOM_EVENT']),
 };
 

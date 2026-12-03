@@ -6,6 +6,8 @@ export interface PgRetentionOptions {
   analyticsDays: number;
   analyticsRollupDays: number;
   errorsDays: number;
+  metricsDays: number;
+  metricsRollupDays: number;
   platformMetricsDays: number;
   /** Days ahead to pre-create partitions for. */
   precreateDays?: number;
@@ -20,6 +22,8 @@ const PARTITIONED = (o: PgRetentionOptions) => [
   { table: 'logs', days: o.logsDays },
   { table: 'analytics_events', days: o.analyticsDays },
   { table: 'error_events', days: o.errorsDays },
+  { table: 'metrics_host', days: o.metricsDays },
+  { table: 'metrics_container', days: o.metricsDays },
 ];
 
 /**
@@ -74,8 +78,10 @@ export class PgRetentionManager implements RetentionManager {
     await this.#pool.query(`DELETE FROM telemetry.platform_metrics WHERE bucket < now() - ($1::int * interval '1 day')`, [
       this.#opts.platformMetricsDays,
     ]);
-    // Issues with no occurrence left within retention disappear with their last events.
     await this.#pool.query(`DELETE FROM telemetry.log_volume WHERE slot < now() - ($1::int * interval '1 day')`, [this.#opts.logsDays]);
+    for (const t of ['metrics_host_1h', 'metrics_container_1h'])
+      await this.#pool.query(`DELETE FROM telemetry.${t} WHERE hour < now() - ($1::int * interval '1 day')`, [this.#opts.metricsRollupDays]);
+    // Issues with no occurrence left within retention disappear with their last events.
     await this.#pool.query(`DELETE FROM telemetry.issues WHERE last_seen < now() - ($1::int * interval '1 day')`, [this.#opts.errorsDays]);
     await this.#pool.query(`DELETE FROM telemetry.analytics_daily WHERE day < (now() - ($1::int * interval '1 day'))::date`, [
       this.#opts.analyticsRollupDays,

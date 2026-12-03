@@ -11,8 +11,10 @@ How SDKs, agents and custom clients send telemetry to Moooni. Contracts live in
 | `POST /api/v1/ingest/logs` | `LOG` |
 | `POST /api/v1/ingest/analytics` | `PAGE_VIEW`, `CUSTOM_EVENT` |
 | `POST /api/v1/ingest/errors` | `ERROR` |
+| `POST /api/v1/ingest/metrics` | `METRIC` (infrastructure agent) |
+| `POST /api/v1/ingest/heartbeat` | `HEARTBEAT` (infrastructure agent) |
 
-More endpoints (`/metrics`, `/traces`, `/heartbeat`) are added as each type gets storage.
+More endpoints (`/traces`) are added as each type gets storage.
 Until then, unsupported types are rejected **per event** with `event_type_not_supported_yet`.
 
 ## Authentication
@@ -113,6 +115,27 @@ The server scrubs again before storage: keys that look sensitive (password, secr
 Moooni keys and URL user-info are filtered in messages and URLs. **Send `timestamp`** with every error: deduplication of a
 retried event relies on the same `(event_id, timestamp)`.
 
+### Infrastructure `data` (METRIC, HEARTBEAT)
+
+Sent by the Go agent (`agents/infrastructure-go`) with an `AGENT` key; storage in [ADR 0013](../adr/0013-infrastructure-metrics-storage.md).
+Both types **require `host_id`** (the agent uses `/etc/machine-id`), which identifies the server within the project.
+
+`METRIC` with `data.kind = "host"`: `cpu { usage_pct, user_pct, system_pct, iowait_pct, steal_pct, cores }`,
+`load { l1, l5, l15 }`, `mem { total, used, available, used_pct, swap_total, swap_used }` (bytes),
+`disks[] { mount, device, fstype, total, used, used_pct, inodes_used_pct }`,
+`disk_io[] { device, read_bps, write_bps, read_iops, write_iops }`, `net[] { iface, rx_bps, tx_bps, rx_errors, tx_errors }`,
+`temps[] { sensor, celsius }`, `processes`, `uptime_sec`. `cpu`, `load`, `mem` and `temps` are optional (the first
+sample after start has no rates); arrays hold at most 64 entries.
+
+`METRIC` with `data.kind = "containers"`: `docker_version`, `containers[]` (≤ 500) with `id`, `name`, `image`, `state`,
+`health?`, `restarts`, `started_at?`, `compose_project?`, `compose_service?`, `cpu_pct` (100 = one core), `mem_used`,
+`mem_limit`, `mem_pct`, `net_rx_bps`, `net_tx_bps`, `blk_read_bps`, `blk_write_bps`.
+
+`HEARTBEAT`: `agent_version`, `interval_sec`, `heartbeat_sec?`, `inventory { hostname, os, platform, platform_version,
+kernel, arch, cpu_model, cores, mem_total, boot_time (epoch s), virtualization? }`, `docker? { enabled, available }`,
+`buffer? { batches, bytes, dropped }`. The newest heartbeat per host updates the server's inventory; an older one
+(replayed after an outage) does not.
+
 ### Envelope fields
 | Field | Required | Notes |
 |---|---|---|
@@ -124,6 +147,7 @@ retried event relies on the same `(event_id, timestamp)`.
 | `schema_version` | no | 1 (versions above 1 are rejected by this server) |
 | `attributes` | no | flat key/value. Max 64 keys, keys ≤ 128 chars, string values ≤ 2048 chars; nested values are stored as JSON strings |
 | `data` | per type | LOG: `{ message (required, ≤ 32 KiB, longer is truncated), logger? }`; ERROR and analytics: see above |
+| `host_id`, `container_id` | METRIC/HEARTBEAT: `host_id` required | host and container the event comes from |
 | `request_id`, `trace_id`, `span_id` | no | Correlate logs, errors and (later) traces; `trace_id` is the W3C trace id |
 
 Unknown fields are ignored (forward compatibility).

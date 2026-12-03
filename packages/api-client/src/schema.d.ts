@@ -6672,6 +6672,696 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                /** Format: uuid */
+                                id: string;
+                                hostId: string;
+                                hostname: string;
+                                environment: string | null;
+                                /** @enum {unknown} */
+                                status: "online" | "offline";
+                                os: string | null;
+                                platform: string | null;
+                                platformVersion: string | null;
+                                kernel: string | null;
+                                arch: string | null;
+                                cpuModel: string | null;
+                                cores: number | null;
+                                memTotal: number | null;
+                                bootTime: string | null;
+                                virtualization: string | null;
+                                agentVersion: string | null;
+                                intervalSec: number | null;
+                                dockerEnabled: boolean;
+                                dockerAvailable: boolean;
+                                buffer: {
+                                    batches: number;
+                                    bytes: number;
+                                    dropped: number;
+                                } | null;
+                                /** Format: date-time */
+                                firstSeenAt: string;
+                                /** Format: date-time */
+                                lastSeenAt: string;
+                                lastHeartbeatAt: string | null;
+                                latest: {
+                                    /** Format: date-time */
+                                    ts: string;
+                                    cpuPct: number | null;
+                                    memPct: number | null;
+                                    memUsed: number | null;
+                                    memTotal: number | null;
+                                    load1: number | null;
+                                    load5: number | null;
+                                    load15: number | null;
+                                    diskUsedPct: number | null;
+                                    netRxBps: number | null;
+                                    netTxBps: number | null;
+                                    cores: number | null;
+                                    processes: number | null;
+                                    uptimeSec: number | null;
+                                } | null;
+                                containers: {
+                                    running: number;
+                                    total: number;
+                                };
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/servers/{serverId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    projectId: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                /** Format: uuid */
+                                id: string;
+                                hostId: string;
+                                hostname: string;
+                                environment: string | null;
+                                /** @enum {unknown} */
+                                status: "online" | "offline";
+                                os: string | null;
+                                platform: string | null;
+                                platformVersion: string | null;
+                                kernel: string | null;
+                                arch: string | null;
+                                cpuModel: string | null;
+                                cores: number | null;
+                                memTotal: number | null;
+                                bootTime: string | null;
+                                virtualization: string | null;
+                                agentVersion: string | null;
+                                intervalSec: number | null;
+                                dockerEnabled: boolean;
+                                dockerAvailable: boolean;
+                                buffer: {
+                                    batches: number;
+                                    bytes: number;
+                                    dropped: number;
+                                } | null;
+                                /** Format: date-time */
+                                firstSeenAt: string;
+                                /** Format: date-time */
+                                lastSeenAt: string;
+                                lastHeartbeatAt: string | null;
+                                latest: {
+                                    /** Format: date-time */
+                                    ts: string;
+                                    cpuPct: number | null;
+                                    memPct: number | null;
+                                    memUsed: number | null;
+                                    memTotal: number | null;
+                                    load1: number | null;
+                                    load5: number | null;
+                                    load15: number | null;
+                                    diskUsedPct: number | null;
+                                    netRxBps: number | null;
+                                    netTxBps: number | null;
+                                    cores: number | null;
+                                    processes: number | null;
+                                    uptimeSec: number | null;
+                                } | null;
+                                containers: {
+                                    running: number;
+                                    total: number;
+                                };
+                            } & {
+                                disks: {
+                                    [key: string]: unknown;
+                                }[];
+                                diskIo: {
+                                    [key: string]: unknown;
+                                }[];
+                                network: {
+                                    [key: string]: unknown;
+                                }[];
+                                temps: {
+                                    [key: string]: unknown;
+                                }[];
+                                containerList: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    containerId: string;
+                                    name: string;
+                                    image: string;
+                                    composeProject: string | null;
+                                    composeService: string | null;
+                                    state: string;
+                                    health: string | null;
+                                    restarts: number;
+                                    startedAt: string | null;
+                                    /** Format: date-time */
+                                    firstSeenAt: string;
+                                    /** Format: date-time */
+                                    lastSeenAt: string;
+                                    current: boolean;
+                                    latest: {
+                                        /** Format: date-time */
+                                        ts: string;
+                                        cpuPct: number | null;
+                                        memUsed: number | null;
+                                        memLimit: number | null;
+                                        memPct: number | null;
+                                        netRxBps: number | null;
+                                        netTxBps: number | null;
+                                        blkReadBps: number | null;
+                                        blkWriteBps: number | null;
+                                    } | null;
+                                }[];
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    projectId: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/servers/{serverId}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                };
+                header?: never;
+                path: {
+                    projectId: string;
+                    serverId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                stepSeconds: number;
+                                /** @enum {unknown} */
+                                source: "raw" | "rollup" | "hybrid";
+                                points: {
+                                    /** Format: date-time */
+                                    ts: string;
+                                    cpu: number | null;
+                                    cpuMax: number | null;
+                                    memPct: number | null;
+                                    memPctMax: number | null;
+                                    load1: number | null;
+                                    diskUsedPct: number | null;
+                                    diskReadBps: number | null;
+                                    diskWriteBps: number | null;
+                                    netRxBps: number | null;
+                                    netTxBps: number | null;
+                                }[];
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/servers/{serverId}/containers/{containerId}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                };
+                header?: never;
+                path: {
+                    projectId: string;
+                    serverId: string;
+                    containerId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                stepSeconds: number;
+                                /** @enum {unknown} */
+                                source: "raw" | "rollup" | "hybrid";
+                                points: {
+                                    /** Format: date-time */
+                                    ts: string;
+                                    cpu: number | null;
+                                    cpuMax: number | null;
+                                    memUsed: number | null;
+                                    memUsedMax: number | null;
+                                    memPct: number | null;
+                                    netRxBps: number | null;
+                                    netTxBps: number | null;
+                                    blkReadBps: number | null;
+                                    blkWriteBps: number | null;
+                                }[];
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/system": {
         parameters: {
             query?: never;

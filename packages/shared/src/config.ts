@@ -25,7 +25,7 @@ export interface Config {
     maxAttempts: number;
     concurrency: number;
   };
-  retention: { logsDays: number; analyticsDays: number; analyticsRollupDays: number; errorsDays: number; platformMetricsDays: number };
+  retention: { logsDays: number; analyticsDays: number; analyticsRollupDays: number; errorsDays: number; metricsDays: number; metricsRollupDays: number; platformMetricsDays: number };
   analytics: { geoipDbPath: string | undefined };
   artifacts: { dir: string; maxSourceMapBytes: number };
   trustProxy: boolean;
@@ -95,6 +95,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       analyticsDays: int(env, 'RETENTION_ANALYTICS_DAYS', 90),
       analyticsRollupDays: int(env, 'RETENTION_ANALYTICS_ROLLUP_DAYS', 365),
       errorsDays: int(env, 'RETENTION_ERRORS_DAYS', 30),
+      metricsDays: int(env, 'RETENTION_METRICS_DAYS', 7),
+      metricsRollupDays: int(env, 'RETENTION_METRICS_ROLLUP_DAYS', 90),
       platformMetricsDays: int(env, 'RETENTION_PLATFORM_METRICS_DAYS', 7),
     },
     trustProxy: bool(env, 'TRUST_PROXY', false),

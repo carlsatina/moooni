@@ -110,6 +110,8 @@ model Project {
   goals          Goal[]
   savedQueries   SavedQuery[]
   sourceMaps     SourceMapArtifact[]
+  servers        Server[]
+  containers     Container[]
 
   @@unique([organizationId, slug])
   @@map("projects")
@@ -242,4 +244,65 @@ model SourceMapArtifact {
 
   @@unique([projectId, release, name])
   @@map("source_map_artifacts")
+}
+
+/// A host reporting through the infrastructure agent. Registered by its first heartbeat or metric; identity is the
+/// agent's host id (machine-id by default) within the project. Online/offline is derived from lastSeenAt.
+model Server {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  projectId       String    @map("project_id") @db.Uuid
+  hostId          String    @map("host_id")
+  hostname        String
+  environment     String?
+  os              String?
+  platform        String?
+  platformVersion String?   @map("platform_version")
+  kernel          String?
+  arch            String?
+  cpuModel        String?   @map("cpu_model")
+  cores           Int?
+  memTotal        BigInt?   @map("mem_total")
+  bootTime        DateTime? @map("boot_time") @db.Timestamptz(3)
+  virtualization  String?
+  agentVersion    String?   @map("agent_version")
+  intervalSec     Int?      @map("interval_sec")
+  heartbeatSec    Int?      @map("heartbeat_sec")
+  dockerEnabled   Boolean   @default(false) @map("docker_enabled")
+  dockerAvailable Boolean   @default(false) @map("docker_available")
+  /// Agent disk buffer state from the last heartbeat: { batches, bytes, dropped }.
+  buffer          Json?
+  firstSeenAt     DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt      DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  lastHeartbeatAt DateTime? @map("last_heartbeat_at") @db.Timestamptz(3)
+  project         Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, hostId])
+  @@index([organizationId])
+  @@map("servers")
+}
+
+/// A container seen on a server. A container id identifies one container for its lifetime (re-created containers get
+/// a new id), so firstSeenAt/lastSeenAt bound when it ran on that host.
+model Container {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  projectId      String    @map("project_id") @db.Uuid
+  hostId         String    @map("host_id")
+  containerId    String    @map("container_id")
+  name           String
+  image          String
+  composeProject String?   @map("compose_project")
+  composeService String?   @map("compose_service")
+  state          String
+  health         String?
+  restarts       Int       @default(0)
+  startedAt      DateTime? @map("started_at") @db.Timestamptz(3)
+  firstSeenAt    DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(3)
+  lastSeenAt     DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, hostId, containerId])
+  @@index([projectId, hostId, lastSeenAt])
+  @@map("containers")
 }

@@ -1,0 +1,294 @@
+import type pg from 'pg';
+import type { ContainerMetricData, HostMetricData, NormalizedEvent } from '@moooni/telemetry-schema';
+import type { TenantScope } from '../types.ts';
+import type { ContainerLatest, ContainerPoint, HostLatest, HostPoint, MetricStore, Series } from '../metric-types.ts';
+
+const HOUR = 3_600_000;
+const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
+const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+const g = (r: Record<string, unknown>, k: string) => (r[k] as number | null | undefined) ?? null;
+
+function pickStep(from: Date, to: Date, maxPoints: number): number {
+  const span = (to.getTime() - from.getTime()) / 1000;
+  return STEPS.find((s) => span / s <= maxPoints) ?? 86_400;
+}
+
+/**
+ * Raw samples for the recent past, hourly rollups for older hours (ADR 0013). Hours that ended less than an hour
+ * ago may not be rolled up yet, so they are always read raw.
+ */
+function plan(from: Date, to: Date, step: number): { rollup: [Date, Date] | null; raw: [Date, Date] | null } {
+  if (step < 3600) return { rollup: null, raw: [from, to] };
+  const rolledUntil = Math.floor(Date.now() / HOUR) * HOUR - HOUR;
+  const a = Math.ceil(from.getTime() / HOUR) * HOUR;
+  const b = Math.min(to.getTime(), rolledUntil);
+  if (a >= b) return { rollup: null, raw: [from, to] };
+  // Bucket alignment: buckets are multiples of step from the epoch, which are whole hours; [from, a) is < 1 h and
+  // falls in the first bucket — read it raw only if it exists.
+  return { rollup: [new Date(a), new Date(b)], raw: b < to.getTime() ? [new Date(b), to] : null };
+}
+
+export class PgMetricStore implements MetricStore {
+  readonly #pool: pg.Pool;
+  constructor(pool: pg.Pool) {
+    this.#pool = pool;
+  }
+
+  async insert(events: NormalizedEvent[]): Promise<number> {
+    const host: unknown[][] = Array.from({ length: 27 }, () => []);
+    const ctr: unknown[][] = Array.from({ length: 16 }, () => []);
+    for (const e of events) {
+      const d = e.data as unknown as HostMetricData | ContainerMetricData;
+      const ts = new Date(e.ts).toISOString();
+      if (d.kind === 'host') {
+        const row = [
+          e.organizationId, e.projectId, e.hostId, e.eventId, ts,
+          d.cpu?.usage_pct ?? null, d.cpu?.user_pct ?? null, d.cpu?.system_pct ?? null, d.cpu?.iowait_pct ?? null, d.cpu?.steal_pct ?? null, d.cpu?.cores ?? null,
+          d.load?.l1 ?? null, d.load?.l5 ?? null, d.load?.l15 ?? null,
+          d.mem?.total ?? null, d.mem?.used ?? null, d.mem?.used_pct ?? null, d.mem?.swap_total ?? null, d.mem?.swap_used ?? null,
+          d.disks.length ? Math.max(...d.disks.map((x) => x.used_pct)) : null,
+          d.disk_io.length ? sum(d.disk_io.map((x) => x.read_bps)) : null,
+          d.disk_io.length ? sum(d.disk_io.map((x) => x.write_bps)) : null,
+          d.net.length ? sum(d.net.map((x) => x.rx_bps)) : null,
+          d.net.length ? sum(d.net.map((x) => x.tx_bps)) : null,
+          Math.round(d.processes), Math.round(d.uptime_sec),
+          JSON.stringify({ disks: d.disks, disk_io: d.disk_io, net: d.net, temps: d.temps ?? [] }),
+        ];
+        row.forEach((v, i) => host[i]!.push(v));
+      } else if (d.kind === 'containers') {
+        for (const c of d.containers) {
+          const row = [
+            e.organizationId, e.projectId, e.hostId, c.id, e.eventId, ts, c.name, c.state,
+            c.cpu_pct, Math.round(c.mem_used), Math.round(c.mem_limit), c.mem_pct, c.net_rx_bps, c.net_tx_bps, c.blk_read_bps, c.blk_write_bps,
+          ];
+          row.forEach((v, i) => ctr[i]!.push(v));
+        }
+      }
+    }
+    const stored = new Set<string>();
+    if (host[0]!.length) {
+      const { rows } = await this.#pool.query<{ event_id: string }>(
+        `INSERT INTO telemetry.metrics_host (organization_id, project_id, host_id, event_id, ts, cpu_pct, cpu_user, cpu_system,
+           cpu_iowait, cpu_steal, cores, load1, load5, load15, mem_total, mem_used, mem_pct, swap_total, swap_used, disk_used_pct,
+           disk_read_bps, disk_write_bps, net_rx_bps, net_tx_bps, processes, uptime_sec, details)
+         SELECT a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27::jsonb
+         FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::uuid[], $5::timestamptz[], $6::real[], $7::real[], $8::real[], $9::real[],
+           $10::real[], $11::smallint[], $12::real[], $13::real[], $14::real[], $15::bigint[], $16::bigint[], $17::real[], $18::bigint[],
+           $19::bigint[], $20::real[], $21::real[], $22::real[], $23::real[], $24::real[], $25::int[], $26::bigint[], $27::text[])
+           AS t(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27)
+         ON CONFLICT DO NOTHING RETURNING event_id`,
+        host,
+      );
+      rows.forEach((r) => stored.add(r.event_id));
+    }
+    if (ctr[0]!.length) {
+      const { rows } = await this.#pool.query<{ event_id: string }>(
+        `INSERT INTO telemetry.metrics_container (organization_id, project_id, host_id, container_id, event_id, ts, name, state, cpu_pct,
+           mem_used, mem_limit, mem_pct, net_rx_bps, net_tx_bps, blk_read_bps, blk_write_bps)
+         SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::uuid[], $6::timestamptz[], $7::text[], $8::text[],
+           $9::real[], $10::bigint[], $11::bigint[], $12::real[], $13::real[], $14::real[], $15::real[], $16::real[])
+         ON CONFLICT DO NOTHING RETURNING event_id`,
+        ctr,
+      );
+      rows.forEach((r) => stored.add(r.event_id));
+    }
+    return stored.size;
+  }
+
+  async latestHosts(scope: TenantScope, hostIds?: string[]): Promise<Map<string, HostLatest>> {
+    const { rows } = await this.#pool.query(
+      `SELECT DISTINCT ON (host_id) * FROM telemetry.metrics_host
+       WHERE organization_id = $1 AND project_id = $2 AND ts > now() - interval '15 minutes' AND ts <= now() + interval '5 minutes'
+         AND ($3::text[] IS NULL OR host_id = ANY($3))
+       ORDER BY host_id, ts DESC`,
+      [scope.organizationId, scope.projectId, hostIds ?? null],
+    );
+    return new Map(
+      rows.map((r) => [
+        r.host_id as string,
+        {
+          hostId: r.host_id,
+          ts: (r.ts as Date).toISOString(),
+          cpuPct: num(r.cpu_pct),
+          memPct: num(r.mem_pct),
+          memUsed: num(r.mem_used),
+          memTotal: num(r.mem_total),
+          load1: num(r.load1),
+          load5: num(r.load5),
+          load15: num(r.load15),
+          diskUsedPct: num(r.disk_used_pct),
+          netRxBps: num(r.net_rx_bps),
+          netTxBps: num(r.net_tx_bps),
+          cores: num(r.cores),
+          processes: num(r.processes),
+          uptimeSec: num(r.uptime_sec),
+          details: r.details,
+        },
+      ]),
+    );
+  }
+
+  async hostSeries(scope: TenantScope, hostId: string, from: Date, to: Date, maxPoints = 300): Promise<Series<HostPoint>> {
+    const step = pickStep(from, to, maxPoints);
+    const p = plan(from, to, step);
+    const bucket = (col: string) => `to_timestamp(floor(extract(epoch FROM ${col}) / ${step}) * ${step})`;
+    const parts: Promise<pg.QueryResult>[] = [];
+    if (p.rollup)
+      parts.push(
+        this.#pool.query(
+          `SELECT ${bucket('hour')} b, sum(samples)::int n, sum(cpu_avg * samples) / nullif(sum(samples), 0) cpu, max(cpu_max) cpu_max,
+                  sum(mem_pct_avg * samples) / nullif(sum(samples), 0) mem, max(mem_pct_max) mem_max,
+                  sum(load1_avg * samples) / nullif(sum(samples), 0) load1, max(disk_used_pct_max) disk,
+                  sum(disk_read_avg * samples) / nullif(sum(samples), 0) rd, sum(disk_write_avg * samples) / nullif(sum(samples), 0) wr,
+                  sum(net_rx_avg * samples) / nullif(sum(samples), 0) rx, sum(net_tx_avg * samples) / nullif(sum(samples), 0) tx
+           FROM telemetry.metrics_host_1h WHERE organization_id = $1 AND project_id = $2 AND host_id = $3 AND hour >= $4 AND hour < $5
+           GROUP BY 1`,
+          [scope.organizationId, scope.projectId, hostId, p.rollup[0], p.rollup[1]],
+        ),
+      );
+    if (p.raw)
+      parts.push(
+        this.#pool.query(
+          `SELECT ${bucket('ts')} b, count(*)::int n, avg(cpu_pct) cpu, max(cpu_pct) cpu_max, avg(mem_pct) mem, max(mem_pct) mem_max,
+                  avg(load1) load1, max(disk_used_pct) disk, avg(disk_read_bps) rd, avg(disk_write_bps) wr, avg(net_rx_bps) rx, avg(net_tx_bps) tx
+           FROM telemetry.metrics_host WHERE organization_id = $1 AND project_id = $2 AND host_id = $3 AND ts >= $4 AND ts < $5
+           GROUP BY 1`,
+          [scope.organizationId, scope.projectId, hostId, p.raw[0], p.raw[1]],
+        ),
+      );
+    const merged = mergeBuckets((await Promise.all(parts)).flatMap((r) => r.rows), ['cpu', 'mem', 'load1', 'rd', 'wr', 'rx', 'tx'], ['cpu_max', 'mem_max', 'disk']);
+    return {
+      stepSeconds: step,
+      source: p.rollup && p.raw ? 'hybrid' : p.rollup ? 'rollup' : 'raw',
+      points: merged.map((r) => ({
+        ts: r.ts,
+        cpu: g(r, 'cpu'), cpuMax: g(r, 'cpu_max'), memPct: g(r, 'mem'), memPctMax: g(r, 'mem_max'), load1: g(r, 'load1'), diskUsedPct: g(r, 'disk'),
+        diskReadBps: g(r, 'rd'), diskWriteBps: g(r, 'wr'), netRxBps: g(r, 'rx'), netTxBps: g(r, 'tx'),
+      })),
+    };
+  }
+
+  async latestContainers(scope: TenantScope, hostId: string): Promise<ContainerLatest[]> {
+    const { rows } = await this.#pool.query(
+      `SELECT DISTINCT ON (container_id) * FROM telemetry.metrics_container
+       WHERE organization_id = $1 AND project_id = $2 AND host_id = $3 AND ts > now() - interval '15 minutes'
+       ORDER BY container_id, ts DESC`,
+      [scope.organizationId, scope.projectId, hostId],
+    );
+    return rows
+      .map((r) => ({
+        containerId: r.container_id,
+        name: r.name,
+        state: r.state,
+        ts: (r.ts as Date).toISOString(),
+        cpuPct: num(r.cpu_pct),
+        memUsed: num(r.mem_used),
+        memLimit: num(r.mem_limit),
+        memPct: num(r.mem_pct),
+        netRxBps: num(r.net_rx_bps),
+        netTxBps: num(r.net_tx_bps),
+        blkReadBps: num(r.blk_read_bps),
+        blkWriteBps: num(r.blk_write_bps),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async containerSeries(scope: TenantScope, hostId: string, containerId: string, from: Date, to: Date, maxPoints = 300): Promise<Series<ContainerPoint>> {
+    const step = pickStep(from, to, maxPoints);
+    const p = plan(from, to, step);
+    const bucket = (col: string) => `to_timestamp(floor(extract(epoch FROM ${col}) / ${step}) * ${step})`;
+    const args = (a: Date, b: Date) => [scope.organizationId, scope.projectId, hostId, containerId, a, b];
+    const parts: Promise<pg.QueryResult>[] = [];
+    if (p.rollup)
+      parts.push(
+        this.#pool.query(
+          `SELECT ${bucket('hour')} b, sum(samples)::int n, sum(cpu_avg * samples) / nullif(sum(samples), 0) cpu, max(cpu_max) cpu_max,
+                  sum(mem_used_avg * samples) / nullif(sum(samples), 0) mem, max(mem_used_max) mem_max,
+                  sum(mem_pct_avg * samples) / nullif(sum(samples), 0) mem_pct,
+                  sum(net_rx_avg * samples) / nullif(sum(samples), 0) rx, sum(net_tx_avg * samples) / nullif(sum(samples), 0) tx,
+                  sum(blk_read_avg * samples) / nullif(sum(samples), 0) rd, sum(blk_write_avg * samples) / nullif(sum(samples), 0) wr
+           FROM telemetry.metrics_container_1h
+           WHERE organization_id = $1 AND project_id = $2 AND host_id = $3 AND container_id = $4 AND hour >= $5 AND hour < $6 GROUP BY 1`,
+          args(p.rollup[0], p.rollup[1]),
+        ),
+      );
+    if (p.raw)
+      parts.push(
+        this.#pool.query(
+          `SELECT ${bucket('ts')} b, count(*)::int n, avg(cpu_pct) cpu, max(cpu_pct) cpu_max, avg(mem_used) mem, max(mem_used) mem_max,
+                  avg(mem_pct) mem_pct, avg(net_rx_bps) rx, avg(net_tx_bps) tx, avg(blk_read_bps) rd, avg(blk_write_bps) wr
+           FROM telemetry.metrics_container
+           WHERE organization_id = $1 AND project_id = $2 AND host_id = $3 AND container_id = $4 AND ts >= $5 AND ts < $6 GROUP BY 1`,
+          args(p.raw[0], p.raw[1]),
+        ),
+      );
+    const merged = mergeBuckets((await Promise.all(parts)).flatMap((r) => r.rows), ['cpu', 'mem', 'mem_pct', 'rx', 'tx', 'rd', 'wr'], ['cpu_max', 'mem_max']);
+    return {
+      stepSeconds: step,
+      source: p.rollup && p.raw ? 'hybrid' : p.rollup ? 'rollup' : 'raw',
+      points: merged.map((r) => ({
+        ts: r.ts,
+        cpu: g(r, 'cpu'), cpuMax: g(r, 'cpu_max'), memUsed: g(r, 'mem'), memUsedMax: g(r, 'mem_max'), memPct: g(r, 'mem_pct'),
+        netRxBps: g(r, 'rx'), netTxBps: g(r, 'tx'), blkReadBps: g(r, 'rd'), blkWriteBps: g(r, 'wr'),
+      })),
+    };
+  }
+
+  async rollupHour(hour: Date): Promise<void> {
+    const from = new Date(Math.floor(hour.getTime() / HOUR) * HOUR);
+    const to = new Date(from.getTime() + HOUR);
+    await this.#pool.query(
+      `INSERT INTO telemetry.metrics_host_1h (organization_id, project_id, host_id, hour, samples, cpu_avg, cpu_max, mem_pct_avg, mem_pct_max,
+         load1_avg, load1_max, disk_used_pct_max, disk_read_avg, disk_write_avg, net_rx_avg, net_tx_avg)
+       SELECT organization_id, project_id, host_id, $1, count(*), avg(cpu_pct), max(cpu_pct), avg(mem_pct), max(mem_pct), avg(load1), max(load1),
+              max(disk_used_pct), avg(disk_read_bps), avg(disk_write_bps), avg(net_rx_bps), avg(net_tx_bps)
+       FROM telemetry.metrics_host WHERE ts >= $1 AND ts < $2 GROUP BY organization_id, project_id, host_id
+       ON CONFLICT (project_id, host_id, hour) DO UPDATE SET samples = excluded.samples, cpu_avg = excluded.cpu_avg, cpu_max = excluded.cpu_max,
+         mem_pct_avg = excluded.mem_pct_avg, mem_pct_max = excluded.mem_pct_max, load1_avg = excluded.load1_avg, load1_max = excluded.load1_max,
+         disk_used_pct_max = excluded.disk_used_pct_max, disk_read_avg = excluded.disk_read_avg, disk_write_avg = excluded.disk_write_avg,
+         net_rx_avg = excluded.net_rx_avg, net_tx_avg = excluded.net_tx_avg`,
+      [from, to],
+    );
+    await this.#pool.query(
+      `INSERT INTO telemetry.metrics_container_1h (organization_id, project_id, host_id, container_id, hour, samples, cpu_avg, cpu_max,
+         mem_used_avg, mem_used_max, mem_pct_avg, net_rx_avg, net_tx_avg, blk_read_avg, blk_write_avg)
+       SELECT organization_id, project_id, host_id, container_id, $1, count(*), avg(cpu_pct), max(cpu_pct), avg(mem_used), max(mem_used),
+              avg(mem_pct), avg(net_rx_bps), avg(net_tx_bps), avg(blk_read_bps), avg(blk_write_bps)
+       FROM telemetry.metrics_container WHERE ts >= $1 AND ts < $2 GROUP BY organization_id, project_id, host_id, container_id
+       ON CONFLICT (project_id, host_id, container_id, hour) DO UPDATE SET samples = excluded.samples, cpu_avg = excluded.cpu_avg,
+         cpu_max = excluded.cpu_max, mem_used_avg = excluded.mem_used_avg, mem_used_max = excluded.mem_used_max, mem_pct_avg = excluded.mem_pct_avg,
+         net_rx_avg = excluded.net_rx_avg, net_tx_avg = excluded.net_tx_avg, blk_read_avg = excluded.blk_read_avg, blk_write_avg = excluded.blk_write_avg`,
+      [from, to],
+    );
+  }
+}
+
+/** Combines rows for the same bucket coming from rollups and raw samples (weighted averages, max of maxima). */
+function mergeBuckets(rows: Record<string, unknown>[], avgCols: string[], maxCols: string[]) {
+  const by = new Map<string, { n: number; v: Record<string, number | null> }>();
+  for (const r of rows) {
+    const ts = (r.b as Date).toISOString();
+    const n = Number(r.n);
+    const cur = by.get(ts);
+    if (!cur) {
+      by.set(ts, { n, v: Object.fromEntries([...avgCols, ...maxCols].map((c) => [c, num(r[c])])) });
+      continue;
+    }
+    for (const c of avgCols) {
+      const a = cur.v[c] ?? null;
+      const b = num(r[c]);
+      cur.v[c] = a === null ? b : b === null ? a : (a * cur.n + b * n) / (cur.n + n);
+    }
+    for (const c of maxCols) {
+      const a = cur.v[c] ?? null;
+      const b = num(r[c]);
+      cur.v[c] = a === null ? b : b === null ? a : Math.max(a, b);
+    }
+    cur.n += n;
+  }
+  const round = (v: number | null) => (v === null ? null : Math.round(v * 100) / 100);
+  return [...by.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([ts, { v }]) => ({ ts, ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, round(x)])) }) as { ts: string } & Record<string, number | null>);
+}

@@ -170,6 +170,7 @@ func (a *agent) heartbeat(ctx context.Context) {
 	data := map[string]any{
 		"agent_version": version,
 		"interval_sec":  int(a.cfg.Interval.Seconds()),
+		"heartbeat_sec": int(a.cfg.HeartbeatEvery.Seconds()),
 		"inventory":     collect.Inventor(ctx, a.cfg.Hostname),
 		"docker":        map[string]any{"enabled": a.cfg.Docker, "available": a.dockerOK},
 	}

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,5 +27,16 @@ func TestValidation(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing %q in %v", want, err)
 		}
+	}
+}
+
+func TestHostRootIdentity(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "etc"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "etc/hostname"), []byte("web-1\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "etc/machine-id"), []byte("abc123\n"), 0o644)
+	c, err := Load(env(map[string]string{"MOOONI_URL": "http://m", "MOOONI_API_KEY": "k", "MOOONI_HOST_ROOT": root}))
+	if err != nil || c.Hostname != "web-1" || c.HostID != "abc123" {
+		t.Fatalf("%+v %v", c, err)
 	}
 }

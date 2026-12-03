@@ -91,6 +91,12 @@ func Load(getenv func(string) string) (Config, error) {
 		c.ExcludeFS = strings.Split(v, ",")
 	}
 	c.Debug = getenv("MOOONI_DEBUG") == "1" || strings.EqualFold(getenv("MOOONI_DEBUG"), "true")
+	if c.Hostname == "" && c.HostRoot != "" {
+		// In a container os.Hostname() is the container's; the host's name is in its /etc/hostname.
+		if b, err := os.ReadFile(c.HostRoot + "/etc/hostname"); err == nil {
+			c.Hostname = strings.TrimSpace(string(b))
+		}
+	}
 	if c.Hostname == "" {
 		c.Hostname, _ = os.Hostname()
 	}

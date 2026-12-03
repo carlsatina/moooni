@@ -196,4 +196,86 @@ SELECT organization_id, project_id, to_timestamp(floor(extract(epoch FROM ts) / 
 FROM telemetry.logs GROUP BY 1, 2, 3, 4, 5, 6;
 `,
   },
+  {
+    name: '0005_infra_metrics',
+    sql: `
+-- Host samples from the infrastructure agent (one row per METRIC kind=host event). Typed columns serve charts;
+-- per-device detail (disks, disk I/O, interfaces, temperatures) is kept as JSON for the latest-state tables.
+CREATE TABLE telemetry.metrics_host (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  host_id         text        NOT NULL,
+  event_id        uuid        NOT NULL,
+  ts              timestamptz NOT NULL,
+  cpu_pct         real,
+  cpu_user        real,
+  cpu_system      real,
+  cpu_iowait      real,
+  cpu_steal       real,
+  cores           smallint,
+  load1           real,
+  load5           real,
+  load15          real,
+  mem_total       bigint,
+  mem_used        bigint,
+  mem_pct         real,
+  swap_total      bigint,
+  swap_used       bigint,
+  disk_used_pct   real,
+  disk_read_bps   real,
+  disk_write_bps  real,
+  net_rx_bps      real,
+  net_tx_bps      real,
+  processes       integer,
+  uptime_sec      bigint,
+  details         jsonb       NOT NULL DEFAULT '{}'
+) PARTITION BY RANGE (ts);
+CREATE UNIQUE INDEX metrics_host_dedup_idx ON telemetry.metrics_host (project_id, host_id, event_id, ts);
+CREATE INDEX metrics_host_host_ts_idx ON telemetry.metrics_host (project_id, host_id, ts DESC);
+
+CREATE TABLE telemetry.metrics_container (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  host_id         text        NOT NULL,
+  container_id    text        NOT NULL,
+  event_id        uuid        NOT NULL,
+  ts              timestamptz NOT NULL,
+  name            text        NOT NULL,
+  state           text        NOT NULL,
+  cpu_pct         real,
+  mem_used        bigint,
+  mem_limit       bigint,
+  mem_pct         real,
+  net_rx_bps      real,
+  net_tx_bps      real,
+  blk_read_bps    real,
+  blk_write_bps   real
+) PARTITION BY RANGE (ts);
+CREATE UNIQUE INDEX metrics_container_dedup_idx ON telemetry.metrics_container (project_id, event_id, container_id, ts);
+CREATE INDEX metrics_container_ts_idx ON telemetry.metrics_container (project_id, host_id, container_id, ts DESC);
+
+-- Hourly rollups (ADR 0013); recomputed idempotently by the worker for recent hours.
+CREATE TABLE telemetry.metrics_host_1h (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  host_id         text        NOT NULL,
+  hour            timestamptz NOT NULL,
+  samples         integer     NOT NULL,
+  cpu_avg real, cpu_max real, mem_pct_avg real, mem_pct_max real, load1_avg real, load1_max real,
+  disk_used_pct_max real, disk_read_avg real, disk_write_avg real, net_rx_avg real, net_tx_avg real,
+  PRIMARY KEY (project_id, host_id, hour)
+);
+CREATE TABLE telemetry.metrics_container_1h (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  host_id         text        NOT NULL,
+  container_id    text        NOT NULL,
+  hour            timestamptz NOT NULL,
+  samples         integer     NOT NULL,
+  cpu_avg real, cpu_max real, mem_used_avg real, mem_used_max real, mem_pct_avg real,
+  net_rx_avg real, net_tx_avg real, blk_read_avg real, blk_write_avg real,
+  PRIMARY KEY (project_id, host_id, container_id, hour)
+);
+`,
+  },
 ];

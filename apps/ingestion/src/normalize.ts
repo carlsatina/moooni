@@ -3,6 +3,8 @@ import {
   CustomEventDataSchema,
   EnvelopeSchema,
   ErrorDataSchema,
+  HeartbeatDataSchema,
+  MetricDataSchema,
   scrubText,
   scrubValue,
   type ErrorData,
@@ -23,6 +25,8 @@ const envelopeValidator = Compile(EnvelopeSchema);
 const dataValidators: Partial<Record<EventType, ReturnType<typeof Compile>>> = {
   LOG: Compile(LogDataSchema),
   ERROR: Compile(ErrorDataSchema),
+  METRIC: Compile(MetricDataSchema),
+  HEARTBEAT: Compile(HeartbeatDataSchema),
   PAGE_VIEW: Compile(PageViewDataSchema),
   CUSTOM_EVENT: Compile(CustomEventDataSchema),
 };
@@ -74,6 +78,9 @@ export function normalizeEvent(raw: unknown, ctx: NormalizeContext): NormalizeRe
       reason: `invalid_data: ${first ? `${first.instancePath || '/'} ${first.message}` : 'unknown'}`,
     };
   }
+
+  // Infrastructure telemetry is keyed by host.
+  if ((e.event_type === 'METRIC' || e.event_type === 'HEARTBEAT') && !e.host_id) return { ok: false, reason: 'host_id_required' };
 
   let ts = ctx.now;
   if (e.timestamp) {

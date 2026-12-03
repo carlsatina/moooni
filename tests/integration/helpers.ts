@@ -11,11 +11,12 @@ import {
   PgIssueStore,
   PgLogStore,
   PgPlatformMetricsStore,
+  PgMetricStore,
   PgRetentionManager,
   createPgPool,
   FsArtifactStore,
 } from '@moooni/telemetry-storage';
-import { ErrorProcessor, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaSourceMapLookup } from '@moooni/worker';
+import { ErrorProcessor, InfraProcessor, Maintenance, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaSourceMapLookup } from '@moooni/worker';
 import { createIngestion } from '@moooni/ingestion';
 import { buildApp, type App, type Services } from '@moooni/api';
 
@@ -24,6 +25,7 @@ export interface Ctx {
   s: Services;
   config: Config;
   worker: TelemetryWorker;
+  maintenance: Maintenance;
   close(): Promise<void>;
   reset(): Promise<void>;
 }
@@ -52,6 +54,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     issues: new PgIssueStore(pool),
     artifacts: new FsArtifactStore(config.artifacts.dir),
     platformMetrics: new PgPlatformMetricsStore(pool),
+    infraMetrics: new PgMetricStore(pool),
     queue,
   };
   const ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
@@ -62,6 +65,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     queue,
     logs: s.logs,
     analytics: s.analytics,
+    infra: new InfraProcessor(prisma, s.infraMetrics),
     errors: new ErrorProcessor(s.issues, logger, new SourceMapSymbolicator(prismaSourceMapLookup(prisma), s.artifacts)),
     metrics,
     logger,
@@ -70,17 +74,19 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
   });
   const retention = new PgRetentionManager(pool, config.retention);
   await retention.ensurePartitions();
+  const maintenance = new Maintenance(retention, s.analytics, prisma, logger, s.infraMetrics);
   return {
     app,
     s,
     config,
     worker,
+    maintenance,
     async reset() {
       await pool.query(
         `TRUNCATE public.users, public.organizations, public.sessions, public.audit_logs, public.system_settings CASCADE`,
       );
       await pool.query(
-        'TRUNCATE telemetry.logs, telemetry.log_volume, telemetry.error_events, telemetry.issues CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
+        'TRUNCATE telemetry.logs, telemetry.log_volume, telemetry.error_events, telemetry.issues, telemetry.metrics_host, telemetry.metrics_container, telemetry.metrics_host_1h, telemetry.metrics_container_1h CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
       );
     },
     async close() {
