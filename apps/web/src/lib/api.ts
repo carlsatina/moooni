@@ -20,6 +20,9 @@ export type LogItem = Get<'/api/v1/projects/{projectId}/logs'>['data'][number];
 export type LogsHistogram = Get<'/api/v1/projects/{projectId}/logs/histogram'>;
 export type SystemStatus = Get<'/api/v1/admin/system'>;
 export type Overview = Get<'/api/v1/organizations/{orgId}/overview'>;
+export type ServerSummary = Get<'/api/v1/projects/{projectId}/servers'>['data'][number];
+export type ServerDetail = Get<'/api/v1/projects/{projectId}/servers/{serverId}'>['data'];
+export type ContainerInfo = ServerDetail['containerList'][number];
 export type OrgRole = Member['role'];
 export type ApiKeyType = ApiKey['type'];
 

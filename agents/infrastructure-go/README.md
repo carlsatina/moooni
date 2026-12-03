@@ -1,0 +1,75 @@
+# moooni-agent
+
+Host and container metrics for Moooni. A single static Go binary (~6 MB, Linux amd64/arm64) that sends:
+
+- **Host metrics** every `MOOONI_INTERVAL` (30 s): CPU (user/system/iowait/steal), load, memory, swap, disk usage per
+  mount (+ inodes), disk I/O, network per interface, temperatures, process count, uptime.
+- **Container metrics** (Docker module): per container CPU, memory, network, block I/O, state, health, restarts,
+  Compose project/service. Read-only Engine API calls (`/version`, `/containers/json`, `/containers/{id}/json`,
+  one-shot `/stats`) over the Unix socket or a socket proxy.
+- **Heartbeats** every 60 s with the inventory (OS, kernel, CPU model, memory, boot time, agent and Docker state).
+  The server registers the host from its first heartbeat and marks it offline after 3 missed intervals.
+
+Delivery: gzip batches to `POST /api/v1/ingest/events` with an **Agent** API key; exponential backoff with jitter,
+`Retry-After` honoured; while the server is unreachable batches go to a bounded on-disk buffer
+(`MOOONI_BUFFER_MAX_MB`, oldest dropped first) and are replayed oldest-first after reconnecting. Every event has a
+UUIDv7 `event_id`, so retries never duplicate data. `SIGTERM` stops cleanly.
+
+Measured (see `tests/performance/reports/agent-*.md`): ~7 MB memory, ~0.2–0.3 % of one core with the Docker module on.
+
+## Configuration (environment)
+
+| Variable | Default | |
+|---|---|---|
+| `MOOONI_URL` | — (required) | Base URL of your Moooni server |
+| `MOOONI_API_KEY` | — (required) | An **Agent** key of the project the server belongs to |
+| `MOOONI_ENVIRONMENT` | — | e.g. `production` |
+| `MOOONI_INTERVAL` | `30s` | metric interval (min 5 s) |
+| `MOOONI_HEARTBEAT_INTERVAL` | `60s` | min 10 s |
+| `MOOONI_HOST_ID` | `/etc/machine-id` | stable identity; falls back to the hostname |
+| `MOOONI_HOSTNAME` | host name | display name |
+| `MOOONI_DOCKER` | `true` | Docker module (disabled quietly when the socket is unreachable; retried every 5 min) |
+| `MOOONI_DOCKER_SOCKET` | `/var/run/docker.sock` | or `http://docker-socket-proxy:2375` |
+| `MOOONI_BUFFER_DIR` | `$STATE_DIRECTORY/buffer` or `/var/lib/moooni-agent/buffer` | |
+| `MOOONI_BUFFER_MAX_MB` | `64` | ≈ days of metrics for one host |
+| `MOOONI_HOST_ROOT` | — | where the host's `/` is mounted when the agent runs in a container (e.g. `/host`) |
+| `MOOONI_EXCLUDE_FS` | pseudo file systems | comma-separated file system types to skip |
+| `MOOONI_DEBUG` | `false` | |
+
+`moooni-agent -once` prints one sample as JSON without sending anything (no key needed); `-version` prints the version.
+
+## Install
+
+### systemd (recommended)
+```sh
+sudo install -m 0755 moooni-agent-linux-amd64 /usr/local/bin/moooni-agent
+sudo install -d -m 0700 /etc/moooni-agent
+sudo install -m 0600 deploy/agent.env.example /etc/moooni-agent/agent.env   # set MOOONI_URL and MOOONI_API_KEY
+sudo install -m 0644 deploy/moooni-agent.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now moooni-agent
+```
+The unit runs as a dynamic unprivileged user with a hardened sandbox, a 64 MB memory cap and the `docker` group
+for read access to the socket. Remove `SupplementaryGroups=docker` and use a socket proxy for tighter control.
+
+### Container
+```sh
+docker run -d --name moooni-agent --restart unless-stopped \
+  -e MOOONI_URL=https://monitor.example.com -e MOOONI_API_KEY=mk_agt_… -e MOOONI_HOST_ROOT=/host \
+  -v /:/host:ro -v /var/run/docker.sock:/var/run/docker.sock:ro --group-add "$(stat -c %g /var/run/docker.sock)" \
+  --pid host -v moooni-agent:/var/lib/moooni-agent moooni-agent
+```
+The image is distroless and runs as UID 65532. `--pid host` and the read-only host mount give host-level process,
+disk and network figures instead of the container's own.
+
+**Docker socket access.** Read access to the socket is effectively root on the host. Prefer a socket proxy that
+allows only `GET /version`, `/containers` and `/containers/*/stats|json` (for example
+`tecnativa/docker-socket-proxy` with `CONTAINERS=1`), and set `MOOONI_DOCKER_SOCKET=http://proxy:2375`.
+On Docker Desktop (macOS/Windows) the socket inside containers is root-only, so a non-root agent cannot read it.
+
+## Build
+Go runs in Docker; no local toolchain is needed.
+```sh
+./go.sh test ./...          # unit tests
+./build.sh                  # dist/moooni-agent-linux-{amd64,arm64} + SHA256SUMS
+docker build -t moooni-agent .   # image (add --platform linux/amd64,linux/arm64 with buildx for both)
+```

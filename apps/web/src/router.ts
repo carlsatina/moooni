@@ -17,6 +17,12 @@ export const router = createRouter({
         { path: 'issues/:issueId', component: () => import('@/pages/IssueDetailPage.vue'), props: true },
         { path: 'analytics', component: () => import('@/pages/AnalyticsPage.vue') },
         { path: 'logs', component: () => import('@/pages/LogsPage.vue') },
+        { path: 'infrastructure', component: () => import('@/pages/InfrastructurePage.vue') },
+        {
+          path: 'infrastructure/:projectId/servers/:serverId',
+          component: () => import('@/pages/ServerDetailPage.vue'),
+          props: true,
+        },
         { path: 'members', component: () => import('@/pages/MembersPage.vue') },
         { path: 'audit', component: () => import('@/pages/AuditPage.vue') },
         { path: 'settings', component: () => import('@/pages/SettingsPage.vue') },

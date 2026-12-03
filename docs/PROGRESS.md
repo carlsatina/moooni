@@ -5,8 +5,8 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 **Legend:** `[ ]` not started · `[~]` in progress · `[x]` done (implemented **and** tested) · `[!]` blocked
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
-**Current phase:** Phase 3 — Error monitoring & centralized logging (SDKs, issues, logs features, source maps done; acceptance benchmark remaining). Phases 1 and 2 complete.
-**Next up:** (1) run `pnpm bench:logs` with `LOGS=50000000` on a machine with ≥ 30 GB free to close Phase 3 acceptance; optional: S3 artifact store, Node SDK process metrics. Then Phase 4 (upgrade Go toolchain ≥ 1.23 first).
+**Current phase:** Phase 4 — Infrastructure monitoring (agent, storage, registry, API and dashboards done; 2 h resource/outage benchmark running). Phases 1 and 2 complete; Phase 3 complete except the 50 M-row log benchmark (needs ~30 GB disk).
+**Next up:** (1) record the agent benchmark result (`tests/performance/run-agent-benchmark.ts`); (2) Phase 5 — uptime, alerting, incidents. Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; Node SDK process metrics; Docker container logs in the agent; verify the systemd unit on a real systemd host.
 
 ---
 
@@ -16,7 +16,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [x] Initial ADRs 0001–0006 (`docs/adr/`) — 2026-12-03
 - [x] Progress checklist (this file) — 2026-12-03
 - [x] Telemetry protocol spec v1 (`docs/protocol/telemetry-v1.md`) — 2026-12-03; analytics section added 2026-12-04
-- [ ] Upgrade local Go toolchain to ≥ 1.23 (currently 1.18) — needed before Phase 4
+- [x] Go toolchain for Phase 4 — 2026-12-04: not installed locally; Go 1.23 runs in Docker (`agents/infrastructure-go/go.sh`, module cache in the `moooni-go-cache` volume)
 
 ## Phase 1 — Foundation
 **Repo & tooling**
@@ -103,14 +103,14 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [~] Acceptance tests & benchmark — 2026-12-04: same exception 10 000× → 1 issue (`errors.int.test.ts`, ~2 s), idempotency, workflow, scrubbing (no bodies/cookies/auth headers stored), live tail, export, Node SDK end-to-end and source-map fixtures all tested; log search benchmark `pnpm bench:logs` (`tests/performance/run-logs-benchmark.ts`): **20 M rows PASS, worst first-page p95 20 ms** (`reports/logs-2026-12-03-20M.md`; found and fixed rare-word full-text search, 2.2 s → ms). **Pending: the 50 M-row run** — ~560 bytes/row ⇒ ~28 GB, the dev machine has ~16 GB free; rerun with `LOGS=50000000` on a larger disk
 
 ## Phase 4 — Infrastructure monitoring
-- [ ] Go agent: config, collectors (CPU, load, temp, mem, swap, disk, IO, net, uptime, sysinfo, processes)
-- [ ] Docker collector (via socket or socket proxy), optional container logs
-- [ ] Transport: batching, gzip, backoff, bounded disk buffer, heartbeat, graceful shutdown
-- [ ] systemd unit, container image, linux/amd64 + linux/arm64 builds
-- [ ] Server registration & inventory, time-aware container relationships
-- [ ] Metric storage + 1m/1h/1d rollups
-- [ ] Infrastructure & containers dashboards
-- [ ] Benchmark report (RAM < 30 MB, CPU < 1 %)
+- [x] Go agent: config, collectors (CPU, load, temp, mem, swap, disk, IO, net, uptime, sysinfo, processes) — 2026-12-04: `agents/infrastructure-go` (Go 1.23, gopsutil v4); env-only config with validation; delta-based rates with counter-reset handling; `MOOONI_HOST_ROOT` for containerized runs (host `/proc`, `/sys`, hostname, machine-id); `-once` prints a sample. Unit tests (CPU deltas, counter resets, config, UUIDv7); real samples verified in a Linux container
+- [~] Docker collector (via socket or socket proxy), optional container logs — 2026-12-04: Engine API over the Unix socket or an HTTP socket proxy, read-only endpoints, one-shot stats, CPU from deltas, cgroup v1/v2 memory (minus inactive file cache), Compose labels, health, restarts, inspect cached per state; tested with a fake Engine API on a real Unix socket and against Docker Desktop. **Missing: container log collection** (optional in the plan)
+- [x] Transport: batching, gzip, backoff, bounded disk buffer, heartbeat, graceful shutdown — 2026-12-04: 500-event gzip batches, full-jitter backoff (1 s–5 min), `Retry-After`, 401/403 pause, on-disk buffer with atomic writes and oldest-first eviction, replay oldest-first after reconnect; tests for outage → buffer → in-order backfill, cap, restart, partial writes; end-to-end with the real agent through a 30 s outage (`tests/manual/agent-e2e.ts`)
+- [~] systemd unit, container image, linux/amd64 + linux/arm64 builds — 2026-12-04: `build.sh` cross-compiles static binaries for both arches (+ SHA256SUMS); distroless image (8 MB, UID 65532) built and run; hardened systemd unit (`DynamicUser`, `ProtectSystem=strict`, `MemoryMax=64M`). **Not verified: the systemd unit on a real systemd host; multi-arch image push via buildx**
+- [x] Server registration & inventory, time-aware container relationships — 2026-12-04: Prisma `Server` / `Container` (ADR 0013); registered by first heartbeat or metric, inventory from the newest heartbeat (replays never overwrite it), containers keyed by `(project, host, container id)` with first/last seen, removed containers shown as such; online/offline derived from last seen (3 intervals, ≥ 3 min); integration tests incl. tenant isolation
+- [x] Metric storage + rollups — 2026-12-04: partitioned `metrics_host` / `metrics_container` + hourly rollups recomputed every 10 min (26 h after a worker start), hybrid raw/rollup reads with ≤ 300 points; retention `RETENTION_METRICS_DAYS` / `RETENTION_METRICS_ROLLUP_DAYS`; purge on project/org deletion. Deviation (ADR 0013): no 1-minute table (≈ raw at 30 s samples) and daily points derived from hourly rows
+- [x] Infrastructure & containers dashboards — 2026-12-04: `/infrastructure` (servers with status, CPU/memory/disk bars, load, network, containers, setup instructions when empty) and server detail (stat cards, 6 charts with 1 h–30 d ranges, disks, interfaces, temperatures, containers with expandable per-container charts, agent/buffer info, removal); e2e `tests/e2e/servers-infrastructure.spec.ts`
+- [~] Benchmark report (RAM < 30 MB, CPU < 1 %) — 2026-12-04: `tests/performance/run-agent-benchmark.ts` (60 min normal + 60 min outage + recovery, Docker module on). Smoke run (1 + 1 min at 5 s interval): 6.9 MB max, 0.23 % of one core, backfill complete. Full run in progress
 
 ## Phase 5 — Uptime, alerting, incidents
 - [ ] Uptime scheduler + checks (HTTP(S), TCP, DNS, ICMP, JSON, keyword, SSL expiry, redirects)
@@ -176,6 +176,9 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 22 | Progress checklist | [x] | this file |
 
 ## Known limitations / open issues
+- Infrastructure: per-device history (each disk/interface) is not charted, only aggregates; container logs are not collected; heartbeat-missing is shown as offline status but does not alert until the Phase 5 alert engine; a removed server re-registers while its agent runs.
+- Docker Desktop (macOS/Windows) exposes the Docker socket to containers as root-only, so the non-root agent image reports no containers there (Linux hosts: `--group-add <docker gid>` or a socket proxy).
+- Local test runs: if `TEST_DATABASE_URL` / `E2E_DATABASE_URL` have no user name, Prisma's migrate engine may fail with P1010 on some setups; include the user (`postgresql://<user>@localhost:5432/moooni_test`).
 - Rate limits and the queue-depth cache are per process; with several ingestion replicas the effective limit is N× (fixed with Redis in Phase 7).
 - Revoking an ingestion key takes effect within `INGEST_KEY_CACHE_TTL_MS` (default 30 s).
 - Log search is token-based (`plainto_tsquery('simple')`): it matches whole words, not substrings. Plan choice: words among the most common lexemes of the two newest partitions (≥ 0.2 % of rows) walk the time index; other words use the GIN index (2026-12-04 fix: a rare word over 14 days took 2.2 s at 1 M rows, now ~40 ms). A query of common words that rarely co-occur falls back to GIN after a 250 ms budget (observed ~400 ms before cancellation).
@@ -209,3 +212,5 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 3 source maps (ADR 0011): upload API, `moooni-cli`, filesystem artifact store, worker symbolication, fixture + integration tests; Phase 2 10 M benchmark: FAIL → fixed summary visitor count → PASS (56 ms) |
 | 2026-12-04 | Phase 3 log search benchmark (`bench:logs`): adaptive full-text plan (common lexemes walk the time index, rare ones use GIN); 20 M rows PASS (worst p95 18 ms); 50 M run pending (disk) |
 | 2026-12-04 | Log volume rollup `telemetry.log_volume` (ADR 0012, migration 0004): exact, maintained in the insert statement; histogram/services/overview use it; 20 M benchmark re-run PASS |
+| 2026-12-04 | Phase 4: Go agent (collectors, Docker module, buffered transport, image, systemd unit, cross builds), METRIC/HEARTBEAT ingestion, metric storage + hourly rollups (ADR 0013), server/container registry, infrastructure API and dashboards, agent end-to-end and benchmark scripts |
+| 2026-12-04 | Fix: Prisma sessions pinned to UTC — with a non-UTC PostgreSQL `TimeZone` the pg adapter stored every DateTime shifted by the server offset (session expiry, audit times, …); Docker PostgreSQL defaults to UTC, so existing compose deployments were unaffected |

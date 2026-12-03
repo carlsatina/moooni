@@ -75,6 +75,13 @@ git pull && docker compose up -d --build     # migrations apply on start
 Migrations are forward-only. **Before upgrading, take a backup.** To roll back: stop the stack, restore the
 backup taken before the upgrade, check out the previous version and start it again.
 
+## Monitoring servers and containers
+Install the Moooni agent on each server with an **Agent** API key of the project the servers belong to:
+see [`agents/infrastructure-go/README.md`](../../agents/infrastructure-go/README.md) (systemd unit, container image,
+Docker socket proxy). Servers appear under **Infrastructure** after their first heartbeat and turn offline after three
+missed intervals.
+
 ## Retention
-`RETENTION_LOGS_DAYS` (default 14). An hourly job drops whole daily partitions older than this, so retention never
+`RETENTION_LOGS_DAYS` (default 14), `RETENTION_ERRORS_DAYS` (30), `RETENTION_METRICS_DAYS` (raw infrastructure
+samples, 7) and `RETENTION_METRICS_ROLLUP_DAYS` (hourly metric rollups, 90). An hourly job drops whole daily partitions older than this, so retention never
 runs long `DELETE`s against ingestion. Per-project retention is planned (Phase 8).

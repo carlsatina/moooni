@@ -43,3 +43,15 @@ export function formatDuration(sec: number): string {
 }
 
 export const formatPercent = (ratio: number, digits = 1) => `${(ratio * 100).toFixed(digits)}%`;
+
+/** Bytes per second, e.g. "1.2 MB/s". */
+export const formatRate = (bps: number | null | undefined) => (bps === null || bps === undefined ? '—' : `${formatBytes(bps)}/s`);
+export const formatPct = (v: number | null | undefined, digits = 0) => (v === null || v === undefined ? '—' : `${v.toFixed(digits)}%`);
+/** Uptime-style duration: "12d 4h", "3h 20m", "45m". */
+export function formatUptime(sec: number | null | undefined): string {
+  if (!sec) return '—';
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
