@@ -1,0 +1,32 @@
+{
+  "name": "@moooni/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "start": "node src/main.ts",
+    "dev": "node --watch --env-file-if-exists=../../.env src/main.ts"
+  },
+  "dependencies": {
+    "fastify": "^5.12.8",
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/swagger": "^9.9.5",
+    "@fastify/swagger-ui": "^6.1.5",
+    "@fastify/static": "^11.0.0",
+    "@fastify/type-provider-typebox": "^6.3.0",
+    "@node-rs/argon2": "^2.2.2",
+    "typebox": "^1.4.7",
+    "@moooni/shared": "workspace:*",
+    "@moooni/telemetry-schema": "workspace:*",
+    "@moooni/database": "workspace:*",
+    "@moooni/telemetry-storage": "workspace:*",
+    "@moooni/queue": "workspace:*",
+    "@moooni/ingestion": "workspace:*",
+    "@moooni/worker": "workspace:*"
+  },
+  "devDependencies": {}
+}

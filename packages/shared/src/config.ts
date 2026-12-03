@@ -1,0 +1,97 @@
+/** Environment configuration. Every variable is documented in .env.example. */
+export interface Config {
+  nodeEnv: 'development' | 'production' | 'test';
+  roles: Set<'api' | 'ingestion' | 'worker'>;
+  host: string;
+  port: number;
+  ingestionPort: number;
+  logLevel: string;
+  databaseUrl: string;
+  dbPoolMax: number;
+  publicUrl: string;
+  encryptionKey: string | undefined;
+  cookieSecure: boolean;
+  sessionTtlHours: number;
+  webDistDir: string | undefined;
+  migrateOnStart: boolean;
+  bootstrapAdmin: { email: string; password: string; name: string; org: string } | undefined;
+  ingest: {
+    maxQueueEvents: number;
+    keyCacheTtlMs: number;
+  };
+  worker: {
+    batchJobs: number;
+    pollIntervalMs: number;
+    maxAttempts: number;
+    concurrency: number;
+  };
+  retention: { logsDays: number; platformMetricsDays: number };
+  trustProxy: boolean;
+}
+
+function int(env: NodeJS.ProcessEnv, key: string, def: number): number {
+  const v = env[key];
+  if (v === undefined || v === '') return def;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`Invalid integer for ${key}: ${v}`);
+  return n;
+}
+const bool = (env: NodeJS.ProcessEnv, key: string, def: boolean) =>
+  env[key] === undefined || env[key] === '' ? def : ['1', 'true', 'yes'].includes(env[key]!.toLowerCase());
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const nodeEnv = (env.NODE_ENV ?? 'development') as Config['nodeEnv'];
+  const databaseUrl = env.DATABASE_URL;
+  if (!databaseUrl) throw new Error('DATABASE_URL is required');
+  const roles = new Set(
+    (env.MOOONI_ROLES ?? 'api,ingestion,worker')
+      .split(',')
+      .map((r) => r.trim())
+      .filter(Boolean),
+  ) as Config['roles'];
+  for (const r of roles)
+    if (!['api', 'ingestion', 'worker'].includes(r)) throw new Error(`Unknown role in MOOONI_ROLES: ${r}`);
+  const encryptionKey = env.MOOONI_ENCRYPTION_KEY || undefined;
+  if (nodeEnv === 'production' && !encryptionKey)
+    throw new Error('MOOONI_ENCRYPTION_KEY is required in production');
+  const ba = env.BOOTSTRAP_ADMIN_EMAIL;
+  return {
+    nodeEnv,
+    roles,
+    host: env.HOST ?? '0.0.0.0',
+    port: int(env, 'PORT', 3000),
+    ingestionPort: int(env, 'INGESTION_PORT', 3001),
+    logLevel: env.LOG_LEVEL ?? (nodeEnv === 'production' ? 'info' : 'debug'),
+    databaseUrl,
+    dbPoolMax: int(env, 'DB_POOL_MAX', 10),
+    publicUrl: env.PUBLIC_URL ?? 'http://localhost:3000',
+    encryptionKey,
+    cookieSecure: bool(env, 'COOKIE_SECURE', nodeEnv === 'production'),
+    sessionTtlHours: int(env, 'SESSION_TTL_HOURS', 24 * 7),
+    webDistDir: env.WEB_DIST_DIR || undefined,
+    migrateOnStart: bool(env, 'MIGRATE_ON_START', false),
+    bootstrapAdmin: ba
+      ? {
+          email: ba,
+          password: env.BOOTSTRAP_ADMIN_PASSWORD ?? '',
+          name: env.BOOTSTRAP_ADMIN_NAME ?? 'Administrator',
+          org: env.BOOTSTRAP_ORG_NAME ?? 'Default',
+        }
+      : undefined,
+    ingest: {
+      maxQueueEvents: int(env, 'INGEST_MAX_QUEUE_EVENTS', 500_000),
+      keyCacheTtlMs: int(env, 'INGEST_KEY_CACHE_TTL_MS', 30_000),
+    },
+    worker: {
+      batchJobs: int(env, 'WORKER_BATCH_JOBS', 20),
+      pollIntervalMs: int(env, 'WORKER_POLL_INTERVAL_MS', 250),
+      maxAttempts: int(env, 'WORKER_MAX_ATTEMPTS', 8),
+      concurrency: int(env, 'WORKER_CONCURRENCY', 2),
+    },
+    retention: {
+      logsDays: int(env, 'RETENTION_LOGS_DAYS', 14),
+      platformMetricsDays: int(env, 'RETENTION_PLATFORM_METRICS_DAYS', 7),
+    },
+    trustProxy: bool(env, 'TRUST_PROXY', false),
+  };
+}

@@ -1,0 +1,26 @@
+{
+  "name": "@moooni/ingestion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "start": "node src/main.ts",
+    "dev": "node --watch --env-file-if-exists=../../.env src/main.ts"
+  },
+  "dependencies": {
+    "fastify": "^5.12.8",
+    "@fastify/cors": "^11.4.3",
+    "typebox": "^1.4.7",
+    "@moooni/shared": "workspace:*",
+    "@moooni/telemetry-schema": "workspace:*",
+    "@moooni/queue": "workspace:*",
+    "@moooni/database": "workspace:*",
+    "@moooni/telemetry-storage": "workspace:*",
+    "@moooni/worker": "workspace:*"
+  },
+  "devDependencies": {}
+}

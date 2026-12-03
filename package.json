@@ -1,0 +1,43 @@
+{
+  "name": "moooni",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @moooni/api --filter @moooni/web dev",
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "eslint . && depcruise apps packages --config .dependency-cruiser.cjs",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "db:migrate": "node scripts/migrate.ts",
+    "db:seed": "node scripts/seed-dev.ts",
+    "openapi:generate": "node scripts/generate-openapi.ts && pnpm --filter @moooni/api-client generate"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@moooni/api": "workspace:*",
+    "@moooni/database": "workspace:*",
+    "@moooni/ingestion": "workspace:*",
+    "@moooni/queue": "workspace:*",
+    "@moooni/shared": "workspace:*",
+    "@moooni/telemetry-schema": "workspace:*",
+    "@moooni/telemetry-storage": "workspace:*",
+    "@moooni/worker": "workspace:*",
+    "@types/node": "^24.19.4",
+    "@types/pg": "^8.23.1",
+    "dependency-cruiser": "^18.9.0",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "pg": "^8.23.1",
+    "prettier": "^3.10.1",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,136 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import {
+  AppError,
+  forbidden,
+  notFound,
+  roleHas,
+  sha256Hex,
+  unauthenticated,
+  type Permission,
+} from '@moooni/shared';
+import type { OrgRole } from '@moooni/database';
+import type { App, Principal, Services } from '../types.ts';
+import { SESSION_COOKIE } from '../services/sessions.ts';
+
+const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const TOUCH_INTERVAL_MS = 5 * 60_000;
+
+/** Resolves the caller (session cookie or management API key) and enforces CSRF for cookie sessions. */
+export function registerAuth(app: App, s: Services): void {
+  app.decorateRequest('principal', null);
+
+  app.addHook('onRequest', async (req: FastifyRequest) => {
+    req.principal = null;
+    const auth = req.headers.authorization;
+    if (auth?.startsWith('Bearer ')) {
+      const key = await s.prisma.apiKey.findUnique({
+        where: { secretHash: sha256Hex(auth.slice(7).trim()) },
+      });
+      if (
+        !key ||
+        key.revokedAt ||
+        (key.expiresAt && key.expiresAt <= new Date()) ||
+        (key.type !== 'ADMIN_API' && key.type !== 'READ_ONLY')
+      )
+        throw unauthenticated('Invalid, expired or revoked API key');
+      req.principal = {
+        kind: 'apiKey',
+        apiKeyId: key.id,
+        organizationId: key.organizationId,
+        role: key.type === 'ADMIN_API' ? 'ADMIN' : 'VIEWER',
+      };
+      if (!key.lastUsedAt || Date.now() - key.lastUsedAt.getTime() > 60_000)
+        void s.prisma.apiKey
+          .update({ where: { id: key.id }, data: { lastUsedAt: new Date() } })
+          .catch(() => {});
+      return;
+    }
+    const token = req.cookies[SESSION_COOKIE];
+    if (!token) return;
+    const session = await s.prisma.session.findUnique({
+      where: { id: sha256Hex(token) },
+      include: { user: true },
+    });
+    if (!session || session.expiresAt <= new Date() || session.user.disabledAt) return;
+    req.principal = {
+      kind: 'user',
+      userId: session.userId,
+      email: session.user.email,
+      name: session.user.name,
+      isSuperAdmin: session.user.isSuperAdmin,
+      sessionId: session.id,
+      csrfToken: session.csrfToken,
+    };
+    if (Date.now() - session.lastSeenAt.getTime() > TOUCH_INTERVAL_MS)
+      void s.prisma.session
+        .update({ where: { id: session.id }, data: { lastSeenAt: new Date() } })
+        .catch(() => {});
+  });
+
+  app.addHook('preHandler', async (req: FastifyRequest, _reply: FastifyReply) => {
+    const p = req.principal;
+    if (p?.kind === 'user' && UNSAFE.has(req.method)) {
+      const header = req.headers['x-csrf-token'];
+      if (typeof header !== 'string' || header !== p.csrfToken)
+        throw new AppError('FORBIDDEN', 'Missing or invalid CSRF token');
+    }
+  });
+}
+
+export function requirePrincipal(req: FastifyRequest): Principal {
+  if (!req.principal) throw unauthenticated();
+  return req.principal;
+}
+
+export function requireUser(req: FastifyRequest): Extract<Principal, { kind: 'user' }> {
+  const p = requirePrincipal(req);
+  if (p.kind !== 'user') throw forbidden('This endpoint requires a user session');
+  return p;
+}
+
+export function requireSuperAdmin(req: FastifyRequest): Extract<Principal, { kind: 'user' }> {
+  const p = requireUser(req);
+  if (!p.isSuperAdmin) throw forbidden('Super administrator only');
+  return p;
+}
+
+/**
+ * Tenant gate. Returns the caller's effective role in the organization.
+ * Non-members get 404 (existence is not leaked); members lacking the permission get 403.
+ */
+export async function orgAccess(
+  req: FastifyRequest,
+  s: Services,
+  organizationId: string,
+  perm: Permission,
+): Promise<OrgRole> {
+  const p = requirePrincipal(req);
+  let role: OrgRole | null;
+  if (p.kind === 'apiKey') role = p.organizationId === organizationId ? p.role : null;
+  else if (p.isSuperAdmin) {
+    const exists = await s.prisma.organization.count({ where: { id: organizationId } });
+    role = exists ? 'ORGANIZATION_OWNER' : null;
+  } else {
+    const m = await s.prisma.membership.findUnique({
+      where: { organizationId_userId: { organizationId, userId: p.userId } },
+      select: { role: true },
+    });
+    role = m?.role ?? null;
+  }
+  if (!role) throw notFound('Organization');
+  if (!roleHas(role, perm)) throw forbidden();
+  return role;
+}
+
+export async function projectAccess(req: FastifyRequest, s: Services, projectId: string, perm: Permission) {
+  requirePrincipal(req);
+  const project = await s.prisma.project.findUnique({ where: { id: projectId } });
+  if (!project) throw notFound('Project');
+  try {
+    const role = await orgAccess(req, s, project.organizationId, perm);
+    return { project, role };
+  } catch (err) {
+    if (err instanceof AppError && err.code === 'NOT_FOUND') throw notFound('Project');
+    throw err;
+  }
+}

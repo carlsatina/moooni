@@ -1,0 +1,87 @@
+import type { NormalizedEvent } from '@moooni/telemetry-schema';
+
+/** Every telemetry query is tenant-scoped; implementations must filter on both ids. */
+export interface TenantScope {
+  organizationId: string;
+  projectId: string;
+}
+
+export interface LogQuery extends TenantScope {
+  from: Date;
+  to: Date;
+  minSeverity?: number;
+  severities?: number[];
+  services?: string[];
+  environment?: string;
+  applicationId?: string;
+  hostId?: string;
+  containerId?: string;
+  traceId?: string;
+  requestId?: string;
+  /** Token-based full-text search over the message. */
+  search?: string;
+  /** Exact-match filters on attribute values (string comparison). */
+  attributes?: Record<string, string>;
+  cursor?: string;
+  limit: number;
+}
+
+export interface LogRecord {
+  eventId: string;
+  ts: string;
+  receivedAt: string;
+  severity: number;
+  applicationId: string | null;
+  service: string | null;
+  environment: string | null;
+  release: string | null;
+  hostId: string | null;
+  containerId: string | null;
+  sessionId: string | null;
+  requestId: string | null;
+  traceId: string | null;
+  spanId: string | null;
+  message: string;
+  attributes: Record<string, unknown>;
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface HistogramBucket {
+  ts: string;
+  counts: Record<number, number>;
+}
+
+export interface LogStore {
+  /** Idempotent bulk insert (duplicates by event id are ignored). Returns rows actually inserted. */
+  insert(events: NormalizedEvent[]): Promise<number>;
+  query(q: LogQuery): Promise<Page<LogRecord>>;
+  histogram(
+    q: Omit<LogQuery, 'cursor' | 'limit'>,
+    buckets: number,
+  ): Promise<{ bucketSeconds: number; buckets: HistogramBucket[] }>;
+  services(scope: TenantScope, from: Date, to: Date): Promise<string[]>;
+  /** Event counts per severity for an organization (optionally one project). */
+  severityCounts(
+    organizationId: string,
+    projectId: string | null,
+    from: Date,
+    to: Date,
+  ): Promise<Record<number, number>>;
+}
+
+/** Internal self-monitoring counters, aggregated per minute. */
+export interface PlatformMetricsStore {
+  increment(values: Record<string, number>, at?: Date): Promise<void>;
+  /** Per-minute series for the given metrics. */
+  series(metrics: string[], from: Date, to: Date): Promise<{ metric: string; ts: string; value: number }[]>;
+}
+
+/** Partition creation and retention for time-partitioned tables. */
+export interface RetentionManager {
+  ensurePartitions(now?: Date): Promise<void>;
+  applyRetention(now?: Date): Promise<{ dropped: string[] }>;
+}

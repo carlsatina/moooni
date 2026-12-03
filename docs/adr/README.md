@@ -11,3 +11,5 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0004 | TypeBox as single source of truth for contracts | Accepted |
 | 0005 | At-least-once delivery with idempotent writes | Accepted |
 | 0006 | Cookie-free analytics via daily-salted visitor hash | Accepted |
+| 0007 | pnpm workspaces without Turborepo | Accepted |
+| 0008 | Run backend TypeScript natively on Node | Accepted |

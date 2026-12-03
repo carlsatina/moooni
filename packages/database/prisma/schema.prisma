@@ -1,0 +1,181 @@
+// Configuration & transactional data. Telemetry lives in the `telemetry` / `ingest` schemas,
+// managed by @moooni/telemetry-storage and @moooni/queue migrations (not Prisma).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum OrgRole {
+  ORGANIZATION_OWNER
+  ADMIN
+  DEVELOPER
+  OPERATOR
+  VIEWER
+}
+
+enum ApplicationType {
+  WEBSITE
+  FRONTEND
+  BACKEND
+  SERVICE
+  MOBILE
+}
+
+enum ApiKeyType {
+  BROWSER_INGEST
+  SERVER_INGEST
+  AGENT
+  ADMIN_API
+  READ_ONLY
+}
+
+model User {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  email        String       @unique
+  name         String
+  passwordHash String       @map("password_hash")
+  isSuperAdmin Boolean      @default(false) @map("is_super_admin")
+  disabledAt   DateTime?    @map("disabled_at") @db.Timestamptz(3)
+  lastLoginAt  DateTime?    @map("last_login_at") @db.Timestamptz(3)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  memberships  Membership[]
+  sessions     Session[]
+
+  @@map("users")
+}
+
+model Session {
+  id         String   @id // sha256(token) hex
+  userId     String   @map("user_id") @db.Uuid
+  csrfToken  String   @map("csrf_token")
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  ip         String?
+  userAgent  String?  @map("user_agent")
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Organization {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  name         String
+  slug         String        @unique
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  memberships  Membership[]
+  projects     Project[]
+  applications Application[]
+  apiKeys      ApiKey[]
+
+  @@map("organizations")
+}
+
+model Membership {
+  organizationId String       @map("organization_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  role           OrgRole
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model Project {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  name           String
+  slug           String
+  description    String?
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  applications   Application[]
+  apiKeys        ApiKey[]
+
+  @@unique([organizationId, slug])
+  @@map("projects")
+}
+
+model Application {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  organizationId String          @map("organization_id") @db.Uuid
+  projectId      String          @map("project_id") @db.Uuid
+  name           String
+  slug           String
+  type           ApplicationType
+  url            String?
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  apiKeys        ApiKey[]
+
+  @@unique([projectId, slug])
+  @@index([organizationId])
+  @@map("applications")
+}
+
+model ApiKey {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  organizationId  String       @map("organization_id") @db.Uuid
+  projectId       String?      @map("project_id") @db.Uuid
+  applicationId   String?      @map("application_id") @db.Uuid
+  type            ApiKeyType
+  name            String
+  prefix          String // first characters of the token, safe to display
+  secretHash      String       @unique @map("secret_hash") // sha256 hex of the full token
+  allowedOrigins  String[]     @default([]) @map("allowed_origins")
+  rateLimitPerSec Int          @default(1000) @map("rate_limit_per_sec") // events per second
+  createdById     String?      @map("created_by_id") @db.Uuid
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastUsedAt      DateTime?    @map("last_used_at") @db.Timestamptz(3)
+  expiresAt       DateTime?    @map("expires_at") @db.Timestamptz(3)
+  revokedAt       DateTime?    @map("revoked_at") @db.Timestamptz(3)
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project         Project?     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  application     Application? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([projectId])
+  @@map("api_keys")
+}
+
+model AuditLog {
+  id             BigInt   @id @default(autoincrement())
+  organizationId String?  @map("organization_id") @db.Uuid
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  actorApiKeyId  String?  @map("actor_api_key_id") @db.Uuid
+  action         String
+  targetType     String   @map("target_type")
+  targetId       String?  @map("target_id")
+  metadata       Json?
+  ip             String?
+  requestId      String?  @map("request_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([organizationId, id(sort: Desc)])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("system_settings")
+}

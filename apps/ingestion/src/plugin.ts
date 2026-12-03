@@ -1,0 +1,247 @@
+import { gunzip } from 'node:zlib';
+import { promisify } from 'node:util';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import cors from '@fastify/cors';
+import { Compile } from 'typebox/compile';
+import {
+  EVENT_LANE,
+  IngestBatchSchema,
+  LIMITS,
+  type EventType,
+  type IngestRejection,
+  type Lane,
+  type NormalizedEvent,
+} from '@moooni/telemetry-schema';
+import { TokenBuckets, type Logger } from '@moooni/shared';
+import type { TelemetryQueue } from '@moooni/queue';
+import type { MetricsBuffer } from '@moooni/telemetry-storage';
+import type { PrismaClient, ApiKeyType } from '@moooni/database';
+import { KeyResolver, type ResolvedKey } from './key-resolver.ts';
+import { normalizeEvent } from './normalize.ts';
+
+const gunzipAsync = promisify(gunzip);
+const batchValidator = Compile(IngestBatchSchema);
+
+export interface IngestionDeps {
+  prisma: PrismaClient;
+  queue: TelemetryQueue;
+  metrics: MetricsBuffer;
+  logger: Logger;
+  keyCacheTtlMs: number;
+  supportedTypes: ReadonlySet<EventType>;
+}
+
+/** Which event types each credential type may send. */
+const KEY_TYPE_EVENTS: Record<'BROWSER_INGEST' | 'SERVER_INGEST' | 'AGENT', ReadonlySet<EventType>> = {
+  BROWSER_INGEST: new Set(['LOG', 'ERROR', 'PAGE_VIEW', 'CUSTOM_EVENT', 'SESSION', 'TRANSACTION', 'SPAN']),
+  SERVER_INGEST: new Set([
+    'LOG',
+    'ERROR',
+    'CUSTOM_EVENT',
+    'METRIC',
+    'TRANSACTION',
+    'SPAN',
+    'DEPLOYMENT',
+    'HEARTBEAT',
+  ]),
+  AGENT: new Set(['LOG', 'METRIC', 'HEARTBEAT']),
+};
+
+/** Endpoints and the event types they accept. More are registered as their sinks are implemented. */
+const ENDPOINTS: Record<string, ReadonlySet<EventType> | 'any'> = {
+  events: 'any',
+  logs: new Set(['LOG']),
+};
+
+function sendError(reply: FastifyReply, status: number, code: string, message: string, retryAfter?: number) {
+  if (retryAfter) reply.header('retry-after', String(retryAfter));
+  return reply.code(status).send({ error: { code, message, requestId: reply.request.id } });
+}
+
+function extractToken(req: FastifyRequest): { token: string; viaQuery: boolean } | null {
+  const auth = req.headers.authorization;
+  if (auth?.startsWith('Bearer ')) return { token: auth.slice(7).trim(), viaQuery: false };
+  const header = req.headers['x-moooni-key'];
+  if (typeof header === 'string' && header) return { token: header, viaQuery: false };
+  const q = (req.query as Record<string, unknown> | undefined)?.key;
+  if (typeof q === 'string' && q) return { token: q, viaQuery: true };
+  return null;
+}
+
+/**
+ * Ingestion endpoints. Request path: authenticate → origin check → parse/decompress (bounded)
+ * → validate → quota → normalize → enqueue by priority lane → 202. No telemetry table writes here.
+ */
+export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps): Promise<void> {
+  const keys = new KeyResolver(deps.prisma, deps.keyCacheTtlMs);
+  const buckets = new TokenBuckets();
+  const { metrics } = deps;
+
+  await app.register(cors, {
+    origin: true,
+    methods: ['POST', 'OPTIONS'],
+    allowedHeaders: ['content-type', 'content-encoding', 'authorization', 'x-moooni-key'],
+    exposedHeaders: ['retry-after'],
+    maxAge: 86400,
+    credentials: false,
+  });
+
+  // Own body parsing in this encapsulated context: bounded raw size, bounded gunzip output,
+  // text/plain accepted for navigator.sendBeacon.
+  app.removeAllContentTypeParsers();
+  app.addContentTypeParser(
+    ['application/json', 'text/plain'],
+    { parseAs: 'buffer', bodyLimit: LIMITS.maxCompressedBodyBytes },
+    async (req: FastifyRequest, body: Buffer) => {
+      let buf = body;
+      const enc = req.headers['content-encoding'];
+      if (enc === 'gzip') {
+        try {
+          buf = await gunzipAsync(body, { maxOutputLength: LIMITS.maxDecompressedBodyBytes });
+        } catch (err) {
+          const e = new Error(
+            (err as Error).message.includes('maxOutputLength') ||
+              (err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE'
+              ? 'Decompressed payload too large'
+              : 'Invalid gzip payload',
+          ) as Error & { statusCode: number };
+          e.statusCode = e.message.includes('too large') ? 413 : 400;
+          throw e;
+        }
+      } else if (enc && enc !== 'identity') {
+        const e = new Error(`Unsupported content-encoding: ${enc}`) as Error & { statusCode: number };
+        e.statusCode = 415;
+        throw e;
+      }
+      try {
+        return JSON.parse(buf.toString('utf8'));
+      } catch {
+        const e = new Error('Body is not valid JSON') as Error & { statusCode: number };
+        e.statusCode = 400;
+        throw e;
+      }
+    },
+  );
+
+  app.setErrorHandler((err: Error & { statusCode?: number; code?: string }, req, reply) => {
+    const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    if (status === 500) deps.logger.error({ err, reqId: req.id }, 'ingestion error');
+    metrics.inc(
+      status === 413
+        ? 'ingest.requests.too_large'
+        : status === 500
+          ? 'ingest.requests.error'
+          : 'ingest.requests.bad',
+    );
+    const code = status === 413 ? 'PAYLOAD_TOO_LARGE' : status === 500 ? 'INTERNAL' : 'BAD_REQUEST';
+    return sendError(reply, status, code, status === 500 ? 'Internal error' : err.message);
+  });
+
+  const handle =
+    (allowed: ReadonlySet<EventType> | 'any') => async (req: FastifyRequest, reply: FastifyReply) => {
+      const started = performance.now();
+      metrics.inc('ingest.requests');
+      try {
+        return await process(req, reply, allowed);
+      } finally {
+        metrics.observe('ingest.latency_ms', performance.now() - started);
+      }
+    };
+
+  async function process(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    endpointTypes: ReadonlySet<EventType> | 'any',
+  ) {
+    const t = extractToken(req);
+    const key: ResolvedKey | null = t ? await keys.resolve(t.token) : null;
+    if (!t || !key) {
+      metrics.inc('ingest.requests.unauthorized');
+      return sendError(reply, 401, 'UNAUTHENTICATED', 'Missing, invalid, expired or revoked ingestion key');
+    }
+    if (t.viaQuery && key.type !== 'BROWSER_INGEST') {
+      return sendError(reply, 401, 'UNAUTHENTICATED', 'Only browser keys may be passed as a query parameter');
+    }
+    if (key.type === 'BROWSER_INGEST' && key.allowedOrigins.length > 0) {
+      const origin = req.headers.origin;
+      if (!origin || !key.allowedOrigins.includes(origin)) {
+        metrics.inc('ingest.requests.forbidden_origin');
+        return sendError(reply, 403, 'FORBIDDEN', 'Origin not allowed for this key');
+      }
+    }
+    const body = req.body;
+    if (!batchValidator.Check(body)) {
+      metrics.inc('ingest.requests.bad');
+      const first = [...batchValidator.Errors(body)][0];
+      return sendError(
+        reply,
+        400,
+        'VALIDATION_FAILED',
+        `Invalid batch: ${first ? `${first.instancePath || '/'} ${first.message}` : ''}`,
+      );
+    }
+    const wait = buckets.take(key.id, body.events.length, key.rateLimitPerSec);
+    if (wait > 0) {
+      metrics.inc('ingest.events.rate_limited', body.events.length);
+      return sendError(reply, 429, 'RATE_LIMITED', 'Ingestion quota exceeded for this key', wait);
+    }
+
+    const keyTypes = KEY_TYPE_EVENTS[key.type as keyof typeof KEY_TYPE_EVENTS];
+    const allowedTypes =
+      endpointTypes === 'any' ? keyTypes : new Set([...endpointTypes].filter((x) => keyTypes.has(x)));
+    const ctx = {
+      organizationId: key.organizationId,
+      projectId: key.projectId,
+      boundApplicationId: key.applicationId,
+      projectApplicationIds: key.projectApplicationIds,
+      allowedTypes,
+      supportedTypes: deps.supportedTypes,
+      now: Date.now(),
+    };
+    const rejected: (IngestRejection & { retryable?: boolean })[] = [];
+    const lanes = new Map<Lane, { idx: number[]; events: NormalizedEvent[] }>();
+    body.events.forEach((raw, index) => {
+      const r = normalizeEvent(raw, ctx);
+      if (!r.ok) return void rejected.push({ index, reason: r.reason });
+      const lane = EVENT_LANE[r.event.eventType];
+      let l = lanes.get(lane);
+      if (!l) lanes.set(lane, (l = { idx: [], events: [] }));
+      l.idx.push(index);
+      l.events.push(r.event);
+    });
+
+    let accepted = 0;
+    let retryAfter: number | undefined;
+    for (const lane of [...lanes.keys()].sort()) {
+      const l = lanes.get(lane)!;
+      let res;
+      try {
+        res = await deps.queue.enqueue('telemetry', lane, l.events);
+      } catch (err) {
+        deps.logger.error({ err }, 'enqueue failed');
+        res = { ok: false, retryAfterSec: 10 };
+      }
+      if (res.ok) accepted += l.events.length;
+      else {
+        retryAfter = Math.max(retryAfter ?? 0, res.retryAfterSec ?? 5);
+        for (const index of l.idx) rejected.push({ index, reason: 'overloaded', retryable: true });
+      }
+    }
+    metrics.inc('ingest.events.accepted', accepted);
+    metrics.inc('ingest.events.rejected', rejected.filter((r) => !r.retryable).length);
+    metrics.inc('ingest.events.dropped_overload', rejected.filter((r) => r.retryable).length);
+
+    if (accepted === 0 && retryAfter) {
+      return sendError(reply, 429, 'OVERLOADED', 'Ingestion is temporarily overloaded', retryAfter);
+    }
+    if (retryAfter) reply.header('retry-after', String(retryAfter));
+    rejected.sort((a, b) => a.index - b.index);
+    return reply.code(202).send({ accepted, rejected });
+  }
+
+  for (const [name, types] of Object.entries(ENDPOINTS)) {
+    app.post(`/api/v1/ingest/${name}`, handle(types));
+  }
+}
+
+export type { ApiKeyType };

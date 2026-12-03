@@ -1,0 +1,180 @@
+import { randomBytes } from 'node:crypto';
+import { createLogger, loadConfig, type Config } from '@moooni/shared';
+import { createPrisma } from '@moooni/database';
+import { PgQueue } from '@moooni/queue';
+import {
+  MetricsBuffer,
+  PgLogStore,
+  PgPlatformMetricsStore,
+  PgRetentionManager,
+  createPgPool,
+} from '@moooni/telemetry-storage';
+import { SUPPORTED_EVENT_TYPES, TelemetryWorker } from '@moooni/worker';
+import { createIngestion } from '@moooni/ingestion';
+import { buildApp, type App, type Services } from '@moooni/api';
+
+export interface Ctx {
+  app: App;
+  s: Services;
+  config: Config;
+  worker: TelemetryWorker;
+  close(): Promise<void>;
+  reset(): Promise<void>;
+}
+
+export async function createCtx(overrides: Record<string, string> = {}): Promise<Ctx> {
+  const config = loadConfig({
+    NODE_ENV: 'test',
+    DATABASE_URL: process.env.TEST_DATABASE_URL!,
+    MOOONI_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+    INGEST_KEY_CACHE_TTL_MS: '0',
+    LOG_LEVEL: 'silent',
+    ...overrides,
+  });
+  const logger = createLogger('test', 'silent');
+  const pool = createPgPool(config.databaseUrl, 5);
+  const prisma = createPrisma({ url: config.databaseUrl, maxConnections: 5 });
+  const queue = new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents, depthRefreshMs: 0 });
+  const s: Services = {
+    config,
+    prisma,
+    pool,
+    logger,
+    logs: new PgLogStore(pool),
+    platformMetrics: new PgPlatformMetricsStore(pool),
+    queue,
+  };
+  const ingestion = createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
+  const app = await buildApp(s, { mountExtra: (a) => ingestion.register(a as never), docs: false });
+  await app.ready();
+  const metrics = new MetricsBuffer(s.platformMetrics);
+  const worker = new TelemetryWorker({
+    queue,
+    logs: s.logs,
+    metrics,
+    logger,
+    ...config.worker,
+    maxAttempts: 2,
+  });
+  const retention = new PgRetentionManager(pool, config.retention);
+  await retention.ensurePartitions();
+  return {
+    app,
+    s,
+    config,
+    worker,
+    async reset() {
+      await pool.query(
+        `TRUNCATE public.users, public.organizations, public.sessions, public.audit_logs, public.system_settings CASCADE`,
+      );
+      await pool.query(
+        'TRUNCATE telemetry.logs, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
+      );
+    },
+    async close() {
+      await app.close();
+      await ingestion.stop();
+      await metrics.stop();
+      await prisma.$disconnect();
+      await pool.end();
+    },
+  };
+}
+
+export interface Session {
+  cookie: string;
+  csrf: string;
+  userId: string;
+  orgId: string;
+}
+
+export const PASSWORD = 'correct horse battery staple';
+
+export async function setupAdmin(ctx: Ctx, email = 'admin@example.com', org = 'Acme'): Promise<Session> {
+  const res = await ctx.app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/setup',
+    payload: { name: 'Admin', email, password: PASSWORD, organizationName: org },
+  });
+  if (res.statusCode !== 200) throw new Error(`setup failed: ${res.body}`);
+  return sessionFrom(res);
+}
+
+export async function login(ctx: Ctx, email: string, password = PASSWORD): Promise<Session> {
+  const res = await ctx.app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/login',
+    payload: { email, password },
+  });
+  if (res.statusCode !== 200) throw new Error(`login failed: ${res.statusCode} ${res.body}`);
+  return sessionFrom(res);
+}
+
+function sessionFrom(res: { json(): any; cookies: { name: string; value: string }[] }): Session {
+  const body = res.json();
+  const c = res.cookies.find((x) => x.name === 'moooni_session')!;
+  return {
+    cookie: `moooni_session=${c.value}`,
+    csrf: body.csrfToken,
+    userId: body.user.id,
+    orgId: body.organizations[0]?.id,
+  };
+}
+
+/** Authenticated request helper (session cookie + CSRF, or bearer token). */
+export function call(
+  ctx: Ctx,
+  auth: Session | { bearer: string } | null,
+  method: string,
+  url: string,
+  payload?: unknown,
+) {
+  const headers: Record<string, string> = {};
+  if (auth && 'cookie' in auth) {
+    headers.cookie = auth.cookie;
+    headers['x-csrf-token'] = auth.csrf;
+  } else if (auth) headers.authorization = `Bearer ${auth.bearer}`;
+  return ctx.app.inject({
+    method: method as 'GET',
+    url,
+    headers,
+    ...(payload !== undefined ? { payload: payload as object } : {}),
+  });
+}
+
+export async function createProject(ctx: Ctx, s: Session, orgId = s.orgId, name = 'Shop'): Promise<string> {
+  const r = await call(ctx, s, 'POST', `/api/v1/organizations/${orgId}/projects`, { name });
+  if (r.statusCode !== 201) throw new Error(r.body);
+  return r.json().data.id;
+}
+
+export async function createKey(
+  ctx: Ctx,
+  s: Session,
+  body: Record<string, unknown>,
+  orgId = s.orgId,
+): Promise<{ id: string; token: string }> {
+  const r = await call(ctx, s, 'POST', `/api/v1/organizations/${orgId}/api-keys`, { name: 'k', ...body });
+  if (r.statusCode !== 201) throw new Error(r.body);
+  return { id: r.json().data.id, token: r.json().token };
+}
+
+export function ingest(
+  ctx: Ctx,
+  token: string,
+  events: unknown[],
+  opts: { path?: string; headers?: Record<string, string> } = {},
+) {
+  return ctx.app.inject({
+    method: 'POST',
+    url: `/api/v1/ingest/${opts.path ?? 'events'}`,
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...opts.headers },
+    payload: JSON.stringify({ events }),
+  });
+}
+
+export async function drain(ctx: Ctx): Promise<void> {
+  while ((await ctx.worker.runOnce()) > 0) {
+    /* keep draining */
+  }
+}

@@ -1,0 +1,54 @@
+import type {
+  FastifyBaseLogger,
+  FastifyInstance,
+  RawReplyDefaultExpression,
+  RawRequestDefaultExpression,
+  RawServerDefault,
+} from 'fastify';
+import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
+import type { PrismaClient, OrgRole } from '@moooni/database';
+import type { Config, Logger } from '@moooni/shared';
+import type { LogStore, PlatformMetricsStore, Pool } from '@moooni/telemetry-storage';
+import type { TelemetryQueue } from '@moooni/queue';
+
+export type App = FastifyInstance<
+  RawServerDefault,
+  RawRequestDefaultExpression,
+  RawReplyDefaultExpression,
+  FastifyBaseLogger,
+  TypeBoxTypeProvider
+>;
+
+export interface Services {
+  config: Config;
+  prisma: PrismaClient;
+  pool: Pool;
+  logger: Logger;
+  logs: LogStore;
+  platformMetrics: PlatformMetricsStore;
+  queue: TelemetryQueue;
+}
+
+export type Principal =
+  | {
+      kind: 'user';
+      userId: string;
+      email: string;
+      name: string;
+      isSuperAdmin: boolean;
+      sessionId: string;
+      csrfToken: string;
+    }
+  | {
+      kind: 'apiKey';
+      apiKeyId: string;
+      organizationId: string;
+      /** ADMIN_API keys act as ADMIN, READ_ONLY keys as VIEWER, within their organization only. */
+      role: OrgRole;
+    };
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    principal: Principal | null;
+  }
+}

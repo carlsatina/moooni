@@ -5,7 +5,7 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 **Legend:** `[ ]` not started · `[~]` in progress · `[x]` done (implemented **and** tested) · `[!]` blocked
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
-**Current phase:** Phase 1 — Foundation (planning complete, implementation not started)
+**Current phase:** Phase 1 — Foundation (backend done; web dashboard, Docker, benchmark in progress)
 
 ---
 
@@ -19,47 +19,47 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 
 ## Phase 1 — Foundation
 **Repo & tooling**
-- [ ] pnpm workspace, Turborepo, TS strict base config, ESLint/Prettier
-- [ ] dependency-cruiser boundary rules
+- [x] pnpm workspace, Turborepo, TS strict base config, ESLint/Prettier — 2026-12-03: pnpm workspaces + `pnpm -r` (Turborepo dropped as unnecessary, see ADR 0007); Node runs TS natively (ADR 0008)
+- [x] dependency-cruiser boundary rules — 2026-12-03: `.dependency-cruiser.cjs`, run by `pnpm lint`
 - [ ] CI pipeline (lint, typecheck, test, build)
-- [ ] `.env.example` + config loader with validation
+- [x] `.env.example` + config loader with validation — 2026-12-03: `packages/shared/src/config.ts`
 
 **Shared contracts**
-- [ ] `packages/telemetry-schema`: envelope v1 + per-type `data` schemas (TypeBox)
-- [ ] `packages/shared`: errors, result types, RBAC permission matrix, tenant context
+- [x] `packages/telemetry-schema`: envelope v1 + per-type `data` schemas (TypeBox) — 2026-12-03: envelope + LOG data schema; other types get data schemas with their phase
+- [x] `packages/shared`: errors, result types, RBAC permission matrix, tenant context — 2026-12-03: errors, crypto (tokens, SecretBox AES-GCM), uuidv7, cursors, RBAC, token buckets, SQL migrator
 
 **Database**
-- [ ] `packages/database`: Prisma schema (orgs, users, memberships, sessions, projects, applications, environments, API keys, audit log, settings)
-- [ ] Migrations run automatically on startup/deploy
+- [x] `packages/database`: Prisma schema (orgs, users, memberships, sessions, projects, applications, environments, API keys, audit log, settings) — 2026-12-03: environments are a free-form string on events (no table) — revisit if per-env settings are needed
+- [x] Migrations run automatically on startup/deploy — 2026-12-03: `MIGRATE_ON_START=true` or `pnpm db:migrate` (Prisma + SQL migrations with advisory lock)
 - [ ] Dev seed script (separate from production)
 
 **Auth & access control**
-- [ ] Bootstrap first SUPER_ADMIN
-- [ ] Login/logout, Argon2id hashing, PG-backed sessions, CSRF
-- [ ] RBAC enforcement + tests
-- [ ] Audit logging of config mutations
+- [x] Bootstrap first SUPER_ADMIN — 2026-12-03: `/setup` page / `POST /auth/setup` (once, advisory-locked) or `BOOTSTRAP_ADMIN_*` env
+- [x] Login/logout, Argon2id hashing, PG-backed sessions, CSRF — 2026-12-03: login rate limiting, timing-equalized unknown-user path, change-password revokes other sessions
+- [x] RBAC enforcement + tests — 2026-12-03
+- [x] Audit logging of config mutations — 2026-12-03
 - [ ] Optional TOTP MFA *(may slip to Phase 8 — note if so)*
 
 **Management API (`apps/api`)**
-- [ ] Fastify app, structured logging, request IDs, consistent error format
-- [ ] Organizations / projects / applications / environments CRUD
-- [ ] API key management (typed keys, hash-at-rest, rotate, revoke, expire, origins)
-- [ ] OpenAPI generation + `packages/api-client` generation
-- [ ] Cursor pagination helper
-- [ ] Health / readiness endpoints
+- [x] Fastify app, structured logging, request IDs, consistent error format — 2026-12-03
+- [x] Organizations / projects / applications / environments CRUD — 2026-12-03: members management included (add/create user, role change, remove, last-owner + escalation guards)
+- [x] API key management (typed keys, hash-at-rest, rotate, revoke, expire, origins) — 2026-12-03: rotation supports a grace period
+- [~] OpenAPI generation + `packages/api-client` generation — 2026-12-03: OpenAPI served at `/api/docs`; client generation still pending
+- [x] Cursor pagination helper — 2026-12-03
+- [x] Health / readiness endpoints — 2026-12-03: `/health`, `/ready`
 
 **Ingestion (`apps/ingestion`)**
-- [ ] Key auth with cache, origin check for browser keys
-- [ ] Payload limits, gzip decoding, schema validation, per-item rejection reasons
-- [ ] Per-key token-bucket quotas, 429 + Retry-After
-- [ ] `TelemetryQueue` interface + PostgreSQL implementation (SKIP LOCKED, priority lanes, bounded)
-- [ ] `/api/v1/ingest/logs` and `/events` endpoints
+- [x] Key auth with cache, origin check for browser keys — 2026-12-03: 30s TTL cache (revocation latency ≤ TTL), negative cache 5s
+- [x] Payload limits, gzip decoding, schema validation, per-item rejection reasons — 2026-12-03: 1 MiB compressed / 5 MiB decompressed (bomb-safe)
+- [x] Per-key token-bucket quotas, 429 + Retry-After — 2026-12-03: in-process buckets: per-instance limits until Redis (Phase 7)
+- [x] `TelemetryQueue` interface + PostgreSQL implementation (SKIP LOCKED, priority lanes, bounded) — 2026-12-03
+- [x] `/api/v1/ingest/logs` and `/events` endpoints — 2026-12-03: only LOG has a sink yet; other types are rejected per item with `event_type_not_supported_yet`
 
 **Worker & storage**
-- [ ] `apps/worker` batch consumer with retries + dead-letter table
-- [ ] `packages/telemetry-storage` interfaces + PG `LogStore` (partitioned)
-- [ ] Partition management + retention job
-- [ ] Internal self-metrics (accepted/rejected/dropped, queue depth, lag, write latency)
+- [x] `apps/worker` batch consumer with retries + dead-letter table — 2026-12-03
+- [x] `packages/telemetry-storage` interfaces + PG `LogStore` (partitioned) — 2026-12-03: daily partitions, FTS (GIN), trace/request indexes, idempotent bulk insert via unnest
+- [x] Partition management + retention job — 2026-12-03: hourly; drops whole partitions
+- [x] Internal self-metrics (accepted/rejected/dropped, queue depth, lag, write latency) — 2026-12-03: buffered per-minute counters in `telemetry.platform_metrics`; `GET /admin/system`
 
 **Web (`apps/web`)**
 - [ ] Vite + Vue 3 + Tailwind + shadcn-vue + Pinia + TanStack Query + Router shell
@@ -73,8 +73,8 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [ ] `docker-compose.yml` lightweight profile with health checks & volumes
 
 **Tests / acceptance (PLAN.md §7 Phase 1)**
-- [ ] Testcontainers integration tests (API, ingestion, worker)
-- [ ] Tenant isolation tests
+- [x] Testcontainers integration tests (API, ingestion, worker) — 2026-12-03: implemented against a real PostgreSQL via `TEST_DATABASE_URL` instead of Testcontainers (faster, works with local PG and CI service containers) — 4 files, 29 tests
+- [x] Tenant isolation tests — 2026-12-03
 - [ ] k6 ingestion benchmark: 1 000 ev/s, P95 < 100 ms, zero loss across worker restart — report in `tests/performance/reports/`
 - [ ] Playwright smoke: login → create project → create key
 
@@ -153,9 +153,9 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 |---|---|---|---|
 | 1 | Architecture documentation | [~] | `docs/PLAN.md` |
 | 2 | ADRs | [~] | `docs/adr/` |
-| 3 | DB schema & migrations | [ ] | `packages/database` |
+| 3 | DB schema & migrations | [~] | `packages/database` |
 | 4 | Telemetry protocol spec | [ ] | `docs/protocol/` |
-| 5 | Backend API | [ ] | `apps/api`, `apps/ingestion` |
+| 5 | Backend API | [~] | `apps/api`, `apps/ingestion` |
 | 6 | Web dashboard | [ ] | `apps/web` |
 | 7 | Browser SDK | [ ] | `packages/sdk-browser` |
 | 8 | Node SDK | [ ] | `packages/sdk-node` |
@@ -165,7 +165,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 12 | Notification adapters | [ ] | `packages/notification-adapters` |
 | 13 | Incident management | [ ] | `apps/api`, `apps/web` |
 | 14 | Docker deployment | [ ] | `infrastructure/`, compose files |
-| 15 | Automated tests | [ ] | `tests/`, per-package |
+| 15 | Automated tests | [~] | `tests/`, per-package |
 | 16 | Benchmark suite | [ ] | `tests/performance` |
 | 17 | Security docs | [ ] | `docs/security.md` |
 | 18 | SDK integration docs | [ ] | `docs/guides/` |
@@ -175,9 +175,15 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 22 | Progress checklist | [x] | this file |
 
 ## Known limitations / open issues
-- None yet (no code).
+- Rate limits and the queue-depth cache are per process; with several ingestion replicas the effective limit is N× (fixed with Redis in Phase 7).
+- Revoking an ingestion key takes effect within `INGEST_KEY_CACHE_TTL_MS` (default 30 s).
+- Log search is token-based (`plainto_tsquery('simple')`): it matches whole words, not substrings.
+- Retention is global (`RETENTION_LOGS_DAYS`); per-project retention arrives in Phase 8.
+- Deleting an organization/project deletes its logs synchronously (fine at Phase 1 volumes; make async later).
+- MFA (TOTP) and OIDC not implemented yet (planned Phase 8).
 
 ## Change log
 | Date | Change |
 |---|---|
 | 2026-12-03 | Planning: PLAN.md, PROGRESS.md, ADRs 0001–0006 created |
+| 2026-12-03 | Phase 1 backend: monorepo, schema/migrations, auth/RBAC/audit, management API, ingestion, PG queue, worker, log storage, self-metrics, 41 tests |

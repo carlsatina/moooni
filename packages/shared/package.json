@@ -1,0 +1,17 @@
+{
+  "name": "@moooni/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "typebox": "^1.4.7",
+    "pino": "^10.4.0"
+  },
+  "devDependencies": {}
+}

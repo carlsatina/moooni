@@ -1,0 +1,135 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import Fastify, { type FastifyBaseLogger, type FastifyError } from 'fastify';
+import cookie from '@fastify/cookie';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import fastifyStatic from '@fastify/static';
+import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
+import { AppError, uuidv7 } from '@moooni/shared';
+import type { App, Services } from './types.ts';
+import { registerAuth } from './plugins/auth.ts';
+import { authRoutes } from './routes/auth.ts';
+import { organizationRoutes } from './routes/organizations.ts';
+import { projectRoutes } from './routes/projects.ts';
+import { apiKeyRoutes } from './routes/api-keys.ts';
+import { auditRoutes } from './routes/audit.ts';
+import { telemetryRoutes } from './routes/telemetry.ts';
+import { adminRoutes } from './routes/admin.ts';
+
+export interface BuildOptions {
+  /** Mounts extra routes at the root (used to co-host ingestion in the lightweight profile). */
+  mountExtra?: (app: App) => Promise<void>;
+  /** Expose /api/docs (Swagger UI). */
+  docs?: boolean;
+}
+
+const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<App> {
+  const app = Fastify({
+    loggerInstance: s.logger as FastifyBaseLogger,
+    trustProxy: s.config.trustProxy,
+    bodyLimit: 1024 * 1024,
+    requestIdHeader: false,
+    genReqId: (req) => {
+      const h = req.headers['x-request-id'];
+      return typeof h === 'string' && REQUEST_ID_RE.test(h) ? h : uuidv7();
+    },
+    ajv: { customOptions: { removeAdditional: 'all', coerceTypes: 'array', useDefaults: true } },
+  }).withTypeProvider<TypeBoxTypeProvider>();
+
+  app.addHook('onSend', async (req, reply) => {
+    reply.header('x-request-id', req.id);
+  });
+
+  app.setErrorHandler((err: FastifyError | AppError, req, reply) => {
+    if (err instanceof AppError) {
+      if (err.retryAfterSec) reply.header('retry-after', String(err.retryAfterSec));
+      return reply
+        .code(err.statusCode)
+        .send({ error: { code: err.code, message: err.message, details: err.details, requestId: req.id } });
+    }
+    const fe = err as FastifyError;
+    if (fe.validation) {
+      return reply.code(400).send({
+        error: { code: 'VALIDATION_FAILED', message: fe.message, details: fe.validation, requestId: req.id },
+      });
+    }
+    if (fe.statusCode && fe.statusCode >= 400 && fe.statusCode < 500) {
+      const code =
+        fe.statusCode === 413 ? 'PAYLOAD_TOO_LARGE' : fe.statusCode === 404 ? 'NOT_FOUND' : 'BAD_REQUEST';
+      return reply.code(fe.statusCode).send({ error: { code, message: fe.message, requestId: req.id } });
+    }
+    req.log.error({ err }, 'unhandled error');
+    return reply
+      .code(500)
+      .send({ error: { code: 'INTERNAL', message: 'Internal server error', requestId: req.id } });
+  });
+
+  await app.register(cookie);
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.1.0',
+      info: {
+        title: 'Moooni API',
+        version: '1.0.0',
+        description:
+          'Management and query API. Ingestion endpoints are documented in docs/protocol/telemetry-v1.md.',
+      },
+      components: {
+        securitySchemes: {
+          session: { type: 'apiKey', in: 'cookie', name: 'moooni_session' },
+          apiKey: { type: 'http', scheme: 'bearer' },
+        },
+      },
+      security: [{ session: [] }, { apiKey: [] }],
+    },
+  });
+  if (opts.docs !== false) await app.register(swaggerUi, { routePrefix: '/api/docs' });
+
+  app.get('/health', { schema: { hide: true } }, async () => ({ status: 'ok' }));
+  app.get('/ready', { schema: { hide: true } }, async (_req, reply) => {
+    try {
+      await s.pool.query('SELECT 1');
+      return { status: 'ready' };
+    } catch {
+      return reply.code(503).send({ status: 'unavailable' });
+    }
+  });
+
+  await app.register(
+    async (api) => {
+      const a = api as unknown as App;
+      registerAuth(a, s);
+      await authRoutes(a, s);
+      await organizationRoutes(a, s);
+      await projectRoutes(a, s);
+      await apiKeyRoutes(a, s);
+      await auditRoutes(a, s);
+      await telemetryRoutes(a, s);
+      await adminRoutes(a, s);
+    },
+    { prefix: '/api/v1' },
+  );
+
+  if (opts.mountExtra) await opts.mountExtra(app);
+
+  const webDir = s.config.webDistDir ? resolve(s.config.webDistDir) : null;
+  if (webDir && existsSync(resolve(webDir, 'index.html'))) {
+    await app.register(fastifyStatic, { root: webDir, wildcard: false, maxAge: '1h', immutable: false });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.method === 'GET' && !req.url.startsWith('/api/'))
+        return reply.header('cache-control', 'no-cache').sendFile('index.html');
+      return reply
+        .code(404)
+        .send({ error: { code: 'NOT_FOUND', message: 'Route not found', requestId: req.id } });
+    });
+  } else {
+    app.setNotFoundHandler((req, reply) =>
+      reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Route not found', requestId: req.id } }),
+    );
+  }
+
+  return app as unknown as App;
+}

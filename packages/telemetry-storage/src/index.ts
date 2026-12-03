@@ -1,0 +1,23 @@
+import pg from 'pg';
+
+export * from './types.ts';
+export { PgLogStore } from './pg/log-store.ts';
+export { PgPlatformMetricsStore } from './pg/platform-metrics.ts';
+export { PgRetentionManager, type PgRetentionOptions } from './pg/retention.ts';
+export { TELEMETRY_MIGRATIONS } from './pg/migrations.ts';
+
+// Return timestamptz as Date, int8 as string (we convert explicitly where needed).
+export function createPgPool(url: string, max = 10): pg.Pool {
+  const pool = new pg.Pool({
+    connectionString: url,
+    max,
+    idleTimeoutMillis: 30_000,
+    statement_timeout: 30_000,
+  });
+  pool.on('error', () => {
+    /* idle client errors are surfaced on next query; avoid crashing the process */
+  });
+  return pool;
+}
+export type { Pool } from 'pg';
+export { MetricsBuffer, LATENCY_BUCKET_BOUNDS } from './metrics-buffer.ts';

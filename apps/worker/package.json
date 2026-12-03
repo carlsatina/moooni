@@ -1,0 +1,22 @@
+{
+  "name": "@moooni/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "start": "node src/main.ts",
+    "dev": "node --watch --env-file-if-exists=../../.env src/main.ts"
+  },
+  "dependencies": {
+    "@moooni/shared": "workspace:*",
+    "@moooni/telemetry-schema": "workspace:*",
+    "@moooni/queue": "workspace:*",
+    "@moooni/telemetry-storage": "workspace:*",
+    "@moooni/database": "workspace:*"
+  },
+  "devDependencies": {}
+}

@@ -1,0 +1,84 @@
+/**
+ * Process entry point. MOOONI_ROLES selects what runs here:
+ *  - lightweight profile: api,ingestion,worker in one process (ingestion co-hosted on the API port)
+ *  - production profile: one role per container, scaled independently.
+ */
+import { createLogger, loadConfig } from '@moooni/shared';
+import { createPrisma } from '@moooni/database';
+import { PgQueue } from '@moooni/queue';
+import { PgLogStore, PgPlatformMetricsStore, createPgPool } from '@moooni/telemetry-storage';
+import { SUPPORTED_EVENT_TYPES, runAllMigrations, startWorker, type WorkerRuntime } from '@moooni/worker';
+import { buildIngestionServer, createIngestion, type IngestionRuntime } from '@moooni/ingestion';
+import { buildApp, bootstrapFirstAdmin } from './index.ts';
+import { passwordProblem } from './services/passwords.ts';
+
+const config = loadConfig();
+const logger = createLogger('moooni', config.logLevel);
+
+if (config.migrateOnStart) await runAllMigrations(config.databaseUrl, { log: (m) => logger.info(m) });
+
+const pool = createPgPool(config.databaseUrl, config.dbPoolMax);
+const prisma = createPrisma({ url: config.databaseUrl, maxConnections: config.dbPoolMax });
+const closers: (() => Promise<void>)[] = [];
+
+if (config.roles.has('api')) {
+  let ingestion: IngestionRuntime | null = null;
+  if (config.roles.has('ingestion'))
+    ingestion = createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
+  const services = {
+    config,
+    prisma,
+    pool,
+    logger,
+    logs: new PgLogStore(pool),
+    platformMetrics: new PgPlatformMetricsStore(pool),
+    queue: new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents }),
+  };
+  if (config.bootstrapAdmin) {
+    const b = config.bootstrapAdmin;
+    const problem = passwordProblem(b.password);
+    if (problem) throw new Error(`BOOTSTRAP_ADMIN_PASSWORD: ${problem}`);
+    const created = await bootstrapFirstAdmin(services, {
+      name: b.name,
+      email: b.email,
+      password: b.password,
+      organizationName: b.org,
+    });
+    if (created) logger.info({ email: b.email }, 'bootstrap administrator created');
+  }
+  const app = await buildApp(services, {
+    ...(ingestion ? { mountExtra: (a) => ingestion.register(a as never) } : {}),
+  });
+  await app.listen({ host: config.host, port: config.port });
+  closers.push(async () => {
+    await app.close();
+    await ingestion?.stop();
+  });
+} else if (config.roles.has('ingestion')) {
+  const { app, runtime } = await buildIngestionServer(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
+  await app.listen({ host: config.host, port: config.ingestionPort });
+  closers.push(async () => {
+    await app.close();
+    await runtime.stop();
+  });
+}
+
+let worker: WorkerRuntime | null = null;
+if (config.roles.has('worker')) {
+  worker = await startWorker(config, pool, prisma, logger);
+  closers.push(() => worker!.stop());
+}
+
+let stopping = false;
+for (const sig of ['SIGINT', 'SIGTERM'] as const)
+  process.on(sig, async () => {
+    if (stopping) return;
+    stopping = true;
+    logger.info({ sig }, 'graceful shutdown');
+    const timer = setTimeout(() => process.exit(1), 25_000);
+    for (const c of closers) await c().catch((err) => logger.error({ err }, 'shutdown step failed'));
+    await prisma.$disconnect();
+    await pool.end();
+    clearTimeout(timer);
+    process.exit(0);
+  });
