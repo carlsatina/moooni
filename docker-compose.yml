@@ -1,0 +1,46 @@
+# Lightweight profile: one Moooni container (api + ingestion + worker) and PostgreSQL.
+# Usage: cp .env.example .env  (set POSTGRES_PASSWORD and MOOONI_ENCRYPTION_KEY), then `docker compose up -d`.
+name: moooni
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: moooni
+      POSTGRES_USER: moooni
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U moooni -d moooni']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Not published: only reachable from the moooni container.
+    shm_size: 256mb
+
+  moooni:
+    build: .
+    image: ${MOOONI_IMAGE:-moooni:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      MOOONI_ROLES: api,ingestion,worker
+      DATABASE_URL: postgresql://moooni:${POSTGRES_PASSWORD}@postgres:5432/moooni
+      MOOONI_ENCRYPTION_KEY: ${MOOONI_ENCRYPTION_KEY:?set MOOONI_ENCRYPTION_KEY in .env}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      RETENTION_LOGS_DAYS: ${RETENTION_LOGS_DAYS:-14}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    ports:
+      - '${MOOONI_PORT:-3000}:3000'
+    stop_grace_period: 30s
+
+volumes:
+  postgres-data:

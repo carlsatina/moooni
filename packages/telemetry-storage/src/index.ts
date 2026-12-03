@@ -21,3 +21,6 @@ export function createPgPool(url: string, max = 10): pg.Pool {
 }
 export type { Pool } from 'pg';
 export { MetricsBuffer, LATENCY_BUCKET_BOUNDS } from './metrics-buffer.ts';
+export * from './analytics-types.ts';
+export { PgAnalyticsStore } from './pg/analytics-store.ts';
+export { PgTelemetryPurge } from './pg/purge.ts';

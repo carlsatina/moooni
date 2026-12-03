@@ -6,7 +6,7 @@
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { PgQueue } from '@moooni/queue';
-import { PgLogStore, PgPlatformMetricsStore, createPgPool } from '@moooni/telemetry-storage';
+import { PgAnalyticsStore, PgLogStore, PgPlatformMetricsStore, createPgPool } from '@moooni/telemetry-storage';
 import { SUPPORTED_EVENT_TYPES, runAllMigrations, startWorker, type WorkerRuntime } from '@moooni/worker';
 import { buildIngestionServer, createIngestion, type IngestionRuntime } from '@moooni/ingestion';
 import { buildApp, bootstrapFirstAdmin } from './index.ts';
@@ -24,13 +24,14 @@ const closers: (() => Promise<void>)[] = [];
 if (config.roles.has('api')) {
   let ingestion: IngestionRuntime | null = null;
   if (config.roles.has('ingestion'))
-    ingestion = createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
+    ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
   const services = {
     config,
     prisma,
     pool,
     logger,
     logs: new PgLogStore(pool),
+    analytics: new PgAnalyticsStore(pool),
     platformMetrics: new PgPlatformMetricsStore(pool),
     queue: new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents }),
   };

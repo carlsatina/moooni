@@ -1,24 +1,49 @@
 import type { Logger } from '@moooni/shared';
-import type { RetentionManager } from '@moooni/telemetry-storage';
+import type { AnalyticsStore, RetentionManager } from '@moooni/telemetry-storage';
 import type { PrismaClient } from '@moooni/database';
 
-/** Hourly housekeeping: partitions ahead of time, retention, expired sessions. */
+const DAY = 86_400_000;
+
+/**
+ * Housekeeping: partitions ahead of time, retention, expired sessions and old analytics salts (hourly);
+ * analytics daily rollups for today (every 5 minutes) and for yesterday (once after midnight).
+ */
 export class Maintenance {
   #timer: NodeJS.Timeout | null = null;
+  #rollupTimer: NodeJS.Timeout | null = null;
+  #lastFinalized: string | null = null;
   readonly #retention: RetentionManager;
+  readonly #analytics: AnalyticsStore;
   readonly #prisma: PrismaClient;
   readonly #logger: Logger;
-  constructor(retention: RetentionManager, prisma: PrismaClient, logger: Logger) {
+  constructor(retention: RetentionManager, analytics: AnalyticsStore, prisma: PrismaClient, logger: Logger) {
     this.#retention = retention;
+    this.#analytics = analytics;
     this.#prisma = prisma;
     this.#logger = logger;
   }
+
+  /**
+   * Roll up completed UTC days. Queries read today from raw events, so only past days matter.
+   * Yesterday and the day before are recomputed every run (hourly) to absorb late events; the two
+   * days before that are recomputed once per worker start.
+   */
+  async rollups(now = new Date()): Promise<void> {
+    const today = Math.floor(now.getTime() / DAY) * DAY;
+    const back = this.#lastFinalized === null ? 4 : 2;
+    for (let d = back; d >= 1; d--) await this.#analytics.rollupDay(new Date(today - d * DAY));
+    this.#lastFinalized = new Date(today).toISOString().slice(0, 10);
+  }
+
   async runOnce(): Promise<void> {
     await this.#retention.ensurePartitions();
     const { dropped } = await this.#retention.applyRetention();
     if (dropped.length) this.#logger.info({ dropped }, 'retention dropped partitions');
     const { count } = await this.#prisma.session.deleteMany({ where: { expiresAt: { lt: new Date() } } });
     if (count) this.#logger.info({ count }, 'expired sessions removed');
+    // Destroy visitor-hash salts older than today: past hashes can no longer be linked to anyone.
+    const keep = `analytics.salt.${new Date().toISOString().slice(0, 10)}`;
+    await this.#prisma.systemSetting.deleteMany({ where: { key: { startsWith: 'analytics.salt.', not: keep } } });
   }
   start(intervalMs = 3_600_000): void {
     this.#timer ??= setInterval(
@@ -26,9 +51,15 @@ export class Maintenance {
       intervalMs,
     );
     this.#timer.unref();
+    this.#rollupTimer ??= setInterval(
+      () => void this.rollups().catch((err) => this.#logger.error({ err }, 'analytics rollup failed')),
+      60 * 60_000,
+    );
+    this.#rollupTimer.unref();
   }
   stop(): void {
     if (this.#timer) clearInterval(this.#timer);
-    this.#timer = null;
+    if (this.#rollupTimer) clearInterval(this.#rollupTimer);
+    this.#timer = this.#rollupTimer = null;
   }
 }

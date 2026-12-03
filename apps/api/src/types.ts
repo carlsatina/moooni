@@ -8,7 +8,7 @@ import type {
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import type { PrismaClient, OrgRole } from '@moooni/database';
 import type { Config, Logger } from '@moooni/shared';
-import type { LogStore, PlatformMetricsStore, Pool } from '@moooni/telemetry-storage';
+import type { AnalyticsStore, LogStore, PlatformMetricsStore, Pool } from '@moooni/telemetry-storage';
 import type { TelemetryQueue } from '@moooni/queue';
 
 export type App = FastifyInstance<
@@ -25,6 +25,7 @@ export interface Services {
   pool: Pool;
   logger: Logger;
   logs: LogStore;
+  analytics: AnalyticsStore;
   platformMetrics: PlatformMetricsStore;
   queue: TelemetryQueue;
 }

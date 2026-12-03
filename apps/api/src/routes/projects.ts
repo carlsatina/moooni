@@ -1,10 +1,12 @@
 import { Type } from '@fastify/type-provider-typebox';
 import { AppError, notFound, slugify } from '@moooni/shared';
+import { PgTelemetryPurge } from '@moooni/telemetry-storage';
 import type { App, Services } from '../types.ts';
 import {
   Application,
   ApplicationTypeSchema,
   DataOf,
+  IpRule,
   IdParams,
   ListOf,
   Nullable,
@@ -133,10 +135,7 @@ export async function projectRoutes(app: App, s: Services): Promise<void> {
     async (req, reply) => {
       const { project } = await projectAccess(req, s, req.params.projectId, 'project:manage');
       await s.prisma.project.delete({ where: { id: project.id } });
-      await s.pool.query('DELETE FROM telemetry.logs WHERE organization_id = $1 AND project_id = $2', [
-        project.organizationId,
-        project.id,
-      ]);
+      await new PgTelemetryPurge(s.pool).project(project.organizationId, project.id);
       await audit(s.prisma, req, {
         organizationId: project.organizationId,
         action: 'project.deleted',
@@ -180,6 +179,7 @@ export async function projectRoutes(app: App, s: Services): Promise<void> {
           slug: Type.Optional(Slug),
           type: ApplicationTypeSchema,
           url: Type.Optional(Type.String({ format: 'uri', maxLength: 2048 })),
+          excludedIps: Type.Optional(Type.Array(IpRule, { maxItems: 100 })),
         }),
         response: { 201: DataOf(Application), ...errorResponses, 409: errorResponses[400] },
       },
@@ -195,6 +195,7 @@ export async function projectRoutes(app: App, s: Services): Promise<void> {
             slug: req.body.slug ?? slugify(req.body.name),
             type: req.body.type,
             url: req.body.url ?? null,
+            excludedIps: req.body.excludedIps ?? [],
           },
         });
         await audit(s.prisma, req, {
@@ -250,6 +251,7 @@ export async function projectRoutes(app: App, s: Services): Promise<void> {
           name: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
           type: Type.Optional(ApplicationTypeSchema),
           url: Type.Optional(Nullable(Type.String({ format: 'uri', maxLength: 2048 }))),
+          excludedIps: Type.Optional(Type.Array(IpRule, { maxItems: 100 })),
         }),
         response: { 200: DataOf(Application), ...errorResponses },
       },

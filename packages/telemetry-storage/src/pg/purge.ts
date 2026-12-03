@@ -1,0 +1,19 @@
+import type pg from 'pg';
+
+/** Every tenant-scoped telemetry table. Add new tables here so deletions never leave data behind. */
+const TABLES = ['logs', 'analytics_events', 'analytics_daily'] as const;
+
+/** Removes all telemetry of a deleted project or organization. */
+export class PgTelemetryPurge {
+  readonly #pool: pg.Pool;
+  constructor(pool: pg.Pool) {
+    this.#pool = pool;
+  }
+  async project(organizationId: string, projectId: string): Promise<void> {
+    for (const t of TABLES)
+      await this.#pool.query(`DELETE FROM telemetry.${t} WHERE organization_id = $1 AND project_id = $2`, [organizationId, projectId]);
+  }
+  async organization(organizationId: string): Promise<void> {
+    for (const t of TABLES) await this.#pool.query(`DELETE FROM telemetry.${t} WHERE organization_id = $1`, [organizationId]);
+  }
+}

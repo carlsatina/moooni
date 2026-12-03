@@ -25,7 +25,8 @@ export interface Config {
     maxAttempts: number;
     concurrency: number;
   };
-  retention: { logsDays: number; platformMetricsDays: number };
+  retention: { logsDays: number; analyticsDays: number; analyticsRollupDays: number; platformMetricsDays: number };
+  analytics: { geoipDbPath: string | undefined };
   trustProxy: boolean;
 }
 
@@ -90,8 +91,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     retention: {
       logsDays: int(env, 'RETENTION_LOGS_DAYS', 14),
+      analyticsDays: int(env, 'RETENTION_ANALYTICS_DAYS', 90),
+      analyticsRollupDays: int(env, 'RETENTION_ANALYTICS_ROLLUP_DAYS', 365),
       platformMetricsDays: int(env, 'RETENTION_PLATFORM_METRICS_DAYS', 7),
     },
     trustProxy: bool(env, 'TRUST_PROXY', false),
+    analytics: { geoipDbPath: env.GEOIP_DB_PATH || undefined },
   };
 }

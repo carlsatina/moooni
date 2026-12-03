@@ -8,6 +8,8 @@ export interface ResolvedKey {
   projectId: string;
   applicationId: string | null;
   projectApplicationIds: ReadonlySet<string>;
+  /** Internal-traffic exclusion rules (IP / CIDR) per application. */
+  excludedIps: ReadonlyMap<string, readonly string[]>;
   allowedOrigins: string[];
   rateLimitPerSec: number;
   expiresAt: number | null;
@@ -66,7 +68,7 @@ export class KeyResolver {
         rateLimitPerSec: true,
         expiresAt: true,
         revokedAt: true,
-        project: { select: { applications: { select: { id: true } } } },
+        project: { select: { applications: { select: { id: true, excludedIps: true } } } },
       },
     });
     if (!k || k.revokedAt || !INGEST_TYPES.has(k.type) || !k.projectId) return null;
@@ -77,6 +79,7 @@ export class KeyResolver {
       projectId: k.projectId,
       applicationId: k.applicationId,
       projectApplicationIds: new Set(k.project?.applications.map((a) => a.id) ?? []),
+      excludedIps: new Map((k.project?.applications ?? []).filter((a) => a.excludedIps.length).map((a) => [a.id, a.excludedIps])),
       allowedOrigins: k.allowedOrigins,
       rateLimitPerSec: k.rateLimitPerSec,
       expiresAt: k.expiresAt ? k.expiresAt.getTime() : null,

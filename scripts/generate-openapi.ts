@@ -1,0 +1,27 @@
+/** Writes docs/openapi.json from the route schemas (no database connection needed). */
+import { writeFileSync } from 'node:fs';
+import { createLogger, loadConfig } from '@moooni/shared';
+import { createPrisma } from '@moooni/database';
+import { PgQueue } from '@moooni/queue';
+import { PgAnalyticsStore, PgLogStore, PgPlatformMetricsStore, createPgPool } from '@moooni/telemetry-storage';
+import { buildApp } from '@moooni/api';
+
+const config = loadConfig({ DATABASE_URL: 'postgresql://unused/unused', NODE_ENV: 'development' });
+const pool = createPgPool(config.databaseUrl, 1);
+const prisma = createPrisma({ url: config.databaseUrl });
+const app = await buildApp({
+  config,
+  prisma,
+  pool,
+  logger: createLogger('openapi', 'silent'),
+  logs: new PgLogStore(pool),
+  analytics: new PgAnalyticsStore(pool),
+  platformMetrics: new PgPlatformMetricsStore(pool),
+  queue: new PgQueue(pool, { maxPendingEvents: 1 }),
+});
+await app.ready();
+const spec = app.swagger();
+writeFileSync(new URL('../docs/openapi.json', import.meta.url), JSON.stringify(spec, null, 2) + '\n');
+console.log(`wrote docs/openapi.json (${Object.keys(spec.paths ?? {}).length} paths)`);
+await app.close();
+await pool.end();

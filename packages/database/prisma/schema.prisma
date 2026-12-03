@@ -106,6 +106,7 @@ model Project {
   organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   applications   Application[]
   apiKeys        ApiKey[]
+  goals          Goal[]
 
   @@unique([organizationId, slug])
   @@map("projects")
@@ -119,11 +120,14 @@ model Application {
   slug           String
   type           ApplicationType
   url            String?
+  /// IPs / CIDR ranges whose analytics are ignored (internal traffic).
+  excludedIps    String[]        @default([]) @map("excluded_ips")
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
   organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   apiKeys        ApiKey[]
+  goals          Goal[]
 
   @@unique([projectId, slug])
   @@index([organizationId])
@@ -178,4 +182,26 @@ model SystemSetting {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("system_settings")
+}
+
+enum GoalType {
+  PATH
+  EVENT
+}
+
+/// Analytics conversion goal: a page path (supports a trailing *) or a custom event name.
+model Goal {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  projectId      String       @map("project_id") @db.Uuid
+  applicationId  String?      @map("application_id") @db.Uuid
+  name           String
+  type           GoalType
+  value          String
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  application    Application? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("goals")
 }

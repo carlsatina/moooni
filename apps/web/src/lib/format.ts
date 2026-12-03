@@ -1,0 +1,45 @@
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+const nf = new Intl.NumberFormat();
+const cf = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+
+export function timeAgo(iso: string | null | undefined): string {
+  if (!iso) return 'never';
+  const diff = (new Date(iso).getTime() - Date.now()) / 1000;
+  const abs = Math.abs(diff);
+  if (abs < 45) return rtf.format(Math.round(diff), 'second');
+  if (abs < 2700) return rtf.format(Math.round(diff / 60), 'minute');
+  if (abs < 79200) return rtf.format(Math.round(diff / 3600), 'hour');
+  return rtf.format(Math.round(diff / 86400), 'day');
+}
+
+export const formatNumber = (n: number) => nf.format(n);
+export const formatCompact = (n: number) => cf.format(n);
+
+export function formatBytes(n: number): string {
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${n.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
+}
+
+export function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+}
+
+export function formatTime(iso: string): string {
+  const d = new Date(iso);
+  return `${d.toLocaleTimeString(undefined, { hour12: false })}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+}
+
+export function formatDuration(sec: number): string {
+  if (!sec || sec < 1) return '0s';
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  if (m >= 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
+  return m ? `${m}m ${s}s` : `${s}s`;
+}
+
+export const formatPercent = (ratio: number, digits = 1) => `${(ratio * 100).toFixed(digits)}%`;

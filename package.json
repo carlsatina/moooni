@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @moooni/api --filter @moooni/web dev",
     "build": "pnpm -r --if-present build",
-    "typecheck": "pnpm -r --if-present typecheck",
+    "typecheck": "pnpm -r --if-present typecheck && tsc -p tsconfig.json",
     "lint": "eslint . && depcruise apps packages --config .dependency-cruiser.cjs",
     "format": "prettier --write .",
     "test": "vitest run",
@@ -17,7 +17,10 @@
     "test:integration": "vitest run --project integration",
     "db:migrate": "node scripts/migrate.ts",
     "db:seed": "node scripts/seed-dev.ts",
-    "openapi:generate": "node scripts/generate-openapi.ts && pnpm --filter @moooni/api-client generate"
+    "openapi:generate": "node scripts/generate-openapi.ts && pnpm --filter @moooni/api-client generate",
+    "test:e2e": "pnpm --filter @moooni/web --filter @arshii/monitor build && playwright test",
+    "bench:ingest": "node tests/performance/run-ingest-benchmark.ts",
+    "bench:analytics": "node tests/performance/run-analytics-benchmark.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -29,11 +32,13 @@
     "@moooni/telemetry-schema": "workspace:*",
     "@moooni/telemetry-storage": "workspace:*",
     "@moooni/worker": "workspace:*",
+    "@playwright/test": "^1.65.2",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
     "dependency-cruiser": "^18.9.0",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
+    "happy-dom": "^21.0.4",
     "pg": "^8.23.1",
     "prettier": "^3.10.1",
     "typescript": "~6.0.3",

@@ -5,7 +5,8 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 **Legend:** `[ ]` not started · `[~]` in progress · `[x]` done (implemented **and** tested) · `[!]` blocked
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
-**Current phase:** Phase 1 — Foundation (backend done; web dashboard, Docker, benchmark in progress)
+**Current phase:** Phase 2 — Website analytics (implemented; 10 M-pageview dashboard benchmark pending). Phase 1 complete.
+**Next up:** Phase 3 — Error monitoring & centralized logging (start with browser error capture in `packages/sdk-browser`, then `packages/sdk-node`).
 
 ---
 
@@ -14,14 +15,14 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [x] Architecture & implementation plan (`docs/PLAN.md`) — 2026-12-03
 - [x] Initial ADRs 0001–0006 (`docs/adr/`) — 2026-12-03
 - [x] Progress checklist (this file) — 2026-12-03
-- [ ] Telemetry protocol spec v1 (`docs/protocol/telemetry-v1.md`)
+- [x] Telemetry protocol spec v1 (`docs/protocol/telemetry-v1.md`) — 2026-12-03; analytics section added 2026-12-04
 - [ ] Upgrade local Go toolchain to ≥ 1.23 (currently 1.18) — needed before Phase 4
 
 ## Phase 1 — Foundation
 **Repo & tooling**
 - [x] pnpm workspace, Turborepo, TS strict base config, ESLint/Prettier — 2026-12-03: pnpm workspaces + `pnpm -r` (Turborepo dropped as unnecessary, see ADR 0007); Node runs TS natively (ADR 0008)
 - [x] dependency-cruiser boundary rules — 2026-12-03: `.dependency-cruiser.cjs`, run by `pnpm lint`
-- [ ] CI pipeline (lint, typecheck, test, build)
+- [x] CI pipeline (lint, typecheck, test, build) — 2026-12-03: `.github/workflows/ci.yml` (PG service container, unit+integration, web+SDK build, Playwright, Docker build); not yet run on GitHub (no remote configured)
 - [x] `.env.example` + config loader with validation — 2026-12-03: `packages/shared/src/config.ts`
 
 **Shared contracts**
@@ -31,7 +32,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 **Database**
 - [x] `packages/database`: Prisma schema (orgs, users, memberships, sessions, projects, applications, environments, API keys, audit log, settings) — 2026-12-03: environments are a free-form string on events (no table) — revisit if per-env settings are needed
 - [x] Migrations run automatically on startup/deploy — 2026-12-03: `MIGRATE_ON_START=true` or `pnpm db:migrate` (Prisma + SQL migrations with advisory lock)
-- [ ] Dev seed script (separate from production)
+- [ ] Dev seed script (separate from production) — `pnpm db:seed` is declared but no script exists yet
 
 **Auth & access control**
 - [x] Bootstrap first SUPER_ADMIN — 2026-12-03: `/setup` page / `POST /auth/setup` (once, advisory-locked) or `BOOTSTRAP_ADMIN_*` env
@@ -44,7 +45,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [x] Fastify app, structured logging, request IDs, consistent error format — 2026-12-03
 - [x] Organizations / projects / applications / environments CRUD — 2026-12-03: members management included (add/create user, role change, remove, last-owner + escalation guards)
 - [x] API key management (typed keys, hash-at-rest, rotate, revoke, expire, origins) — 2026-12-03: rotation supports a grace period
-- [~] OpenAPI generation + `packages/api-client` generation — 2026-12-03: OpenAPI served at `/api/docs`; client generation still pending
+- [x] OpenAPI generation + `packages/api-client` generation — 2026-12-03: `pnpm openapi:generate` writes `docs/openapi.json` and `packages/api-client/src/schema.d.ts` (openapi-typescript + openapi-fetch with CSRF middleware); the dashboard uses it
 - [x] Cursor pagination helper — 2026-12-03
 - [x] Health / readiness endpoints — 2026-12-03: `/health`, `/ready`
 
@@ -62,32 +63,32 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [x] Internal self-metrics (accepted/rejected/dropped, queue depth, lag, write latency) — 2026-12-03: buffered per-minute counters in `telemetry.platform_metrics`; `GET /admin/system`
 
 **Web (`apps/web`)**
-- [ ] Vite + Vue 3 + Tailwind + shadcn-vue + Pinia + TanStack Query + Router shell
-- [ ] Light/dark theme, layout, navigation
-- [ ] Auth pages
-- [ ] Org / project / application / API key management pages
-- [ ] Platform administration page (live self-metrics)
+- [x] Vite + Vue 3 + Tailwind + shadcn-vue + Pinia + TanStack Query + Router shell — 2026-12-03: ECharts tree-shaken and lazy-loaded
+- [x] Light/dark theme, layout, navigation — 2026-12-03: responsive sidebar, org switcher
+- [x] Auth pages — 2026-12-03: setup, login, change password
+- [x] Org / project / application / API key management pages — 2026-12-03: plus members, audit log, log explorer (virtualized, histogram, URL-synced filters, live mode)
+- [x] Platform administration page (live self-metrics) — 2026-12-03: `/admin`
 
 **Deployment**
-- [ ] Multi-stage Dockerfiles (non-root)
-- [ ] `docker-compose.yml` lightweight profile with health checks & volumes
+- [x] Multi-stage Dockerfiles (non-root) — 2026-12-03: one image for all roles (`MOOONI_ROLES`), node:26-alpine, tini, user `node`, ~545 MB
+- [x] `docker-compose.yml` lightweight profile with health checks & volumes — 2026-12-03: verified healthy locally; guide in `docs/guides/self-hosting.md`
 
 **Tests / acceptance (PLAN.md §7 Phase 1)**
 - [x] Testcontainers integration tests (API, ingestion, worker) — 2026-12-03: implemented against a real PostgreSQL via `TEST_DATABASE_URL` instead of Testcontainers (faster, works with local PG and CI service containers) — 4 files, 29 tests
 - [x] Tenant isolation tests — 2026-12-03
-- [ ] k6 ingestion benchmark: 1 000 ev/s, P95 < 100 ms, zero loss across worker restart — report in `tests/performance/reports/`
-- [ ] Playwright smoke: login → create project → create key
+- [x] k6 ingestion benchmark: 1 000 ev/s, P95 < 100 ms, zero loss across worker restart — 2026-12-03: **PASS** — 599 000 accepted = 599 000 stored, p95 38 ms, worker SIGKILLed at 300 s (`tests/performance/reports/ingest-2026-12-03-1000eps.md`, `pnpm bench:ingest`)
+- [x] Playwright smoke: login → create project → create key — 2026-12-03: setup → project → key → ingest → search logs; wrong-password/anonymous access
 
 ## Phase 2 — Website analytics
-- [ ] Browser SDK core (batching, beacon, retry/backoff+jitter, offline buffer, sampling, rate limit)
-- [ ] Pageviews, SPA routing, sessions, referrer/UTM, device/browser/OS detection, custom events
-- [ ] Size budget ≤ 10 KB gzip enforced in CI
-- [ ] Cookie-free visitor hashing with daily salt rotation; IP discarded
-- [ ] Local GeoIP lookup
-- [ ] Bot filtering + internal traffic exclusion
-- [ ] Analytics rollups
-- [ ] Analytics dashboard (overview, pages, referrers, UTM, devices, countries, realtime, funnels, goals, journeys)
-- [ ] Acceptance tests & benchmark
+- [x] Browser SDK core (batching, beacon, retry/backoff+jitter, offline buffer, sampling, rate limit) — 2026-12-04: `packages/sdk-browser` (`@arshii/monitor`), ESM/CJS/IIFE via tsup; never throws (fault-injection tests: throwing `beforeSend`, network failure, 401, calls before `init`); 13 happy-dom tests
+- [x] Pageviews, SPA routing, sessions, referrer/UTM, device/browser/OS detection, custom events — 2026-12-04: history/hash routing, per-tab 30-min sessions in sessionStorage; UA parsing server-side (`packages/shared/src/user-agent.ts`)
+- [x] Size budget ≤ 10 KB gzip enforced in CI — 2026-12-04: `scripts/check-size.mjs` runs in the SDK build (3.9 KB ESM / 4.1 KB IIFE)
+- [x] Cookie-free visitor hashing with daily salt rotation; IP discarded — 2026-12-04: salt in `system_settings`, old salts deleted hourly; test asserts no IP in stored rows
+- [~] Local GeoIP lookup — 2026-12-04: `GEOIP_DB_PATH` (.mmdb via `maxmind`); code path not covered by an automated test (no test database file in repo)
+- [x] Bot filtering + internal traffic exclusion — 2026-12-04: `isbot`; per-application `excludedIps` (IP/CIDR, v4+v6); API only (no UI field yet)
+- [x] Analytics rollups — 2026-12-04: `telemetry.analytics_daily`, hybrid rollup+raw reads (ADR 0009), idempotent recompute, hourly late-event refresh
+- [x] Analytics dashboard (overview, pages, referrers, UTM, devices, countries, realtime, funnels, goals, journeys) — 2026-12-04: `/analytics` page; click-to-filter, URL-synced; journeys are API-only so far
+- [~] Acceptance tests & benchmark — 2026-12-04: deterministic fixture test (`tests/integration/analytics.int.test.ts`, 4 tests) and real-browser e2e (`tests/e2e/web-analytics.spec.ts`) pass; 10 M-pageview dashboard benchmark (`pnpm bench:analytics`) running
 
 ## Phase 3 — Error monitoring & centralized logging
 - [ ] Browser error capture (errors, rejections, resource errors, failed HTTP, breadcrumbs)
@@ -151,27 +152,27 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 ## Deliverables (master prompt §28)
 | # | Deliverable | Status | Location |
 |---|---|---|---|
-| 1 | Architecture documentation | [~] | `docs/PLAN.md` |
+| 1 | Architecture documentation | [x] | `docs/PLAN.md` |
 | 2 | ADRs | [~] | `docs/adr/` |
 | 3 | DB schema & migrations | [~] | `packages/database` |
-| 4 | Telemetry protocol spec | [ ] | `docs/protocol/` |
+| 4 | Telemetry protocol spec | [x] | `docs/protocol/` |
 | 5 | Backend API | [~] | `apps/api`, `apps/ingestion` |
-| 6 | Web dashboard | [ ] | `apps/web` |
-| 7 | Browser SDK | [ ] | `packages/sdk-browser` |
+| 6 | Web dashboard | [~] | `apps/web` |
+| 7 | Browser SDK | [~] | `packages/sdk-browser` |
 | 8 | Node SDK | [ ] | `packages/sdk-node` |
 | 9 | Go agent | [ ] | `agents/infrastructure-go` |
 | 10 | Uptime service | [ ] | `apps/worker` |
 | 11 | Alert engine | [ ] | `packages/alert-engine` |
 | 12 | Notification adapters | [ ] | `packages/notification-adapters` |
 | 13 | Incident management | [ ] | `apps/api`, `apps/web` |
-| 14 | Docker deployment | [ ] | `infrastructure/`, compose files |
+| 14 | Docker deployment | [~] | `Dockerfile`, `docker-compose.yml` (production compose: Phase 7) |
 | 15 | Automated tests | [~] | `tests/`, per-package |
-| 16 | Benchmark suite | [ ] | `tests/performance` |
-| 17 | Security docs | [ ] | `docs/security.md` |
-| 18 | SDK integration docs | [ ] | `docs/guides/` |
+| 16 | Benchmark suite | [~] | `tests/performance` |
+| 17 | Security docs | [~] | `docs/security.md` |
+| 18 | SDK integration docs | [~] | `docs/guides/website-analytics.md`, `packages/sdk-browser/README.md` |
 | 19 | Agent install docs | [ ] | `docs/guides/` |
-| 20 | Self-hosting & Dokploy guide | [ ] | `docs/guides/` |
-| 21 | Backup & recovery docs | [ ] | `docs/guides/` |
+| 20 | Self-hosting & Dokploy guide | [x] | `docs/guides/` |
+| 21 | Backup & recovery docs | [~] | `docs/guides/` |
 | 22 | Progress checklist | [x] | this file |
 
 ## Known limitations / open issues
@@ -181,9 +182,17 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - Retention is global (`RETENTION_LOGS_DAYS`); per-project retention arrives in Phase 8.
 - Deleting an organization/project deletes its logs synchronously (fine at Phase 1 volumes; make async later).
 - MFA (TOTP) and OIDC not implemented yet (planned Phase 8).
+- Analytics: multi-day "visitors" is the sum of daily uniques; a range's first day counts as a whole UTC day when served from rollups; daily charts use UTC days (ADR 0009).
+- Analytics: filtered views, funnels and journeys scan raw events, so they slow down with long ranges on PostgreSQL (ClickHouse in Phase 7).
+- Analytics: events arriving > 2 days late are missing from rollups until the worker restarts (it recomputes 4 days on start).
+- `excludedIps` and journeys have no dashboard UI yet (API only). No GeoIP test fixture.
+- The SDK's offline buffer persists at most 100 events and only when `sendBeacon` fails on page hide.
+- Chrome Local Network Access: a public website reporting to a Moooni instance on a private address may be blocked by the browser; ingestion answers PNA preflights, but newer Chrome versions also prompt the user. Host Moooni on a public address for public sites.
 
 ## Change log
 | Date | Change |
 |---|---|
 | 2026-12-03 | Planning: PLAN.md, PROGRESS.md, ADRs 0001–0006 created |
 | 2026-12-03 | Phase 1 backend: monorepo, schema/migrations, auth/RBAC/audit, management API, ingestion, PG queue, worker, log storage, self-metrics, 41 tests |
+| 2026-12-03 | Phase 1 complete: Vue dashboard, typed API client, Dockerfile + compose, CI, protocol/security/self-hosting docs, Playwright e2e, 10-minute ingestion benchmark PASS |
+| 2026-12-04 | Phase 2: browser SDK, analytics ingestion enrichment (visitor hash, UA, bots, GeoIP, internal IPs), analytics storage + rollups (ADR 0009), analytics API, goals, funnels, dashboard page, project/org deletion purges analytics; SQL-migration bookkeeping moved to schema `moooni_meta` |

@@ -5,10 +5,14 @@ import { PgQueue } from '@moooni/queue';
 import { MetricsBuffer, PgPlatformMetricsStore, type Pool } from '@moooni/telemetry-storage';
 import type { EventType } from '@moooni/telemetry-schema';
 import { ingestionPlugin } from './plugin.ts';
+import { DailySalt } from './salt.ts';
+import { GeoLookup } from './geo.ts';
 
 export { ingestionPlugin, type IngestionDeps } from './plugin.ts';
 export { normalizeEvent } from './normalize.ts';
 export { KeyResolver } from './key-resolver.ts';
+export { enrichAnalytics, buildRequestContext, visitorHash } from './analytics.ts';
+export { DailySalt } from './salt.ts';
 
 export interface IngestionRuntime {
   register(app: FastifyInstance): Promise<void>;
@@ -16,13 +20,15 @@ export interface IngestionRuntime {
 }
 
 /** Creates the ingestion runtime; `register` mounts its routes in an encapsulated context. */
-export function createIngestion(
+export async function createIngestion(
   config: Config,
   pool: Pool,
   prisma: PrismaClient,
   logger: Logger,
   supportedTypes: ReadonlySet<EventType>,
-): IngestionRuntime {
+): Promise<IngestionRuntime> {
+  const geo = await GeoLookup.open(config.analytics.geoipDbPath, logger);
+  const salt = new DailySalt(prisma);
   const metrics = new MetricsBuffer(new PgPlatformMetricsStore(pool));
   metrics.start();
   const queue = new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents });
@@ -35,6 +41,8 @@ export function createIngestion(
         logger,
         keyCacheTtlMs: config.ingest.keyCacheTtlMs,
         supportedTypes,
+        salt,
+        geo,
       });
     },
     async stop() {
@@ -56,10 +64,10 @@ export async function buildIngestionServer(
     trustProxy: config.trustProxy,
     disableRequestLogging: true,
   });
-  const runtime = createIngestion(config, pool, prisma, logger, supportedTypes);
+  const runtime = await createIngestion(config, pool, prisma, logger, supportedTypes);
   await runtime.register(app);
-  app.get('/health', async () => ({ status: 'ok' }));
-  app.get('/ready', async (_req, reply) => {
+  app.get('/health', { logLevel: 'silent' }, async () => ({ status: 'ok' }));
+  app.get('/ready', { logLevel: 'silent' }, async (_req, reply) => {
     try {
       await pool.query('SELECT 1');
       return { status: 'ready' };

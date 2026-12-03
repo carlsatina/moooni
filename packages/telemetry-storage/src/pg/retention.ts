@@ -3,6 +3,8 @@ import type { RetentionManager } from '../types.ts';
 
 export interface PgRetentionOptions {
   logsDays: number;
+  analyticsDays: number;
+  analyticsRollupDays: number;
   platformMetricsDays: number;
   /** Days ahead to pre-create partitions for. */
   precreateDays?: number;
@@ -11,6 +13,12 @@ export interface PgRetentionOptions {
 const DAY = 86_400_000;
 const dayStart = (t: number) => Math.floor(t / DAY) * DAY;
 const fmt = (t: number) => new Date(t).toISOString().slice(0, 10).replaceAll('-', '');
+
+/** Daily-partitioned tables and their retention in days. */
+const PARTITIONED = (o: PgRetentionOptions) => [
+  { table: 'logs', days: o.logsDays },
+  { table: 'analytics_events', days: o.analyticsDays },
+];
 
 /**
  * Daily partitions for time-series tables. Retention drops whole partitions (cheap, no bloat,
@@ -26,40 +34,47 @@ export class PgRetentionManager implements RetentionManager {
 
   async ensurePartitions(now = new Date()): Promise<void> {
     const today = dayStart(now.getTime());
-    // Ingestion accepts events up to 7 days old; keep partitions for that window (bounded by retention).
-    const back = Math.min(8, this.#opts.logsDays);
-    for (let d = -back; d <= this.#opts.precreateDays; d++) {
-      const start = today + d * DAY;
-      const name = `logs_${fmt(start)}`;
-      await this.#pool.query(
-        `CREATE TABLE IF NOT EXISTS telemetry.${name} PARTITION OF telemetry.logs
-         FOR VALUES FROM ('${new Date(start).toISOString()}') TO ('${new Date(start + DAY).toISOString()}')`,
-      );
+    for (const { table, days } of PARTITIONED(this.#opts)) {
+      // Ingestion accepts events up to 7 days old; keep partitions for that window (bounded by retention).
+      const back = Math.min(8, days);
+      for (let d = -back; d <= this.#opts.precreateDays; d++) {
+        const start = today + d * DAY;
+        await this.#pool.query(
+          `CREATE TABLE IF NOT EXISTS telemetry.${table}_${fmt(start)} PARTITION OF telemetry.${table}
+           FOR VALUES FROM ('${new Date(start).toISOString()}') TO ('${new Date(start + DAY).toISOString()}')`,
+        );
+      }
     }
   }
 
   async applyRetention(now = new Date()): Promise<{ dropped: string[] }> {
-    const cutoff = dayStart(now.getTime()) - this.#opts.logsDays * DAY;
-    const { rows } = await this.#pool.query<{ name: string }>(
-      `SELECT c.relname AS name FROM pg_inherits i
-       JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_class p ON p.oid = i.inhparent
-       JOIN pg_namespace n ON n.oid = p.relnamespace
-       WHERE n.nspname = 'telemetry' AND p.relname = 'logs'`,
-    );
     const dropped: string[] = [];
-    for (const { name } of rows) {
-      const m = /^logs_(\d{4})(\d{2})(\d{2})$/.exec(name);
-      if (!m) continue;
-      const start = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-      if (start + DAY <= cutoff) {
-        await this.#pool.query(`DROP TABLE IF EXISTS telemetry.${name}`);
-        dropped.push(name);
+    for (const { table, days } of PARTITIONED(this.#opts)) {
+      const cutoff = dayStart(now.getTime()) - days * DAY;
+      const { rows } = await this.#pool.query<{ name: string }>(
+        `SELECT c.relname AS name FROM pg_inherits i
+         JOIN pg_class c ON c.oid = i.inhrelid JOIN pg_class p ON p.oid = i.inhparent
+         JOIN pg_namespace n ON n.oid = p.relnamespace
+         WHERE n.nspname = 'telemetry' AND p.relname = $1`,
+        [table],
+      );
+      const re = new RegExp(`^${table}_(\\d{4})(\\d{2})(\\d{2})$`);
+      for (const { name } of rows) {
+        const m = re.exec(name);
+        if (!m) continue;
+        const start = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        if (start + DAY <= cutoff) {
+          await this.#pool.query(`DROP TABLE IF EXISTS telemetry.${name}`);
+          dropped.push(name);
+        }
       }
     }
-    await this.#pool.query(
-      `DELETE FROM telemetry.platform_metrics WHERE bucket < now() - ($1::int * interval '1 day')`,
-      [this.#opts.platformMetricsDays],
-    );
+    await this.#pool.query(`DELETE FROM telemetry.platform_metrics WHERE bucket < now() - ($1::int * interval '1 day')`, [
+      this.#opts.platformMetricsDays,
+    ]);
+    await this.#pool.query(`DELETE FROM telemetry.analytics_daily WHERE day < (now() - ($1::int * interval '1 day'))::date`, [
+      this.#opts.analyticsRollupDays,
+    ]);
     return { dropped };
   }
 }

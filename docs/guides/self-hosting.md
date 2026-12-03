@@ -1,0 +1,78 @@
+# Self-hosting Moooni
+
+Phase 1 ships the **lightweight profile**: one Moooni container (API + ingestion + worker + dashboard) and PostgreSQL.
+The production profile (separate ingestion/worker replicas, ClickHouse, Redis) arrives in Phase 7.
+
+## Requirements
+- Docker 23+ with Compose v2.
+- Sizing (lightweight profile): 2 vCPU / 4 GB RAM handles ~1 000 events/s of logs (see `tests/performance/reports`).
+  Disk: roughly 1 GB per 2–3 million log events (with indexes); multiply by retention days.
+
+## Quick start
+```bash
+git clone <repo> moooni && cd moooni
+cat > .env <<EOF2
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+MOOONI_ENCRYPTION_KEY=$(openssl rand -base64 32)
+PUBLIC_URL=http://localhost:3000
+EOF2
+docker compose up -d --build
+```
+Open http://localhost:3000 and create the first administrator on the setup page
+(or set `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` to create it on first start).
+
+Migrations run automatically at container start (`MIGRATE_ON_START=true`), serialized with an advisory lock.
+All settings are documented in [`.env.example`](../../.env.example).
+
+## Behind a reverse proxy (Traefik)
+Terminate TLS at the proxy and set:
+```
+COOKIE_SECURE=true
+TRUST_PROXY=true
+PUBLIC_URL=https://monitor.example.com
+```
+Example Traefik labels for the `moooni` service (remove its `ports:` mapping):
+```yaml
+labels:
+  - traefik.enable=true
+  - traefik.http.routers.moooni.rule=Host(`monitor.example.com`)
+  - traefik.http.routers.moooni.entrypoints=websecure
+  - traefik.http.routers.moooni.tls.certresolver=letsencrypt
+  - traefik.http.services.moooni.loadbalancer.server.port=3000
+```
+
+## Dokploy
+1. Create a **Compose** application pointing at this repository, compose path `docker-compose.yml`.
+2. In *Environment*, set `POSTGRES_PASSWORD`, `MOOONI_ENCRYPTION_KEY`, `PUBLIC_URL`, `COOKIE_SECURE=true`, `TRUST_PROXY=true`.
+3. In *Domains*, add your domain for service `moooni`, port `3000`, HTTPS on. Dokploy configures Traefik.
+4. Deploy. Health is reported through the container `HEALTHCHECK` (`/ready`).
+
+## Health endpoints
+- `GET /health` — process is up.
+- `GET /ready` — database reachable (used by the container health check).
+- Platform self-monitoring: **System health** page (super administrators) or `GET /api/v1/admin/system`.
+- Monitor Moooni itself from outside (e.g. a second Moooni or any uptime checker hitting `/ready`), so you notice when the whole platform is down.
+
+## Backups
+Everything lives in PostgreSQL. Back up the database **and** `MOOONI_ENCRYPTION_KEY`.
+```bash
+# backup (compressed custom format)
+docker compose exec -T postgres pg_dump -U moooni -Fc moooni > moooni-$(date +%F).dump
+# restore into a fresh stack
+docker compose up -d postgres
+docker compose exec -T postgres pg_restore -U moooni -d moooni --clean --if-exists < moooni-YYYY-MM-DD.dump
+docker compose up -d moooni
+```
+Telemetry tables are partitioned by day; if backups are too big, exclude old partitions with
+`--exclude-table-data 'telemetry.logs_2026*'` and keep configuration + recent data.
+
+## Upgrades and rollback
+```bash
+git pull && docker compose up -d --build     # migrations apply on start
+```
+Migrations are forward-only. **Before upgrading, take a backup.** To roll back: stop the stack, restore the
+backup taken before the upgrade, check out the previous version and start it again.
+
+## Retention
+`RETENTION_LOGS_DAYS` (default 14). An hourly job drops whole daily partitions older than this, so retention never
+runs long `DELETE`s against ingestion. Per-project retention is planned (Phase 8).

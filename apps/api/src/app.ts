@@ -15,6 +15,7 @@ import { projectRoutes } from './routes/projects.ts';
 import { apiKeyRoutes } from './routes/api-keys.ts';
 import { auditRoutes } from './routes/audit.ts';
 import { telemetryRoutes } from './routes/telemetry.ts';
+import { analyticsRoutes } from './routes/analytics.ts';
 import { adminRoutes } from './routes/admin.ts';
 
 export interface BuildOptions {
@@ -88,8 +89,8 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
   });
   if (opts.docs !== false) await app.register(swaggerUi, { routePrefix: '/api/docs' });
 
-  app.get('/health', { schema: { hide: true } }, async () => ({ status: 'ok' }));
-  app.get('/ready', { schema: { hide: true } }, async (_req, reply) => {
+  app.get('/health', { schema: { hide: true }, logLevel: 'silent' }, async () => ({ status: 'ok' }));
+  app.get('/ready', { schema: { hide: true }, logLevel: 'silent' }, async (_req, reply) => {
     try {
       await s.pool.query('SELECT 1');
       return { status: 'ready' };
@@ -108,6 +109,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       await apiKeyRoutes(a, s);
       await auditRoutes(a, s);
       await telemetryRoutes(a, s);
+      await analyticsRoutes(a, s);
       await adminRoutes(a, s);
     },
     { prefix: '/api/v1' },

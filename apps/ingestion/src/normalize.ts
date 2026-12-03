@@ -1,18 +1,25 @@
 import { Compile } from 'typebox/compile';
 import {
+  CustomEventDataSchema,
   EnvelopeSchema,
+  PageViewDataSchema,
   LIMITS,
   LogDataSchema,
   SEVERITY_LEVEL,
   sanitizeAttributes,
   type EventType,
+  type CustomEventData,
   type NormalizedEvent,
+  type PageViewData,
 } from '@moooni/telemetry-schema';
+import { enrichAnalytics, type AnalyticsRequestContext } from './analytics.ts';
 import { uuidv7 } from '@moooni/shared';
 
 const envelopeValidator = Compile(EnvelopeSchema);
 const dataValidators: Partial<Record<EventType, ReturnType<typeof Compile>>> = {
   LOG: Compile(LogDataSchema),
+  PAGE_VIEW: Compile(PageViewDataSchema),
+  CUSTOM_EVENT: Compile(CustomEventDataSchema),
 };
 
 export interface NormalizeContext {
@@ -27,6 +34,10 @@ export interface NormalizeContext {
   /** Event types with a storage sink in this release. */
   supportedTypes: ReadonlySet<EventType>;
   now: number;
+  /** Present when the batch contains analytics events. */
+  analytics?: AnalyticsRequestContext;
+  /** Internal-traffic exclusion rules per application id. */
+  excludedIps?: ReadonlyMap<string, readonly string[]>;
 }
 
 export type NormalizeResult = { ok: true; event: NormalizedEvent } | { ok: false; reason: string };
@@ -80,6 +91,18 @@ export function normalizeEvent(raw: unknown, ctx: NormalizeContext): NormalizeRe
       message: d.message.slice(0, LIMITS.maxMessageLength),
       ...(d.logger ? { logger: d.logger } : {}),
     };
+  } else if (e.event_type === 'PAGE_VIEW' || e.event_type === 'CUSTOM_EVENT') {
+    if (!ctx.analytics) return { ok: false, reason: 'analytics_context_missing' };
+    const r = enrichAnalytics(
+      e.event_type,
+      data as PageViewData | CustomEventData,
+      ctx.analytics,
+      ctx.projectId,
+      applicationId,
+      (applicationId && ctx.excludedIps?.get(applicationId)) || [],
+    );
+    if (!r.ok) return r;
+    normalizedData = r.data as unknown as Record<string, unknown>;
   }
 
   return {

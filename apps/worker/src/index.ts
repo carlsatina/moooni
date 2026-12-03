@@ -2,6 +2,7 @@ import type { Config, Logger } from '@moooni/shared';
 import { PgQueue } from '@moooni/queue';
 import {
   MetricsBuffer,
+  PgAnalyticsStore,
   PgLogStore,
   PgPlatformMetricsStore,
   PgRetentionManager,
@@ -29,12 +30,15 @@ export async function startWorker(
   const metrics = new MetricsBuffer(new PgPlatformMetricsStore(pool));
   metrics.start();
   const retention = new PgRetentionManager(pool, config.retention);
-  const maintenance = new Maintenance(retention, prisma, logger);
+  const analytics = new PgAnalyticsStore(pool);
+  const maintenance = new Maintenance(retention, analytics, prisma, logger);
   await maintenance.runOnce(); // partitions must exist before the first insert
+  void maintenance.rollups().catch((err) => logger.error({ err }, 'initial analytics rollup failed'));
   maintenance.start();
   const worker = new TelemetryWorker({
     queue: new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents }),
     logs: new PgLogStore(pool),
+    analytics,
     metrics,
     logger,
     ...config.worker,

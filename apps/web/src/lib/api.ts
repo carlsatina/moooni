@@ -1,0 +1,46 @@
+import { QueryClient } from '@tanstack/vue-query';
+import { ApiError, createClient, unwrap } from '@moooni/api-client';
+import type { paths } from '@moooni/api-client';
+
+let csrf: string | null = null;
+export const setCsrfToken = (t: string | null) => (csrf = t);
+
+export const api = createClient({ csrfToken: () => csrf });
+export { unwrap, ApiError };
+
+type Get<P extends keyof paths> = paths[P] extends { get: { responses: { 200: { content: { 'application/json': infer R } } } } } ? R : never;
+export type Me = Get<'/api/v1/auth/me'>;
+export type Organization = Get<'/api/v1/organizations'>['data'][number];
+export type Project = Get<'/api/v1/organizations/{orgId}/projects'>['data'][number];
+export type Application = Get<'/api/v1/projects/{projectId}/applications'>['data'][number];
+export type ApiKey = Get<'/api/v1/organizations/{orgId}/api-keys'>['data'][number];
+export type Member = Get<'/api/v1/organizations/{orgId}/members'>['data'][number];
+export type AuditItem = Get<'/api/v1/organizations/{orgId}/audit-logs'>['data'][number];
+export type LogItem = Get<'/api/v1/projects/{projectId}/logs'>['data'][number];
+export type LogsHistogram = Get<'/api/v1/projects/{projectId}/logs/histogram'>;
+export type SystemStatus = Get<'/api/v1/admin/system'>;
+export type Overview = Get<'/api/v1/organizations/{orgId}/overview'>;
+export type OrgRole = Member['role'];
+export type ApiKeyType = ApiKey['type'];
+
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 15_000,
+      refetchOnWindowFocus: true,
+      retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 2,
+    },
+  },
+});
+
+export function errorMessage(err: unknown): string {
+  if (err instanceof ApiError) return err.message;
+  if (err instanceof Error) return err.message;
+  return 'Something went wrong';
+}
+
+export type AnalyticsSummary = Get<'/api/v1/projects/{projectId}/analytics/summary'>;
+export type AnalyticsBreakdownRow = Get<'/api/v1/projects/{projectId}/analytics/breakdown/{dimension}'>['data'][number];
+export type AnalyticsDimension = paths['/api/v1/projects/{projectId}/analytics/breakdown/{dimension}']['get']['parameters']['path']['dimension'];
+export type GoalWithStats = Get<'/api/v1/projects/{projectId}/goals'>['data'][number];
+export type AnalyticsQuery = NonNullable<paths['/api/v1/projects/{projectId}/analytics/summary']['get']['parameters']['query']>;

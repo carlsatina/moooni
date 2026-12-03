@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/.env
+.env*
+!.env.example
+.git
+test-results
+playwright-report
+coverage
+tests
+docs
+packages/database/src/generated
+*.log

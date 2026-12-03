@@ -1,0 +1,32 @@
+{
+  "name": "@arshii/monitor",
+  "version": "0.1.0",
+  "description": "Moooni browser SDK: page views, sessions, custom events and logs. Tiny, cookie-free, framework-independent.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "unpkg": "./dist/moooni.global.js",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup && node scripts/check-size.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4",
+    "tsup": "^9.0.0",
+    "typescript": "~6.0.3"
+  }
+}

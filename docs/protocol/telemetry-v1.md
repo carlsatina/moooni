@@ -1,0 +1,128 @@
+# Telemetry protocol v1
+
+How SDKs, agents and custom clients send telemetry to Moooni. Contracts live in
+`packages/telemetry-schema` (TypeBox) and are the source of truth for this document.
+
+## Endpoints
+
+| Endpoint | Accepts |
+|---|---|
+| `POST /api/v1/ingest/events` | any event type the key may send |
+| `POST /api/v1/ingest/logs` | `LOG` |
+| `POST /api/v1/ingest/analytics` | `PAGE_VIEW`, `CUSTOM_EVENT` |
+
+More endpoints (`/errors`, `/metrics`, `/traces`, `/heartbeat`) are added as each type gets storage.
+Until then, unsupported types are rejected **per event** with `event_type_not_supported_yet`.
+
+## Authentication
+
+- `Authorization: Bearer <key>` (preferred) or `X-Moooni-Key: <key>`.
+- Browser keys only: `?key=<key>` query parameter, for `navigator.sendBeacon`, which cannot set headers.
+- The organization, project and application are **derived from the key**. A `project_id` in the payload is ignored.
+
+| Key type | Prefix | May send |
+|---|---|---|
+| `BROWSER_INGEST` | `mk_pub_` | LOG, ERROR, PAGE_VIEW, CUSTOM_EVENT, SESSION, TRANSACTION, SPAN |
+| `SERVER_INGEST` | `mk_srv_` | LOG, ERROR, CUSTOM_EVENT, METRIC, TRANSACTION, SPAN, DEPLOYMENT, HEARTBEAT |
+| `AGENT` | `mk_agt_` | LOG, METRIC, HEARTBEAT |
+
+Browser keys can be limited to a set of `Origin`s. They can never read data or change configuration.
+
+## Request
+
+```http
+POST /api/v1/ingest/logs
+Content-Type: application/json          (text/plain is accepted for sendBeacon)
+Content-Encoding: gzip                  (optional)
+Authorization: Bearer mk_srv_...
+
+{
+  "sdk": { "name": "moooni-node", "version": "0.1.0" },
+  "events": [
+    {
+      "schema_version": 1,
+      "event_id": "0190e4c3-6a8b-7c2d-9e1f-0a1b2c3d4e5f",
+      "event_type": "LOG",
+      "timestamp": "2026-12-03T14:30:00.123Z",
+      "severity": "ERROR",
+      "service": "checkout",
+      "environment": "production",
+      "release": "1.4.2",
+      "application_id": "…uuid…",
+      "host_id": "web-1",
+      "container_id": "…",
+      "session_id": "…",
+      "request_id": "req-123",
+      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "span_id": "00f067aa0ba902b7",
+      "attributes": { "orderId": "A-1", "durationMs": 125 },
+      "data": { "message": "Payment failed", "logger": "payments" }
+    }
+  ]
+}
+```
+
+### Analytics `data`
+
+`PAGE_VIEW`:
+
+| Field | Required | Notes |
+|---|---|---|
+| `url` | yes | Full page URL (≤ 2048). Only the path and UTM parameters (`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, or `ref` as a source) are kept; the rest of the query string is dropped. |
+| `path` | no | Route to record instead of the URL path (e.g. for hash routing). |
+| `title` | no | ≤ 512 |
+| `referrer` | no | Full referrer URL; only its domain is stored, and same-site referrers are ignored. |
+| `screen` | no | `"1920x1080"` |
+| `language` | no | BCP 47, e.g. `en-US` |
+
+`CUSTOM_EVENT`: `name` (required, ≤ 200), `path`, `properties` (flat object, bounded like `attributes`).
+
+`session_id` should be set by the client (the browser SDK uses a per-tab id that rotates after 30 minutes of inactivity).
+
+The server adds, from the request: a cookie-free `visitor_hash` (SHA-256 of a daily-rotating secret salt, project, application,
+IP and user agent; [ADR 0006](../adr/0006-cookie-free-analytics.md)), browser/OS/device family, and the country when a local
+GeoIP database is configured. **The IP address is never stored.** Analytics events are rejected per event with:
+
+| Reason | Meaning |
+|---|---|
+| `bot_filtered` | The user agent is a known crawler, headless browser or monitoring bot (or missing). |
+| `excluded_internal_traffic` | The client IP matches the application's `excludedIps` (IPs or CIDR ranges). |
+
+### Envelope fields
+| Field | Required | Notes |
+|---|---|---|
+| `event_type` | yes | one of LOG, ERROR, PAGE_VIEW, CUSTOM_EVENT, SESSION, METRIC, TRANSACTION, SPAN, HEARTBEAT, UPTIME, DEPLOYMENT, ALERT, INCIDENT |
+| `event_id` | recommended | UUID (v7 preferred). **Set it** so retries are deduplicated; if missing the server assigns one, and a retried copy is then stored twice. |
+| `timestamp` | no | ISO-8601. Defaults to receive time. More than 5 minutes in the future → clamped to receive time. Older than 7 days → rejected. |
+| `severity` | no | TRACE, DEBUG, INFO, WARN, ERROR, FATAL (LOG defaults to INFO) |
+| `application_id` | no | must belong to the key's project; a key bound to an application overrides it |
+| `schema_version` | no | 1 (versions above 1 are rejected by this server) |
+| `attributes` | no | flat key/value. Max 64 keys, keys ≤ 128 chars, string values ≤ 2048 chars; nested values are stored as JSON strings |
+| `data` | per type | LOG: `{ message (required, ≤ 32 KiB, longer is truncated), logger? }` |
+
+Unknown fields are ignored (forward compatibility).
+
+## Limits
+| Limit | Value |
+|---|---|
+| Events per request | 1–1000 |
+| Body size (as sent) | 1 MiB |
+| Body size after gzip decompression | 5 MiB |
+| Rate | per key, events/second (default 1000, burst 2×) |
+
+## Responses
+| Status | Meaning | Client action |
+|---|---|---|
+| `202` | `{ "accepted": n, "rejected": [{ "index", "reason", "retryable"? }] }` | Drop rejected events, except ones with `retryable: true` (overload): retry those after `Retry-After`. |
+| `400` | malformed JSON / batch shape | fix the client; do not retry |
+| `401` | missing, unknown, expired or revoked key | stop sending; do not retry |
+| `403` | origin not allowed for browser key | do not retry |
+| `413` | payload too large | split the batch |
+| `415` | unsupported `Content-Encoding` | send identity or gzip |
+| `429` | rate limited or queue full; `Retry-After` seconds | back off (exponential + jitter, honour `Retry-After`) |
+| `5xx` | server problem | retry with backoff |
+
+## Delivery semantics
+- A `202` means the batch was **committed to the durable ingest queue**. Storage happens asynchronously in workers.
+- Delivery is **at-least-once**. Storage is idempotent per `(project, event_id, timestamp)`, so retrying with the same `event_id` is safe.
+- Under overload, high-priority types (ERROR, UPTIME, HEARTBEAT, DEPLOYMENT, ALERT, INCIDENT) get 20% more queue headroom than the rest.

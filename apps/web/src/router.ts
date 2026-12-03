@@ -1,0 +1,37 @@
+import { createRouter, createWebHistory } from 'vue-router';
+import { useAuth } from '@/stores/auth';
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/setup', component: () => import('@/pages/SetupPage.vue'), meta: { public: true } },
+    { path: '/login', component: () => import('@/pages/LoginPage.vue'), meta: { public: true } },
+    {
+      path: '/',
+      component: () => import('@/layouts/AppLayout.vue'),
+      children: [
+        { path: '', component: () => import('@/pages/OverviewPage.vue') },
+        { path: 'projects', component: () => import('@/pages/ProjectsPage.vue') },
+        { path: 'projects/:projectId', component: () => import('@/pages/ProjectDetailPage.vue'), props: true },
+        { path: 'analytics', component: () => import('@/pages/AnalyticsPage.vue') },
+        { path: 'logs', component: () => import('@/pages/LogsPage.vue') },
+        { path: 'members', component: () => import('@/pages/MembersPage.vue') },
+        { path: 'audit', component: () => import('@/pages/AuditPage.vue') },
+        { path: 'settings', component: () => import('@/pages/SettingsPage.vue') },
+        { path: 'admin', component: () => import('@/pages/AdminPage.vue'), meta: { superAdmin: true } },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+});
+
+router.beforeEach(async (to) => {
+  const auth = useAuth();
+  await auth.load();
+  if (auth.needsSetup) return to.path === '/setup' ? true : '/setup';
+  if (to.path === '/setup') return '/login';
+  if (!auth.me && !to.meta.public) return { path: '/login', query: to.fullPath !== '/' ? { next: to.fullPath } : {} };
+  if (auth.me && to.path === '/login') return '/';
+  if (to.meta.superAdmin && !auth.me?.user.isSuperAdmin) return '/';
+  return true;
+});

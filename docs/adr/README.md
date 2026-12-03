@@ -13,3 +13,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0006 | Cookie-free analytics via daily-salted visitor hash | Accepted |
 | 0007 | pnpm workspaces without Turborepo | Accepted |
 | 0008 | Run backend TypeScript natively on Node | Accepted |
+| 0009 | Analytics storage: raw events + daily rollups, read as a hybrid | Accepted |

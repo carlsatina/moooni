@@ -17,7 +17,7 @@ export default async function setup(): Promise<void> {
   const c = new pg.Client({ connectionString: url });
   await c.connect();
   await c.query(
-    'DROP SCHEMA IF EXISTS telemetry CASCADE; DROP SCHEMA IF EXISTS ingest CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;',
+    'DROP SCHEMA IF EXISTS telemetry CASCADE; DROP SCHEMA IF EXISTS ingest CASCADE; DROP SCHEMA IF EXISTS moooni_meta CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;',
   );
   await c.end();
   await runAllMigrations(url);

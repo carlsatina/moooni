@@ -1,5 +1,6 @@
 import { Type } from '@fastify/type-provider-typebox';
 import { AppError, ROLE_RANK, forbidden, hashLike, notFound, slugify } from '../util.ts';
+import { PgTelemetryPurge } from '@moooni/telemetry-storage';
 import type { App, Services } from '../types.ts';
 import {
   DataOf,
@@ -140,7 +141,7 @@ export async function organizationRoutes(app: App, s: Services): Promise<void> {
     async (req, reply) => {
       await orgAccess(req, s, req.params.orgId, 'org:delete');
       await s.prisma.organization.delete({ where: { id: req.params.orgId } });
-      await s.pool.query('DELETE FROM telemetry.logs WHERE organization_id = $1', [req.params.orgId]);
+      await new PgTelemetryPurge(s.pool).organization(req.params.orgId);
       await audit(s.prisma, req, {
         organizationId: null,
         action: 'organization.deleted',

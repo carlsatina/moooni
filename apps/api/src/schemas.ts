@@ -51,8 +51,12 @@ export const Application = Type.Object({
   slug: Type.String(),
   type: ApplicationTypeSchema,
   url: Nullable(Type.String()),
+  excludedIps: Type.Array(Type.String()),
   createdAt: DateTime,
 });
+
+/** An IPv4/IPv6 address or CIDR range. */
+export const IpRule = Type.String({ maxLength: 64, pattern: '^[0-9a-fA-F:.]+(/[0-9]{1,3})?$' });
 
 export const ApiKey = Type.Object({
   id: Uuid,

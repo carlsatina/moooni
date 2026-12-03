@@ -4,6 +4,7 @@ import { createPrisma } from '@moooni/database';
 import { PgQueue } from '@moooni/queue';
 import {
   MetricsBuffer,
+  PgAnalyticsStore,
   PgLogStore,
   PgPlatformMetricsStore,
   PgRetentionManager,
@@ -41,16 +42,18 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     pool,
     logger,
     logs: new PgLogStore(pool),
+    analytics: new PgAnalyticsStore(pool),
     platformMetrics: new PgPlatformMetricsStore(pool),
     queue,
   };
-  const ingestion = createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
+  const ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
   const app = await buildApp(s, { mountExtra: (a) => ingestion.register(a as never), docs: false });
   await app.ready();
   const metrics = new MetricsBuffer(s.platformMetrics);
   const worker = new TelemetryWorker({
     queue,
     logs: s.logs,
+    analytics: s.analytics,
     metrics,
     logger,
     ...config.worker,
@@ -68,7 +71,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
         `TRUNCATE public.users, public.organizations, public.sessions, public.audit_logs, public.system_settings CASCADE`,
       );
       await pool.query(
-        'TRUNCATE telemetry.logs, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
+        'TRUNCATE telemetry.logs, telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
       );
     },
     async close() {

@@ -12,15 +12,16 @@
     "dev": "node --watch --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
-    "fastify": "^5.12.8",
     "@fastify/cors": "^11.4.3",
-    "typebox": "^1.4.7",
+    "@moooni/database": "workspace:*",
+    "@moooni/queue": "workspace:*",
     "@moooni/shared": "workspace:*",
     "@moooni/telemetry-schema": "workspace:*",
-    "@moooni/queue": "workspace:*",
-    "@moooni/database": "workspace:*",
     "@moooni/telemetry-storage": "workspace:*",
-    "@moooni/worker": "workspace:*"
-  },
-  "devDependencies": {}
+    "@moooni/worker": "workspace:*",
+    "fastify": "^5.12.8",
+    "isbot": "^5.2.5",
+    "maxmind": "^5.1.1",
+    "typebox": "^1.4.7"
+  }
 }

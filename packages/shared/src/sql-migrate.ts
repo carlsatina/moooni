@@ -24,11 +24,11 @@ export async function runSqlMigrations(
   const applied: string[] = [];
   try {
     await client.query('SELECT pg_advisory_lock(hashtext($1))', [`moooni-migrate-${namespace}`]);
-    await client.query(`CREATE TABLE IF NOT EXISTS public.moooni_sql_migrations (
+    await client.query(`CREATE SCHEMA IF NOT EXISTS moooni_meta; CREATE TABLE IF NOT EXISTS moooni_meta.sql_migrations (
       namespace text NOT NULL, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now(),
       PRIMARY KEY (namespace, name))`);
     const { rows } = await client.query(
-      'SELECT name FROM public.moooni_sql_migrations WHERE namespace = $1',
+      'SELECT name FROM moooni_meta.sql_migrations WHERE namespace = $1',
       [namespace],
     );
     const done = new Set(rows.map((r) => r.name as string));
@@ -37,7 +37,7 @@ export async function runSqlMigrations(
       await client.query('BEGIN');
       try {
         await client.query(m.sql);
-        await client.query('INSERT INTO public.moooni_sql_migrations (namespace, name) VALUES ($1, $2)', [
+        await client.query('INSERT INTO moooni_meta.sql_migrations (namespace, name) VALUES ($1, $2)', [
           namespace,
           m.name,
         ]);

@@ -1,7 +1,8 @@
 /** Enforces the package dependency direction documented in docs/PLAN.md §2. */
 module.exports = {
   forbidden: [
-    { name: 'no-circular', severity: 'error', from: {}, to: { circular: true } },
+    // Generated shadcn-vue components re-export from index.ts files their .vue files also import (vendored pattern).
+    { name: 'no-circular', severity: 'error', from: { pathNot: '^apps/web/src/components/ui/' }, to: { circular: true } },
     {
       name: 'packages-must-not-import-apps',
       severity: 'error',

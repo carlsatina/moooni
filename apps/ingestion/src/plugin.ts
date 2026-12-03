@@ -18,6 +18,9 @@ import type { MetricsBuffer } from '@moooni/telemetry-storage';
 import type { PrismaClient, ApiKeyType } from '@moooni/database';
 import { KeyResolver, type ResolvedKey } from './key-resolver.ts';
 import { normalizeEvent } from './normalize.ts';
+import { buildRequestContext } from './analytics.ts';
+import type { DailySalt } from './salt.ts';
+import type { GeoLookup } from './geo.ts';
 
 const gunzipAsync = promisify(gunzip);
 const batchValidator = Compile(IngestBatchSchema);
@@ -29,6 +32,8 @@ export interface IngestionDeps {
   logger: Logger;
   keyCacheTtlMs: number;
   supportedTypes: ReadonlySet<EventType>;
+  salt: DailySalt;
+  geo: GeoLookup;
 }
 
 /** Which event types each credential type may send. */
@@ -51,6 +56,7 @@ const KEY_TYPE_EVENTS: Record<'BROWSER_INGEST' | 'SERVER_INGEST' | 'AGENT', Read
 const ENDPOINTS: Record<string, ReadonlySet<EventType> | 'any'> = {
   events: 'any',
   logs: new Set(['LOG']),
+  analytics: new Set(['PAGE_VIEW', 'CUSTOM_EVENT']),
 };
 
 function sendError(reply: FastifyReply, status: number, code: string, message: string, retryAfter?: number) {
@@ -84,6 +90,12 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
     exposedHeaders: ['retry-after'],
     maxAge: 86400,
     credentials: false,
+  });
+  // Chrome Private Network Access: a public website may report to a Moooni instance on a private network.
+  // Ingestion endpoints are key-authenticated and credential-less, so allowing it here is safe.
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method === 'OPTIONS' && req.headers['access-control-request-private-network'] === 'true')
+      reply.header('access-control-allow-private-network', 'true');
   });
 
   // Own body parsing in this encapsulated context: bounded raw size, bounded gunzip output,
@@ -189,7 +201,15 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
     const keyTypes = KEY_TYPE_EVENTS[key.type as keyof typeof KEY_TYPE_EVENTS];
     const allowedTypes =
       endpointTypes === 'any' ? keyTypes : new Set([...endpointTypes].filter((x) => keyTypes.has(x)));
+    const hasAnalytics = body.events.some((e) => {
+      const t = (e as { event_type?: unknown } | null)?.event_type;
+      return t === 'PAGE_VIEW' || t === 'CUSTOM_EVENT';
+    });
     const ctx = {
+      ...(hasAnalytics
+        ? { analytics: buildRequestContext(req.ip, req.headers['user-agent'], await deps.salt.get(), deps.geo.country(req.ip)) }
+        : {}),
+      excludedIps: key.excludedIps,
       organizationId: key.organizationId,
       projectId: key.projectId,
       boundApplicationId: key.applicationId,
@@ -228,7 +248,9 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
       }
     }
     metrics.inc('ingest.events.accepted', accepted);
-    metrics.inc('ingest.events.rejected', rejected.filter((r) => !r.retryable).length);
+    metrics.inc('ingest.events.rejected', rejected.filter((r) => !r.retryable && r.reason !== 'bot_filtered' && r.reason !== 'excluded_internal_traffic').length);
+    metrics.inc('ingest.events.bot_filtered', rejected.filter((r) => r.reason === 'bot_filtered').length);
+    metrics.inc('ingest.events.excluded_internal', rejected.filter((r) => r.reason === 'excluded_internal_traffic').length);
     metrics.inc('ingest.events.dropped_overload', rejected.filter((r) => r.retryable).length);
 
     if (accepted === 0 && retryAfter) {
