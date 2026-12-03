@@ -142,6 +142,7 @@ export async function organizationRoutes(app: App, s: Services): Promise<void> {
       await orgAccess(req, s, req.params.orgId, 'org:delete');
       await s.prisma.organization.delete({ where: { id: req.params.orgId } });
       await new PgTelemetryPurge(s.pool).organization(req.params.orgId);
+      await s.artifacts.deletePrefix(req.params.orgId);
       await audit(s.prisma, req, {
         organizationId: null,
         action: 'organization.deleted',

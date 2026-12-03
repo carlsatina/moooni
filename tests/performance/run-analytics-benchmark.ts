@@ -14,24 +14,28 @@ import pg from 'pg';
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { PgQueue } from '@moooni/queue';
-import { PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, createPgPool } from '@moooni/telemetry-storage';
+import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, createPgPool } from '@moooni/telemetry-storage';
 import { buildApp } from '@moooni/api';
 import { runAllMigrations } from '../../apps/worker/src/migrate.ts';
 
 const url = process.env.BENCH_DATABASE_URL ?? 'postgresql://localhost:5432/moooni_bench_analytics';
 const total = Number(process.env.PAGEVIEWS ?? 10_000_000);
 const iterations = Number(process.env.ITERATIONS ?? 20);
+/** REUSE=1: measure against the dataset a previous run left in the database (same UTC day), skipping generation and rollups. */
+const reuse = process.env.REUSE === '1';
 const DAYS = 90;
 const DAY = 86_400_000;
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // 1. fresh database
-const db = new URL(url).pathname.slice(1);
-const admin = new pg.Client({ connectionString: Object.assign(new URL(url), { pathname: '/postgres' }).toString() });
-await admin.connect();
-await admin.query(`DROP DATABASE IF EXISTS "${db}" WITH (FORCE)`);
-await admin.query(`CREATE DATABASE "${db}"`);
-await admin.end();
+if (!reuse) {
+  const db = new URL(url).pathname.slice(1);
+  const admin = new pg.Client({ connectionString: Object.assign(new URL(url), { pathname: '/postgres' }).toString() });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS "${db}" WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE "${db}"`);
+  await admin.end();
+}
 await runAllMigrations(url);
 
 const config = loadConfig({ DATABASE_URL: url, NODE_ENV: 'production', MOOONI_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'), LOG_LEVEL: 'warn', COOKIE_SECURE: 'false' });
@@ -41,64 +45,72 @@ const setupPool = new pg.Pool({ connectionString: url, max: 2 });
 const prisma = createPrisma({ url });
 const analytics = new PgAnalyticsStore(pool);
 const app = await buildApp(
-  { config, prisma, pool, logger: createLogger('bench', 'warn'), logs: new PgLogStore(pool), analytics, issues: new PgIssueStore(pool), platformMetrics: new PgPlatformMetricsStore(pool), queue: new PgQueue(pool, { maxPendingEvents: 1000 }) },
+  { config, prisma, pool, logger: createLogger('bench', 'warn'), logs: new PgLogStore(pool), analytics, issues: new PgIssueStore(pool), artifacts: new FsArtifactStore(config.artifacts.dir), platformMetrics: new PgPlatformMetricsStore(pool), queue: new PgQueue(pool, { maxPendingEvents: 1000 }) },
   { docs: false },
 );
 await app.ready();
 
 // 2. admin + project through the API
-const setup = await app.inject({ method: 'POST', url: '/api/v1/auth/setup', payload: { name: 'Bench', email: 'bench@example.com', password: 'benchmark passphrase 123', organizationName: 'Bench' } });
+const setup = reuse
+  ? await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { email: 'bench@example.com', password: 'benchmark passphrase 123' } })
+  : await app.inject({ method: 'POST', url: '/api/v1/auth/setup', payload: { name: 'Bench', email: 'bench@example.com', password: 'benchmark passphrase 123', organizationName: 'Bench' } });
 const me = setup.json();
 const cookie = setup.headers['set-cookie'] as string | string[];
 const headers = { cookie: (Array.isArray(cookie) ? cookie : [cookie]).map((c) => c.split(';')[0]).join('; '), 'x-csrf-token': me.csrfToken };
 const orgId = me.organizations[0].id;
-const project = (await app.inject({ method: 'POST', url: `/api/v1/organizations/${orgId}/projects`, headers, payload: { name: 'Site' } })).json().data;
+const project = reuse
+  ? (await app.inject({ method: 'GET', url: `/api/v1/organizations/${orgId}/projects`, headers })).json().data[0]
+  : (await app.inject({ method: 'POST', url: `/api/v1/organizations/${orgId}/projects`, headers, payload: { name: 'Site' } })).json().data;
 
 // 3. data
 const today = Math.floor(Date.now() / DAY) * DAY;
-log(`creating ${DAYS + 1} daily partitions`);
-for (let d = -DAYS; d <= 1; d++) {
-  const s = new Date(today + d * DAY);
-  const name = s.toISOString().slice(0, 10).replaceAll('-', '');
-  await setupPool.query(`CREATE TABLE IF NOT EXISTS telemetry.analytics_events_${name} PARTITION OF telemetry.analytics_events FOR VALUES FROM ('${s.toISOString()}') TO ('${new Date(s.getTime() + DAY).toISOString()}')`);
-}
-const perDay = Math.ceil(total / DAYS);
-const genStart = performance.now();
-for (let d = DAYS; d >= 1; d--) {
-  const dayStart = new Date(today - d * DAY + 3_600_000); // leave the current day nearly empty, like early morning
-  // Session s has 3 page views (≈ 3 min apart); visitors repeat ~1.3 sessions/day.
-  await setupPool.query(
-    `INSERT INTO telemetry.analytics_events (organization_id, project_id, application_id, event_id, ts, received_at, event_type,
-       session_id, visitor_hash, environment, path, title, event_name, referrer_domain, utm_source, utm_medium, utm_campaign,
-       utm_term, utm_content, country, browser, os, device, screen, language, properties)
-     SELECT $1, $2, NULL, gen_random_uuid(), ts, ts, 1,
-       'd${d}-s' || s, md5('d${d}-v' || (s / 13 * 10 + s % 10)), 'production',
-       '/p/' || ((hashint % 200)), 'Page', NULL,
-       CASE WHEN v = 0 THEN (ARRAY['google.com','bing.com','news.ycombinator.com','twitter.com','reddit.com','github.com','duckduckgo.com','facebook.com'])[1 + hashint % 8] || CASE WHEN hashint % 5 = 0 THEN '' ELSE '' END END,
-       CASE WHEN v = 0 AND hashint % 4 = 0 THEN (ARRAY['newsletter','twitter','partner','ads'])[1 + s % 4] END,
-       CASE WHEN v = 0 AND hashint % 4 = 0 THEN 'email' END,
-       CASE WHEN v = 0 AND hashint % 4 = 0 THEN 'winter' END, NULL, NULL,
-       (ARRAY['US','DE','GB','FR','PH','IN','BR','CA','JP','NL','AU','ES'])[1 + s % 12],
-       (ARRAY['Chrome','Safari','Firefox','Edge','Samsung Internet'])[1 + s % 5],
-       (ARRAY['Windows','macOS','iOS','Android','Linux'])[1 + s % 5],
-       (ARRAY['desktop','mobile','tablet'])[1 + s % 3], '1920x1080', 'en-us', NULL
-     FROM (SELECT s, v, ($3::timestamptz + ((s * 7919) % 82800) * interval '1 second' + v * interval '3 minutes') AS ts,
-                  abs(hashtext(s::text || '-' || v)) AS hashint
-           FROM generate_series(0, $4::int - 1) s, generate_series(0, 2) v) g`,
-    [orgId, project.id, dayStart, Math.ceil(perDay / 3)],
-  );
-  if (d % 10 === 0) log(`generated day -${d}`);
-}
-await setupPool.query('ANALYZE telemetry.analytics_events');
-const { rows: [{ n: rawCount }] } = await pool.query(`SELECT count(*)::bigint n FROM telemetry.analytics_events`);
-const genSec = (performance.now() - genStart) / 1000;
-log(`generated ${rawCount} page views in ${genSec.toFixed(0)} s`);
+let genSec = NaN;
+let rollSec = NaN;
+if (!reuse) {
+  log(`creating ${DAYS + 1} daily partitions`);
+  for (let d = -DAYS; d <= 1; d++) {
+    const s = new Date(today + d * DAY);
+    const name = s.toISOString().slice(0, 10).replaceAll('-', '');
+    await setupPool.query(`CREATE TABLE IF NOT EXISTS telemetry.analytics_events_${name} PARTITION OF telemetry.analytics_events FOR VALUES FROM ('${s.toISOString()}') TO ('${new Date(s.getTime() + DAY).toISOString()}')`);
+  }
+  const perDay = Math.ceil(total / DAYS);
+  const genStart = performance.now();
+  for (let d = DAYS; d >= 1; d--) {
+    const dayStart = new Date(today - d * DAY + 3_600_000); // leave the current day nearly empty, like early morning
+    // Session s has 3 page views (≈ 3 min apart); visitors repeat ~1.3 sessions/day.
+    await setupPool.query(
+      `INSERT INTO telemetry.analytics_events (organization_id, project_id, application_id, event_id, ts, received_at, event_type,
+         session_id, visitor_hash, environment, path, title, event_name, referrer_domain, utm_source, utm_medium, utm_campaign,
+         utm_term, utm_content, country, browser, os, device, screen, language, properties)
+       SELECT $1, $2, NULL, gen_random_uuid(), ts, ts, 1,
+         'd${d}-s' || s, md5('d${d}-v' || (s / 13 * 10 + s % 10)), 'production',
+         '/p/' || ((hashint % 200)), 'Page', NULL,
+         CASE WHEN v = 0 THEN (ARRAY['google.com','bing.com','news.ycombinator.com','twitter.com','reddit.com','github.com','duckduckgo.com','facebook.com'])[1 + hashint % 8] || CASE WHEN hashint % 5 = 0 THEN '' ELSE '' END END,
+         CASE WHEN v = 0 AND hashint % 4 = 0 THEN (ARRAY['newsletter','twitter','partner','ads'])[1 + s % 4] END,
+         CASE WHEN v = 0 AND hashint % 4 = 0 THEN 'email' END,
+         CASE WHEN v = 0 AND hashint % 4 = 0 THEN 'winter' END, NULL, NULL,
+         (ARRAY['US','DE','GB','FR','PH','IN','BR','CA','JP','NL','AU','ES'])[1 + s % 12],
+         (ARRAY['Chrome','Safari','Firefox','Edge','Samsung Internet'])[1 + s % 5],
+         (ARRAY['Windows','macOS','iOS','Android','Linux'])[1 + s % 5],
+         (ARRAY['desktop','mobile','tablet'])[1 + s % 3], '1920x1080', 'en-us', NULL
+       FROM (SELECT s, v, ($3::timestamptz + ((s * 7919) % 82800) * interval '1 second' + v * interval '3 minutes') AS ts,
+                    abs(hashtext(s::text || '-' || v)) AS hashint
+             FROM generate_series(0, $4::int - 1) s, generate_series(0, 2) v) g`,
+      [orgId, project.id, dayStart, Math.ceil(perDay / 3)],
+    );
+    if (d % 10 === 0) log(`generated day -${d}`);
+  }
+  await setupPool.query('ANALYZE telemetry.analytics_events');
+  genSec = (performance.now() - genStart) / 1000;
+  log(`generated page views in ${genSec.toFixed(0)} s`);
 
-const rollStart = performance.now();
-for (let d = DAYS; d >= 1; d--) await analytics.rollupDay(new Date(today - d * DAY));
-await setupPool.query('ANALYZE telemetry.analytics_daily');
-const rollSec = (performance.now() - rollStart) / 1000;
-log(`rollups for ${DAYS} days in ${rollSec.toFixed(0)} s (${(rollSec / DAYS).toFixed(2)} s/day)`);
+  const rollStart = performance.now();
+  for (let d = DAYS; d >= 1; d--) await analytics.rollupDay(new Date(today - d * DAY));
+  await setupPool.query('ANALYZE telemetry.analytics_daily');
+  rollSec = (performance.now() - rollStart) / 1000;
+  log(`rollups for ${DAYS} days in ${rollSec.toFixed(0)} s (${(rollSec / DAYS).toFixed(2)} s/day)`);
+}
+const { rows: [{ n: rawCount }] } = await pool.query(`SELECT count(*)::bigint n FROM telemetry.analytics_events`);
 
 // 4. timings
 const iso = (t: number) => new Date(t).toISOString();
@@ -147,7 +159,7 @@ const { rows: [{ size }] } = await pool.query(`SELECT pg_size_pretty(pg_database
 
 const table = (rows: Row[]) => rows.map((r) => `| ${r.name} | ${r.p50.toFixed(0)} | ${r.p95.toFixed(0)} | ${r.max.toFixed(0)} |`).join('\n');
 const date = new Date().toISOString().slice(0, 10);
-const file = `tests/performance/reports/analytics-${date}-${Math.round(Number(rawCount) / 1e6)}Mpv.md`;
+const file = `tests/performance/reports/analytics-${date}-${Math.round(Number(rawCount) / 1e6)}Mpv${reuse ? "-rerun" : ""}.md`;
 writeFileSync(
   new URL(`../../${file}`, import.meta.url),
   `# Analytics dashboard benchmark — ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC
@@ -161,7 +173,7 @@ writeFileSync(
 | Node | ${process.version} |
 | Database | PostgreSQL (local, same host, default settings), ${size} after load |
 | Data | ${Number(rawCount).toLocaleString('en')} page views over ${DAYS} days (~${Math.round(Number(rawCount) / DAYS).toLocaleString('en')}/day), 3 views/session, 200 pages, 8 referrers, 12 countries |
-| Generation | ${genSec.toFixed(0)} s (SQL) · rollups ${rollSec.toFixed(0)} s (${(rollSec / DAYS).toFixed(2)} s per day) |
+| Generation | ${reuse ? 'dataset reused from the previous run (`REUSE=1`); see that report for generation/rollup times' : `${genSec.toFixed(0)} s (SQL) · rollups ${rollSec.toFixed(0)} s (${(rollSec / DAYS).toFixed(2)} s per day)`} |
 | Method | Each request ${iterations}× sequentially through Fastify (\`inject\`: auth, validation, serialization; no network) |
 
 ## Dashboard requests (default view, no filters)

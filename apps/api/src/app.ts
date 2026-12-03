@@ -18,6 +18,7 @@ import { telemetryRoutes } from './routes/telemetry.ts';
 import { analyticsRoutes } from './routes/analytics.ts';
 import { issueRoutes } from './routes/issues.ts';
 import { savedQueryRoutes } from './routes/saved-queries.ts';
+import { sourceMapRoutes } from './routes/source-maps.ts';
 import { adminRoutes } from './routes/admin.ts';
 
 export interface BuildOptions {
@@ -114,6 +115,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       await analyticsRoutes(a, s);
       await issueRoutes(a, s);
       await savedQueryRoutes(a, s);
+      await sourceMapRoutes(a, s);
       await adminRoutes(a, s);
     },
     { prefix: '/api/v1' },

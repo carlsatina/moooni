@@ -54,7 +54,9 @@ labels:
 - Monitor Moooni itself from outside (e.g. a second Moooni or any uptime checker hitting `/ready`), so you notice when the whole platform is down.
 
 ## Backups
-Everything lives in PostgreSQL. Back up the database **and** `MOOONI_ENCRYPTION_KEY`.
+Everything lives in PostgreSQL, except uploaded source maps (the `moooni-data` volume, `ARTIFACTS_DIR`).
+Back up the database **and** `MOOONI_ENCRYPTION_KEY`. Source maps are optional to back up: CI can upload them again
+(`docker run --rm -v moooni_moooni-data:/data -v "$PWD":/b alpine tar czf /b/artifacts.tgz /data` if you want them).
 ```bash
 # backup (compressed custom format)
 docker compose exec -T postgres pg_dump -U moooni -Fc moooni > moooni-$(date +%F).dump

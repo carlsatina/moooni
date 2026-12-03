@@ -11,6 +11,9 @@ importers:
       '@arshii/monitor-node':
         specifier: workspace:*
         version: link:packages/sdk-node
+      '@arshii/moooni-cli':
+        specifier: workspace:*
+        version: link:packages/cli
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.16.0(jiti@2.7.0)(supports-color@10.2.2))
@@ -50,6 +53,9 @@ importers:
       dependency-cruiser:
         specifier: ^18.9.0
         version: 18.9.0
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       eslint:
         specifier: ^10.16.0
         version: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
@@ -231,6 +237,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@jridgewell/trace-mapping':
+        specifier: ^0.3.31
+        version: 0.3.31
       '@moooni/database':
         specifier: workspace:*
         version: link:../../packages/database
@@ -256,6 +265,8 @@ importers:
       openapi-typescript:
         specifier: ^7.13.0
         version: 7.13.0(typescript@6.0.3)
+
+  packages/cli: {}
 
   packages/database:
     dependencies:

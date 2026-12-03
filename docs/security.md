@@ -26,7 +26,7 @@ One permission matrix (`packages/shared/src/rbac.ts`), enforced server-side on e
 |---|:-:|:-:|:-:|:-:|:-:|
 | read org, members, projects, telemetry | ✓ | ✓ | ✓ | ✓ | ✓ |
 | manage incidents; triage error issues (status, assignment, comments) | | ✓ | ✓ | ✓ | ✓ |
-| read API keys, manage alerts | | | ✓ | ✓ | ✓ |
+| read API keys, manage alerts, upload source maps | | | ✓ | ✓ | ✓ |
 | manage projects, members, API keys; update org; read audit log | | | | ✓ | ✓ |
 | delete organization | | | | | ✓ |
 

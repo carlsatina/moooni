@@ -224,7 +224,8 @@ export class PgAnalyticsStore implements AnalyticsStore {
                FROM telemetry.analytics_events WHERE ${w} GROUP BY session_id)
              SELECT coalesce(sum(pv),0)::bigint pv, coalesce(sum(ev),0)::bigint ev, count(*)::bigint se,
                     count(*) FILTER (WHERE pv <= 1)::bigint bo, coalesce(sum(dur),0)::bigint du,
-                    (SELECT count(DISTINCT visitor_hash) FROM telemetry.analytics_events WHERE ${w})::bigint vi
+                    -- GROUP BY (hash aggregate) instead of count(DISTINCT), which sorts and spills to disk on large days
+                    (SELECT count(*) FROM (SELECT visitor_hash FROM telemetry.analytics_events WHERE ${w} GROUP BY visitor_hash) v)::bigint vi
              FROM s`,
             p.values,
           )

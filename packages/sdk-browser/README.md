@@ -44,7 +44,7 @@ Monitor.setUser(user.id);   // opaque id only — never an e-mail or name
 
 Errors from scripts on other origins appear only as "Script error." unless those scripts are served with CORS
 (`crossorigin` attribute + `Access-Control-Allow-Origin`). Frames are marked in-app when they come from the page's
-own origin. Upload source maps to see original file names and lines (planned; until then minified stacks are shown).
+own origin. Upload source maps from CI to see original file names and lines: [guide](../../docs/guides/source-maps.md).
 
 ## Options
 | Option | Default | |

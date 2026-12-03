@@ -1,0 +1,19 @@
+{
+  "name": "@arshii/moooni-cli",
+  "version": "0.1.0",
+  "description": "Moooni command line: upload source maps from CI.",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "moooni-cli": "./src/cli.ts" },
+  "exports": { ".": "./src/sourcemaps.ts" },
+  "files": ["dist", "README.md"],
+  "engines": { "node": ">=20" },
+  "publishConfig": {
+    "bin": { "moooni-cli": "./dist/cli.js" },
+    "exports": { ".": "./dist/sourcemaps.js" }
+  },
+  "scripts": {
+    "build": "tsup src/cli.ts src/sourcemaps.ts --format esm --target node20 --clean",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

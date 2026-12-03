@@ -24,6 +24,7 @@
   },
   "devDependencies": {
     "@arshii/monitor-node": "workspace:*",
+    "@arshii/moooni-cli": "workspace:*",
     "@eslint/js": "^10.0.1",
     "@moooni/api": "workspace:*",
     "@moooni/database": "workspace:*",
@@ -37,6 +38,7 @@
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
     "dependency-cruiser": "^18.9.0",
+    "esbuild": "0.28.2",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
     "happy-dom": "^21.0.4",

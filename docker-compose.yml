@@ -36,11 +36,16 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       RETENTION_LOGS_DAYS: ${RETENTION_LOGS_DAYS:-14}
+      RETENTION_ERRORS_DAYS: ${RETENTION_ERRORS_DAYS:-30}
+      ARTIFACTS_DIR: /data/artifacts
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    volumes:
+      - moooni-data:/data # uploaded source maps
     ports:
       - '${MOOONI_PORT:-3000}:3000'
     stop_grace_period: 30s
 
 volumes:
   postgres-data:
+  moooni-data:

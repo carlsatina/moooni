@@ -15,3 +15,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0008 | Run backend TypeScript natively on Node | Accepted |
 | 0009 | Analytics storage: raw events + daily rollups, read as a hybrid | Accepted |
 | 0010 | Error issues: grouping, storage and workflow | Accepted |
+| 0011 | Source maps: upload-only artifacts, symbolicated in the worker before grouping | Accepted |

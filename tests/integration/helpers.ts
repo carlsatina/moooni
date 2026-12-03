@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createLogger, loadConfig, type Config } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
@@ -10,8 +13,9 @@ import {
   PgPlatformMetricsStore,
   PgRetentionManager,
   createPgPool,
+  FsArtifactStore,
 } from '@moooni/telemetry-storage';
-import { ErrorProcessor, SUPPORTED_EVENT_TYPES, TelemetryWorker } from '@moooni/worker';
+import { ErrorProcessor, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaSourceMapLookup } from '@moooni/worker';
 import { createIngestion } from '@moooni/ingestion';
 import { buildApp, type App, type Services } from '@moooni/api';
 
@@ -30,6 +34,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     DATABASE_URL: process.env.TEST_DATABASE_URL!,
     MOOONI_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     INGEST_KEY_CACHE_TTL_MS: '0',
+    ARTIFACTS_DIR: mkdtempSync(join(tmpdir(), 'moooni-artifacts-')),
     LOG_LEVEL: 'silent',
     ...overrides,
   });
@@ -45,6 +50,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     logs: new PgLogStore(pool),
     analytics: new PgAnalyticsStore(pool),
     issues: new PgIssueStore(pool),
+    artifacts: new FsArtifactStore(config.artifacts.dir),
     platformMetrics: new PgPlatformMetricsStore(pool),
     queue,
   };
@@ -56,7 +62,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     queue,
     logs: s.logs,
     analytics: s.analytics,
-    errors: new ErrorProcessor(s.issues, logger),
+    errors: new ErrorProcessor(s.issues, logger, new SourceMapSymbolicator(prismaSourceMapLookup(prisma), s.artifacts)),
     metrics,
     logger,
     ...config.worker,

@@ -136,6 +136,7 @@ export async function projectRoutes(app: App, s: Services): Promise<void> {
       const { project } = await projectAccess(req, s, req.params.projectId, 'project:manage');
       await s.prisma.project.delete({ where: { id: project.id } });
       await new PgTelemetryPurge(s.pool).project(project.organizationId, project.id);
+      await s.artifacts.deletePrefix(`${project.organizationId}/${project.id}`);
       await audit(s.prisma, req, {
         organizationId: project.organizationId,
         action: 'project.deleted',

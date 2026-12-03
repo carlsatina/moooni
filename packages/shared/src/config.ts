@@ -27,6 +27,7 @@ export interface Config {
   };
   retention: { logsDays: number; analyticsDays: number; analyticsRollupDays: number; errorsDays: number; platformMetricsDays: number };
   analytics: { geoipDbPath: string | undefined };
+  artifacts: { dir: string; maxSourceMapBytes: number };
   trustProxy: boolean;
 }
 
@@ -98,5 +99,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     trustProxy: bool(env, 'TRUST_PROXY', false),
     analytics: { geoipDbPath: env.GEOIP_DB_PATH || undefined },
+    artifacts: {
+      dir: env.ARTIFACTS_DIR || './data/artifacts',
+      maxSourceMapBytes: int(env, 'SOURCEMAP_MAX_BYTES', 50 * 1024 * 1024),
+    },
   };
 }

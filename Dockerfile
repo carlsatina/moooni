@@ -52,6 +52,8 @@ COPY --chown=node:node apps/ingestion/src apps/ingestion/src
 COPY --chown=node:node apps/worker/src apps/worker/src
 COPY --from=prod-deps --chown=node:node /app/packages/database/src/generated packages/database/src/generated
 COPY --from=web --chown=node:node /app/apps/web/dist apps/web/dist
+# Persistent data (source maps); mount a volume at /data.
+RUN mkdir -p /data && chown node:node /data
 USER node
 EXPOSE 3000 3001
 HEALTHCHECK --interval=15s --timeout=3s --start-period=40s --retries=3 \

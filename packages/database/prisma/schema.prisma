@@ -109,6 +109,7 @@ model Project {
   apiKeys        ApiKey[]
   goals          Goal[]
   savedQueries   SavedQuery[]
+  sourceMaps     SourceMapArtifact[]
 
   @@unique([organizationId, slug])
   @@map("projects")
@@ -224,4 +225,21 @@ model SavedQuery {
 
   @@index([projectId, kind])
   @@map("saved_queries")
+}
+
+/// An uploaded source map for one release; `name` is the minified file it belongs to (`~/assets/app.js` or a full URL).
+model SourceMapArtifact {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  release        String
+  name           String
+  size           Int
+  sha256         String
+  storageKey     String   @map("storage_key")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, release, name])
+  @@map("source_map_artifacts")
 }

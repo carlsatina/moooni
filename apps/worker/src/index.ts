@@ -7,12 +7,14 @@ import {
   PgLogStore,
   PgPlatformMetricsStore,
   PgRetentionManager,
+  FsArtifactStore,
   type Pool,
 } from '@moooni/telemetry-storage';
 import type { PrismaClient } from '@moooni/database';
 import { TelemetryWorker } from './telemetry-worker.ts';
 import { Maintenance } from './maintenance.ts';
 import { ErrorProcessor } from './errors/processor.ts';
+import { SourceMapSymbolicator, prismaSourceMapLookup } from './errors/sourcemaps.ts';
 
 export { TelemetryWorker, SUPPORTED_EVENT_TYPES } from './telemetry-worker.ts';
 export { Maintenance } from './maintenance.ts';
@@ -41,7 +43,11 @@ export async function startWorker(
     queue: new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents }),
     logs: new PgLogStore(pool),
     analytics,
-    errors: new ErrorProcessor(new PgIssueStore(pool), logger),
+    errors: new ErrorProcessor(
+      new PgIssueStore(pool),
+      logger,
+      new SourceMapSymbolicator(prismaSourceMapLookup(prisma), new FsArtifactStore(config.artifacts.dir)),
+    ),
     metrics,
     logger,
     ...config.worker,
@@ -57,3 +63,4 @@ export async function startWorker(
   };
 }
 export { ErrorProcessor, noSymbolication, type Symbolicator } from './errors/processor.ts';
+export { SourceMapSymbolicator, prismaSourceMapLookup, type SourceMapLookup } from './errors/sourcemaps.ts';

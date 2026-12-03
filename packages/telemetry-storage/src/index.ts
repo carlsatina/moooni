@@ -26,3 +26,4 @@ export { PgAnalyticsStore } from './pg/analytics-store.ts';
 export { PgTelemetryPurge } from './pg/purge.ts';
 export * from './issue-types.ts';
 export { PgIssueStore } from './pg/issue-store.ts';
+export * from './artifacts.ts';

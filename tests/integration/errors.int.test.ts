@@ -47,16 +47,18 @@ const send = async (events: unknown[]) => {
 const issues = async (qs = '') => (await call(ctx, s, 'GET', `/api/v1/projects/${project}/issues${qs}`)).json();
 
 describe('error monitoring', () => {
-  it('groups 1 000 occurrences of the same error into one issue, across releases and line numbers', async () => {
-    const batch = Array.from({ length: 1000 }, (_, i) =>
-      errorEvent({ release: i < 500 ? '1.0.0' : '1.1.0' }, { exceptions: [{ type: 'CardDeclinedError', value: `card ${i} declined`, stacktrace: { frames: frames('chargeCard', 10 + (i % 7)) } }], user_id: `u${i % 10}` }),
+  it('groups 10 000 occurrences of the same error into one issue, across releases and line numbers', async () => {
+    const N = 10_000;
+    const fast = (await createKey(ctx, s, { type: 'SERVER_INGEST', projectId: project, rateLimitPerSec: 50_000 })).token;
+    const all = Array.from({ length: N }, (_, i) =>
+      errorEvent({ release: i < N / 2 ? '1.0.0' : '1.1.0' }, { exceptions: [{ type: 'CardDeclinedError', value: `card ${i} declined`, stacktrace: { frames: frames('chargeCard', 10 + (i % 7)) } }], user_id: `u${i % 10}` }),
     );
-    await send(batch);
+    for (let i = 0; i < N; i += 1000) expect((await ingest(ctx, fast, all.slice(i, i + 1000), { path: 'errors' })).statusCode).toBe(202);
     await drain(ctx);
     const list = await issues();
     expect(list.data).toHaveLength(1);
-    expect(list.data[0]).toMatchObject({ timesSeen: 1000, status: 'unresolved', firstRelease: '1.0.0', lastRelease: '1.1.0', grouping: 'stacktrace', environments: ['production'] });
-    expect(list.data[0].hourly.reduce((a: number, b: number) => a + b, 0)).toBe(1000);
+    expect(list.data[0]).toMatchObject({ timesSeen: N, status: 'unresolved', firstRelease: '1.0.0', lastRelease: '1.1.0', grouping: 'stacktrace', environments: ['production'] });
+    expect(list.data[0].hourly.reduce((a: number, b: number) => a + b, 0)).toBe(N);
     const detail = (await call(ctx, s, 'GET', `/api/v1/issues/${list.data[0].id}`)).json();
     expect(detail.stats.users).toBe(10);
     expect(detail.stats.releases.map((r: { release: string }) => r.release).sort()).toEqual(['1.0.0', '1.1.0']);
@@ -69,7 +71,8 @@ describe('error monitoring', () => {
     await send([errorEvent({}, { exceptions: [{ type: 'TimeoutError', value: 'gateway timeout', stacktrace: { frames: frames('callGateway') } }] })]);
     await drain(ctx);
     const list = await issues('?sort=events');
-    expect(list.data.map((i: { exceptionType: string; timesSeen: number }) => [i.exceptionType, i.timesSeen])).toEqual([['CardDeclinedError', 1], ['TimeoutError', 1]]);
+    // Both have one event: compare without depending on the tie order.
+    expect(list.data.map((i: { exceptionType: string; timesSeen: number }) => [i.exceptionType, i.timesSeen]).sort()).toEqual([['CardDeclinedError', 1], ['TimeoutError', 1]]);
   });
 
   it('scrubs secrets from attributes, URLs, breadcrumbs and messages', async () => {

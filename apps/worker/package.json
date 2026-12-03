@@ -12,11 +12,11 @@
     "dev": "node --watch --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
+    "@jridgewell/trace-mapping": "^0.3.31",
+    "@moooni/database": "workspace:*",
+    "@moooni/queue": "workspace:*",
     "@moooni/shared": "workspace:*",
     "@moooni/telemetry-schema": "workspace:*",
-    "@moooni/queue": "workspace:*",
-    "@moooni/telemetry-storage": "workspace:*",
-    "@moooni/database": "workspace:*"
-  },
-  "devDependencies": {}
+    "@moooni/telemetry-storage": "workspace:*"
+  }
 }
