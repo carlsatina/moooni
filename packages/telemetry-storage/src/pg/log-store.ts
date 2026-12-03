@@ -4,6 +4,44 @@ import type { NormalizedEvent } from '@moooni/telemetry-schema';
 import type { HistogramBucket, LogQuery, LogRecord, LogStore, Page, TailQuery, TenantScope } from '../types.ts';
 
 const MAX_LIMIT = 500;
+/** log_volume slot size. */
+const SLOT_MS = 300_000;
+const SLOT_SQL = (col: string) => `to_timestamp(floor(extract(epoch FROM ${col}) / 300) * 300)`;
+type VolumeFilter = Pick<LogQuery, 'organizationId' | 'projectId' | 'minSeverity' | 'severities' | 'services' | 'environment'>;
+
+/** True when only filters log_volume can answer are set. */
+function volumeOnly(q: Omit<LogQuery, 'cursor' | 'limit'>): boolean {
+  return !q.search?.trim() && !q.applicationId && !q.hostId && !q.containerId && !q.traceId && !q.requestId &&
+    !(q.attributes && Object.keys(q.attributes).length);
+}
+
+/**
+ * Splits [from, to) into whole 5-minute slots (read from log_volume) and the partial edges (read raw), so results
+ * stay exact. Returns null for the rollup part when the range holds no whole slot.
+ */
+function splitSlots(from: Date, to: Date): { slots: [Date, Date] | null; edges: [Date, Date][] } {
+  const a = Math.ceil(from.getTime() / SLOT_MS) * SLOT_MS;
+  const b = Math.floor(to.getTime() / SLOT_MS) * SLOT_MS;
+  if (a >= b) return { slots: null, edges: [[from, to]] };
+  const edges: [Date, Date][] = [];
+  if (from.getTime() < a) edges.push([from, new Date(a)]);
+  if (b < to.getTime()) edges.push([new Date(b), to]);
+  return { slots: [new Date(a), new Date(b)], edges };
+}
+
+function volumeWhere(q: Partial<VolumeFilter> & { organizationId: string }, from: Date, to: Date, params: unknown[]): string {
+  const p = (v: unknown) => {
+    params.push(v);
+    return `$${params.length}`;
+  };
+  const c = [`organization_id = ${p(q.organizationId)}`, `slot >= ${p(from)}`, `slot < ${p(to)}`];
+  if (q.projectId) c.push(`project_id = ${p(q.projectId)}`);
+  if (q.minSeverity) c.push(`severity >= ${p(q.minSeverity)}`);
+  if (q.severities?.length) c.push(`severity = ANY(${p(q.severities)}::smallint[])`);
+  if (q.services?.length) c.push(`service = ANY(${p(q.services)}::text[])`);
+  if (q.environment) c.push(`environment = ${p(q.environment)}`);
+  return c.join(' AND ');
+}
 /** How long a full-text search may walk the time index before switching to the GIN index. */
 const SEARCH_WALK_BUDGET_MS = 250;
 /** A lexeme in at least this share of rows is "common": walking the time index finds 100 matches quickly. */
@@ -95,18 +133,27 @@ export class PgLogStore implements LogStore {
       ];
       row.forEach((v, i) => cols[i]!.push(v));
     }
-    const res = await this.#pool.query(
-      `INSERT INTO telemetry.logs (organization_id, project_id, application_id, event_id, ts, received_at, severity,
+    const res = await this.#pool.query<{ n: number }>(
+      `WITH ins AS (
+       INSERT INTO telemetry.logs (organization_id, project_id, application_id, event_id, ts, received_at, severity,
          service, environment, release, host_id, container_id, session_id, request_id, trace_id, span_id, message, attributes)
        SELECT a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18::jsonb
        FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::timestamptz[], $6::timestamptz[], $7::smallint[],
          $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[], $15::text[], $16::text[],
          $17::text[], $18::text[])
          AS t(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18)
-       ON CONFLICT DO NOTHING`,
+       ON CONFLICT DO NOTHING
+       RETURNING organization_id, project_id, ts, severity, service, environment),
+       vol AS (
+       INSERT INTO telemetry.log_volume (organization_id, project_id, slot, service, environment, severity, n)
+       SELECT organization_id, project_id, ${SLOT_SQL('ts')}, coalesce(service, ''), coalesce(environment, ''), severity, count(*)
+       FROM ins GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 2, 3, 4, 5, 6
+       ON CONFLICT (project_id, slot, service, environment, severity) DO UPDATE SET n = log_volume.n + excluded.n)
+       SELECT count(*)::int AS n FROM ins`,
       cols,
     );
-    return res.rowCount ?? 0;
+    // Only rows actually inserted (not duplicates) are counted in log_volume, so the rollup stays exact on retries.
+    return res.rows[0]?.n ?? 0;
   }
 
   async query(q: LogQuery): Promise<Page<LogRecord>> {
@@ -199,41 +246,69 @@ export class PgLogStore implements LogStore {
     const span = Math.max(1, (q.to.getTime() - q.from.getTime()) / 1000);
     const nice = [1, 5, 10, 30, 60, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400];
     const bucketSeconds = nice.find((s) => span / s <= Math.max(buckets, 1)) ?? 86400;
-    const params: unknown[] = [bucketSeconds];
-    const w = where(q, params);
-    const { rows } = await this.#pool.query(
-      `SELECT to_timestamp(floor(extract(epoch FROM ts) / $1) * $1) AS bucket, severity, count(*)::int AS n
-       FROM telemetry.logs WHERE ${w}
-       GROUP BY 1, 2 ORDER BY 1`,
-      params,
-    );
-    const map = new Map<string, HistogramBucket>();
-    for (const r of rows) {
-      const ts = (r.bucket as Date).toISOString();
-      let b = map.get(ts);
-      if (!b) map.set(ts, (b = { ts, counts: {} }));
-      b.counts[r.severity as number] = r.n as number;
+    const bucketExpr = (col: string) => `to_timestamp(floor(extract(epoch FROM ${col}) / ${bucketSeconds}) * ${bucketSeconds})`;
+    const parts: Promise<{ rows: { bucket: Date; severity: number; n: string | number }[] }>[] = [];
+    const raw = (from: Date, to: Date) => {
+      const params: unknown[] = [];
+      const w = where({ ...q, from, to }, params);
+      parts.push(this.#pool.query(`SELECT ${bucketExpr('ts')} AS bucket, severity, count(*) AS n FROM telemetry.logs WHERE ${w} GROUP BY 1, 2`, params));
+    };
+    // Rollup slots are 5 minutes: usable when buckets are whole multiples of a slot.
+    const split = volumeOnly(q) && bucketSeconds % 300 === 0 ? splitSlots(q.from, q.to) : { slots: null, edges: [[q.from, q.to]] as [Date, Date][] };
+    if (split.slots) {
+      const params: unknown[] = [];
+      const w = volumeWhere(q, split.slots[0], split.slots[1], params);
+      parts.push(this.#pool.query(`SELECT ${bucketExpr('slot')} AS bucket, severity, sum(n) AS n FROM telemetry.log_volume WHERE ${w} GROUP BY 1, 2`, params));
     }
-    return { bucketSeconds, buckets: [...map.values()] };
+    for (const [from, to] of split.edges) raw(from, to);
+    const map = new Map<string, HistogramBucket>();
+    for (const { rows } of await Promise.all(parts))
+      for (const r of rows) {
+        const ts = r.bucket.toISOString();
+        let bk = map.get(ts);
+        if (!bk) map.set(ts, (bk = { ts, counts: {} }));
+        bk.counts[r.severity] = (bk.counts[r.severity] ?? 0) + Number(r.n);
+      }
+    return { bucketSeconds, buckets: [...map.values()].sort((x, y) => x.ts.localeCompare(y.ts)) };
   }
 
   async services(scope: TenantScope, from: Date, to: Date): Promise<string[]> {
-    const { rows } = await this.#pool.query(
-      `SELECT DISTINCT service FROM telemetry.logs
-       WHERE organization_id = $1 AND project_id = $2 AND ts >= $3 AND ts < $4 AND service IS NOT NULL
-       ORDER BY service LIMIT 200`,
-      [scope.organizationId, scope.projectId, from, to],
-    );
+    const { slots, edges } = splitSlots(from, to);
+    const sqls: string[] = [];
+    const params: unknown[] = [scope.organizationId, scope.projectId];
+    const p = (v: unknown) => {
+      params.push(v);
+      return `$${params.length}`;
+    };
+    if (slots) sqls.push(`SELECT service FROM telemetry.log_volume WHERE organization_id = $1 AND project_id = $2 AND slot >= ${p(slots[0])} AND slot < ${p(slots[1])} AND service <> ''`);
+    for (const [f, t] of edges)
+      sqls.push(`SELECT service FROM telemetry.logs WHERE organization_id = $1 AND project_id = $2 AND ts >= ${p(f)} AND ts < ${p(t)} AND service IS NOT NULL`);
+    const { rows } = await this.#pool.query(`SELECT DISTINCT service FROM (${sqls.join(' UNION ')}) s ORDER BY service LIMIT 200`, params);
     return rows.map((r) => r.service as string);
   }
 
   async severityCounts(organizationId: string, projectId: string | null, from: Date, to: Date) {
-    const { rows } = await this.#pool.query(
-      `SELECT severity, count(*)::bigint AS n FROM telemetry.logs
-       WHERE organization_id = $1 AND ($2::uuid IS NULL OR project_id = $2) AND ts >= $3 AND ts < $4
-       GROUP BY severity`,
-      [organizationId, projectId, from, to],
-    );
-    return Object.fromEntries(rows.map((r) => [r.severity as number, Number(r.n)]));
+    const { slots, edges } = splitSlots(from, to);
+    const out: Record<number, number> = {};
+    const add = (rows: { severity: number; n: string }[]) => rows.forEach((r) => (out[r.severity] = (out[r.severity] ?? 0) + Number(r.n)));
+    const jobs: Promise<void>[] = [];
+    if (slots) {
+      const params: unknown[] = [];
+      const w = volumeWhere({ organizationId, ...(projectId ? { projectId } : {}) }, slots[0], slots[1], params);
+      jobs.push(this.#pool.query(`SELECT severity, sum(n)::bigint AS n FROM telemetry.log_volume WHERE ${w} GROUP BY severity`, params).then((r) => add(r.rows)));
+    }
+    for (const [f, t] of edges)
+      jobs.push(
+        this.#pool
+          .query(
+            `SELECT severity, count(*)::bigint AS n FROM telemetry.logs
+             WHERE organization_id = $1 AND ($2::uuid IS NULL OR project_id = $2) AND ts >= $3 AND ts < $4 GROUP BY severity`,
+            [organizationId, projectId, f, t],
+          )
+          .then((r) => add(r.rows)),
+      );
+    await Promise.all(jobs);
+    return out;
   }
+
 }

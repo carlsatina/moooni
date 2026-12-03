@@ -156,3 +156,52 @@ describe('full-text search plans', () => {
     expect(rare2.nextCursor).toBeNull();
   });
 });
+
+describe('log volume rollup', () => {
+  it('serves exact histograms, services and severity counts from 5-minute slots plus raw edges', async () => {
+    const now = Date.now();
+    const sev = ['DEBUG', 'INFO', 'WARN', 'ERROR'];
+    // 900 logs over the last 15 hours, every 60 s: services a/b/c, severities cycling.
+    const events = Array.from({ length: 900 }, (_, i) => ({
+      event_type: 'LOG',
+      event_id: randomUUID(),
+      timestamp: new Date(now - (i + 1) * 60_000 + 7_000).toISOString(),
+      severity: sev[i % 4],
+      service: ['a', 'b', 'c'][i % 3],
+      data: { message: `m${i}` },
+    }));
+    const fast = (await createKey(ctx, s, { type: 'SERVER_INGEST', projectId: project, rateLimitPerSec: 10_000 })).token;
+    expect((await ingest(ctx, fast, events)).statusCode).toBe(202);
+    expect((await ingest(ctx, fast, events.slice(0, 100))).statusCode).toBe(202); // retried duplicates: not counted
+    await drain(ctx);
+    const { rows } = await ctx.s.pool.query('SELECT sum(n)::int n FROM telemetry.log_volume');
+    expect(rows[0].n).toBe(900);
+
+    const from = new Date(now - 24 * 3_600_000 + 123_456).toISOString(); // edges not on slot boundaries
+    const to = new Date(now).toISOString();
+    const hist = async (extra = '') =>
+      (await call(ctx, s, 'GET', `/api/v1/projects/${project}/logs/histogram?from=${from}&to=${to}&buckets=60${extra}`)).json();
+    const total = (h: { data: { counts: Record<string, number> }[] }) => h.data.reduce((a, b) => a + Object.values(b.counts).reduce((x, y) => x + y, 0), 0);
+
+    const all = await hist();
+    expect(all.bucketSeconds).toBe(1800);
+    expect(total(all)).toBe(900);
+    // Every bucket matches a recount of the events sent (rollup slots + raw edges are exact).
+    for (const b of all.data) {
+      const start = Date.parse(b.ts);
+      const expected = events.filter((e) => {
+        const t = Date.parse(e.timestamp);
+        return t >= start && t < start + 1_800_000;
+      }).length;
+      expect(Object.values(b.counts as Record<string, number>).reduce((x, y) => x + y, 0)).toBe(expected);
+    }
+    expect(total(await hist('&minSeverity=WARN'))).toBe(450);
+    expect(total(await hist('&service=a&minSeverity=ERROR'))).toBe(75);
+
+    const services = (await call(ctx, s, 'GET', `/api/v1/projects/${project}/logs/services?from=${from}&to=${to}`)).json();
+    expect(services.data).toEqual(['a', 'b', 'c']);
+    const overview = (await call(ctx, s, 'GET', `/api/v1/organizations/${s.orgId}/overview`)).json();
+    expect(overview.logs24hTotal).toBe(900);
+    expect(overview.logs24h).toMatchObject({ DEBUG: 225, INFO: 225, WARN: 225, ERROR: 225 });
+  });
+});

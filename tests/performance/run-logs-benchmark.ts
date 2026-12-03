@@ -94,7 +94,17 @@ for (let c = chunks - 1; c >= 0; c--) {
   if (c % CHUNKS_PER_DAY === 0) log(`generated day -${c / CHUNKS_PER_DAY}`);
 }
 const genSec = (performance.now() - genStart) / 1000;
+// The worker maintains log_volume on every insert; bulk SQL generation bypasses it, so build it like the 0004 backfill.
+const volStart = performance.now();
+await setupPool.query(
+  `INSERT INTO telemetry.log_volume
+   SELECT organization_id, project_id, to_timestamp(floor(extract(epoch FROM ts) / 300) * 300), coalesce(service, ''),
+          coalesce(environment, ''), severity, count(*)
+   FROM telemetry.logs GROUP BY 1, 2, 3, 4, 5, 6`,
+);
+log(`log_volume built in ${((performance.now() - volStart) / 1000).toFixed(0)} s`);
 await setupPool.query('ANALYZE telemetry.logs');
+await setupPool.query('ANALYZE telemetry.log_volume');
 const { rows: [{ n: rawCount }] } = await pool.query(`SELECT count(*)::bigint n FROM telemetry.logs`);
 const { rows: [{ size, bytes }] } = await pool.query(`SELECT pg_size_pretty(pg_database_size(current_database())) size, pg_database_size(current_database())::bigint bytes`);
 log(`generated ${rawCount} logs in ${genSec.toFixed(0)} s; database ${size}`);

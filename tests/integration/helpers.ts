@@ -80,7 +80,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
         `TRUNCATE public.users, public.organizations, public.sessions, public.audit_logs, public.system_settings CASCADE`,
       );
       await pool.query(
-        'TRUNCATE telemetry.logs, telemetry.error_events, telemetry.issues CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
+        'TRUNCATE telemetry.logs, telemetry.log_volume, telemetry.error_events, telemetry.issues CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
       );
     },
     async close() {

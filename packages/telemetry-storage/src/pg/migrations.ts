@@ -173,4 +173,27 @@ CREATE TABLE telemetry.issue_activity (
 CREATE INDEX issue_activity_issue_idx ON telemetry.issue_activity (issue_id, ts);
 `,
   },
+  {
+    name: '0004_log_volume',
+    sql: `
+-- Log counts per 5-minute slot, service, environment and severity: serves the histogram, services list and
+-- severity counts over long ranges without scanning raw logs. Maintained in the same statement as each log insert.
+CREATE TABLE telemetry.log_volume (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  slot            timestamptz NOT NULL,
+  service         text        NOT NULL,
+  environment     text        NOT NULL,
+  severity        smallint    NOT NULL,
+  n               bigint      NOT NULL,
+  PRIMARY KEY (project_id, slot, service, environment, severity)
+);
+CREATE INDEX log_volume_org_slot_idx ON telemetry.log_volume (organization_id, slot);
+
+INSERT INTO telemetry.log_volume
+SELECT organization_id, project_id, to_timestamp(floor(extract(epoch FROM ts) / 300) * 300), coalesce(service, ''),
+       coalesce(environment, ''), severity, count(*)
+FROM telemetry.logs GROUP BY 1, 2, 3, 4, 5, 6;
+`,
+  },
 ];

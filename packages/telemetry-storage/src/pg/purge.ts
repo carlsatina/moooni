@@ -1,7 +1,7 @@
 import type pg from 'pg';
 
 /** Every tenant-scoped telemetry table. Add new tables here so deletions never leave data behind. */
-const TABLES = ['logs', 'analytics_events', 'analytics_daily', 'error_events', 'issues'] as const;
+const TABLES = ['logs', 'log_volume', 'analytics_events', 'analytics_daily', 'error_events', 'issues'] as const;
 
 /** Removes all telemetry of a deleted project or organization. */
 export class PgTelemetryPurge {

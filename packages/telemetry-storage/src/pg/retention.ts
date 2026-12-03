@@ -75,6 +75,7 @@ export class PgRetentionManager implements RetentionManager {
       this.#opts.platformMetricsDays,
     ]);
     // Issues with no occurrence left within retention disappear with their last events.
+    await this.#pool.query(`DELETE FROM telemetry.log_volume WHERE slot < now() - ($1::int * interval '1 day')`, [this.#opts.logsDays]);
     await this.#pool.query(`DELETE FROM telemetry.issues WHERE last_seen < now() - ($1::int * interval '1 day')`, [this.#opts.errorsDays]);
     await this.#pool.query(`DELETE FROM telemetry.analytics_daily WHERE day < (now() - ($1::int * interval '1 day'))::date`, [
       this.#opts.analyticsRollupDays,
