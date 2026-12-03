@@ -1,0 +1,34 @@
+# /etc/systemd/system/moooni-agent.service
+# Configuration: /etc/moooni-agent/agent.env (MOOONI_URL, MOOONI_API_KEY, …; mode 0600).
+[Unit]
+Description=Moooni monitoring agent
+Documentation=https://github.com/arshii/moooni/tree/main/agents/infrastructure-go
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/moooni-agent
+EnvironmentFile=/etc/moooni-agent/agent.env
+DynamicUser=yes
+# Read container metrics without root: the socket's group (use a socket proxy for tighter control).
+SupplementaryGroups=docker
+StateDirectory=moooni-agent
+Restart=always
+RestartSec=5
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=64M
+CPUQuota=20%
+
+[Install]
+WantedBy=multi-user.target
