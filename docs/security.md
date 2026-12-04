@@ -9,6 +9,18 @@ Status: Phase 7 hardening pass. Everything below is implemented and covered by t
 | Session | random 48-char token in an `HttpOnly`, `SameSite=Lax`, `Secure` (production) cookie; only its SHA-256 is stored | user |
 | CSRF token | per session, required in `X-CSRF-Token` on every cookie-authenticated POST/PUT/PATCH/DELETE | session |
 | API keys | random 40-char base62 secret + type prefix; only its SHA-256 is stored, shown once | see below |
+| TOTP secret (two-factor sign-in, ADR 0029) | AES-256-GCM with `MOOONI_ENCRYPTION_KEY`; each 30 s code accepted once | user |
+| Recovery codes | 10 per user, SHA-256 only, single use | user |
+| SSO identity (ADR 0028) | provider issuer + subject; no provider tokens are kept | user |
+
+**Two-factor sign-in:** after the password, a single-use challenge (5 minutes, 5 attempts) asks for a code; limited to
+30 code attempts / 5 min per IP and 10 / 5 min per account. Turning it on signs out other sessions; a super
+administrator can reset it (audit-logged).
+
+**Single sign-on (OIDC):** authorization code flow with PKCE; the state is stored server-side, used once and bound to
+the browser by a cookie scoped to the callback path; redirects after sign-in stay on the site. Existing accounts are
+linked only by a verified e-mail address. `PASSWORD_LOGIN=false` limits password sign-in to super administrators
+(break-glass).
 
 API key types are separate so that a leak has a bounded impact:
 - `BROWSER_INGEST` — public by nature; write-only, optional `Origin` allow-list, can be passed as a query parameter (sendBeacon).
@@ -21,7 +33,7 @@ with a grace period. Revocation reaches ingestion within `INGEST_KEY_CACHE_TTL_M
 
 ## Authorization
 Every API route requires a caller (session or management key) unless it is explicitly marked public: setup status, setup,
-login and logout. The check and CSRF run before the request body is read, so a handler that forgets its own check is
+login, logout, the sign-in methods and SSO redirects, the two-factor code step, and branding (name, colors, images). The check and CSRF run before the request body is read, so a handler that forgets its own check is
 still protected (default deny).
 
 One permission matrix (`packages/shared/src/rbac.ts`), enforced server-side on every route:
@@ -36,6 +48,11 @@ One permission matrix (`packages/shared/src/rbac.ts`), enforced server-side on e
 
 `SUPER_ADMIN` is a user flag (platform operator): sees all organizations and the System health page.
 Users cannot grant a role above their own; an organization always keeps at least one owner.
+
+**Project-scoped access (ADR 0030):** developers, operators and viewers can be limited to selected projects. One
+check (`orgScope` / `projectAccess`) applies it; projects outside the scope answer 404 like missing ones, and
+organization-wide lists (projects, keys, incidents, silences, overview, usage, traces) and in-app notifications are
+filtered.
 
 ## Tenant isolation
 - Every tenant-scoped row has `organization_id`; telemetry queries always filter on organization **and** project.
@@ -53,6 +70,13 @@ Users cannot grant a role above their own; an organization always keeps at least
 - Changing a password signs out all other sessions.
 - Every configuration change is written to the audit log (actor, IP, request id).
 - Secrets stored for integrations use AES-256-GCM with `MOOONI_ENCRYPTION_KEY` (`SecretBox`; used from Phase 5).
+- Outgoing requests to user-supplied URLs (uptime checks, webhook channels) refuse private, loopback and link-local
+  addresses after DNS resolution, unless allowed in `UPTIME_ALLOW_CIDRS` (SSRF protection). The billing hook URL is
+  set by the operator and is exempt.
+- Branding images (ADR 0031): PNG, JPEG, WebP, ICO or SVG up to 512 KiB, checked against the file signature, served
+  with `Content-Security-Policy: default-src 'none'; sandbox` so an SVG cannot run scripts.
+- CSV exports prefix cells that a spreadsheet would evaluate as formulas (CSV injection).
+- Outgoing webhooks and the billing hook are signed: `X-Moooni-Signature: t=<unix>,v1=<HMAC-SHA256 of "<t>.<body>">`.
 
 ## Errors and logs
 - Server logs never contain request headers or bodies: requests are logged as method, URL, address and request id, and
@@ -101,7 +125,8 @@ Users cannot grant a role above their own; an organization always keeps at least
 - Generate `MOOONI_ENCRYPTION_KEY` with `openssl rand -base64 32` and back it up: without it, encrypted settings cannot be read.
 
 ## Known gaps (planned)
-- MFA (TOTP) and OIDC SSO — Phase 8.
+- `MOOONI_ENCRYPTION_KEY` cannot be rotated (re-encryption of stored secrets is not implemented).
+- No WebAuthn / passkeys, no organization-enforced two-factor policy, no SCIM or SSO group mapping, no single logout.
 - Dependency advisories: `pnpm audit --prod` is clean as of 2026-12-04 (nodemailer upgraded to 10.6.3; `effect` pinned to
   ^3.22.6 by a pnpm override until a stable Prisma release ships it). Re-run it before each release.
 - No external dynamic scanner (e.g. OWASP ZAP) is run; the sweep above is the automated check.

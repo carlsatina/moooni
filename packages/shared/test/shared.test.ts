@@ -72,3 +72,11 @@ describe('billing hook config', () => {
     });
   });
 });
+
+describe('SMTP sender', () => {
+  it('is unset by default, so notifications use the branded product name', () => {
+    expect(loadConfig({ DATABASE_URL: 'postgresql://x/y' }).smtp.from).toBeUndefined();
+    expect(loadConfig({ DATABASE_URL: 'postgresql://x/y', SMTP_FROM: '' }).smtp.from).toBeUndefined();
+    expect(loadConfig({ DATABASE_URL: 'postgresql://x/y', SMTP_FROM: 'Ops <ops@acme.test>' }).smtp.from).toBe('Ops <ops@acme.test>');
+  });
+});

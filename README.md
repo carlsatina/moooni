@@ -3,9 +3,12 @@
 Self-hosted, unified monitoring: application errors, web analytics, logs, infrastructure, uptime and alerting
 in **one SDK, one agent, one dashboard**.
 
-> **Status:** Phases 1–2 — organizations, users/roles, projects, API keys, the telemetry ingestion pipeline,
-> structured log storage/search, and privacy-friendly website analytics (browser SDK, dashboard, goals, funnels) are working. See [`docs/PROGRESS.md`](docs/PROGRESS.md) for exactly
-> what is done and what is next, and [`docs/PLAN.md`](docs/PLAN.md) for the full roadmap.
+> **Status:** Phases 1–8 implemented: errors and issues, logs, website analytics, infrastructure agent, uptime,
+> alerting and incidents, performance tracing, the ClickHouse/Redis production profile, and multi-tenant features
+> (quotas, retention, SSO, two-factor sign-in, project access, white-label, usage reports). Open items (benchmarks on
+> dedicated hardware, publishing the npm packages and agent releases) are listed in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+
+**Documentation:** [`docs/README.md`](docs/README.md): deployment, configuration, operations, backups, SDKs, API.
 
 ## Run it
 ```bash
@@ -66,4 +69,4 @@ packages/    telemetry-schema, shared, database (Prisma), queue, telemetry-stora
 docs/        PLAN, PROGRESS, ADRs, protocol, security, guides
 tests/       integration, e2e, performance
 ```
-Architecture: [`docs/PLAN.md`](docs/PLAN.md) · Decisions: [`docs/adr`](docs/adr) · Security: [`docs/security.md`](docs/security.md)
+Documentation: [`docs/README.md`](docs/README.md) · Architecture: [`docs/PLAN.md`](docs/PLAN.md) · Decisions: [`docs/adr`](docs/adr) · Security: [`docs/security.md`](docs/security.md)

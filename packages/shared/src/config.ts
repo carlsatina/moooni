@@ -48,7 +48,8 @@ export interface Config {
     perOrgConcurrency: number;
   };
   /** Outgoing e-mail for notification channels (smtp(s)://user:pass@host:port). */
-  smtp: { url: string | undefined; from: string };
+  /** `from` unset: "<product name from Branding> <noreply@localhost>". */
+  smtp: { url: string | undefined; from: string | undefined };
   /** Optional billing hook (ADR 0032): monthly usage per organization is POSTed here, signed with the secret. */
   billing: { webhookUrl: string; webhookSecret: string } | null;
   trustProxy: boolean;
@@ -189,7 +190,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     trustProxy: bool(env, 'TRUST_PROXY', false),
     traces: { maxNamesPerProject: int(env, 'TRACES_MAX_NAMES_PER_PROJECT', 1000) },
-    smtp: { url: env.SMTP_URL || undefined, from: env.SMTP_FROM || 'Moooni <noreply@localhost>' },
+    smtp: { url: env.SMTP_URL || undefined, from: env.SMTP_FROM || undefined },
     billing: billingConfig(env),
     auth: { passwordLogin: bool(env, 'PASSWORD_LOGIN', true), oidc: oidcConfig(env) },
     analytics: { geoipDbPath: env.GEOIP_DB_PATH || undefined },

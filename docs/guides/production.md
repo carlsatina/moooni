@@ -40,6 +40,8 @@ the first request; port 80 must be reachable from the internet for the HTTP chal
 
 ## Health
 
+Day-to-day operation, alerts worth setting and common situations: [operations runbook](operations.md).
+
 - api `:3000/ready`, ingestion `:3001/ready`, worker `:3002/ready` (database reachable). The image healthcheck picks the
   port from `MOOONI_ROLES`.
 - Queue backlog and dead letters: Settings → System (platform metrics), or
@@ -47,17 +49,15 @@ the first request; port 80 must be reachable from the internet for the HTTP chal
 
 ## Upgrades
 
-`docker compose -f docker-compose.production.yml build api && docker compose -f docker-compose.production.yml up -d`.
+Back up, then `docker compose -f docker-compose.production.yml build api && docker compose -f docker-compose.production.yml up -d`.
 The api container migrates first; ingestion and workers start once it is healthy. Ingestion answers 503 while
-stopping, and clients retry.
+stopping, and clients retry. Details and rollback: [upgrading](upgrading.md).
 
 ## Backups
 
-- PostgreSQL: `docker compose exec postgres pg_dump -U moooni -Fc moooni > moooni.dump`
-- ClickHouse: `BACKUP DATABASE moooni TO Disk('backups', 'moooni.zip')` (configure a backup disk), or volume
-  snapshots while ClickHouse is stopped.
-- Redis holds only in-flight events (AOF on the `redis-data` volume); losing it loses at most the unprocessed backlog.
-- Keep `MOOONI_ENCRYPTION_KEY` with the backups: stored channel secrets cannot be decrypted without it.
+PostgreSQL (`pg_dump`), ClickHouse (`BACKUP DATABASE … TO Disk('backups', …)`, the `clickhouse-backups` volume) and
+the encryption key: see [backup and restore](backup-restore.md), including restore and the restore drill. Redis holds
+only in-flight events; losing it loses at most the unprocessed backlog.
 
 ## Disk space
 
@@ -77,5 +77,5 @@ docker compose -f docker-compose.production.yml start redis
 - ClickHouse keeps its own log tables 3–7 days at warning level (`deploy/clickhouse/moooni.xml`); without it they grow by GBs per hour under load.
 - Traefik reads the Docker socket (read-only). For stricter setups put a socket proxy in front of it.
 - Source maps are stored on the shared `artifacts` volume (api writes, workers read): one host only. Multi-host
-  deployments need an S3 artifact store (not implemented yet).
+  deployments use S3 or an S3-compatible store (`ARTIFACTS_DRIVER=s3`, [configuration](configuration.md)).
 - Per-key ingestion quotas are shared by all ingestion replicas (token buckets in Redis, ADR 0021).

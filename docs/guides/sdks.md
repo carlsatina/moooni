@@ -1,0 +1,17 @@
+# Sending data: SDKs and integrations
+
+| Source | Package / endpoint | Key type | Guide |
+|---|---|---|---|
+| Websites (analytics, errors, logs, Web Vitals, traces) | `@moooni/browser` or a script tag | Browser (`mk_pub_…`, allowed origins) | [browser SDK](../../packages/sdk-browser/README.md), [website analytics](website-analytics.md) |
+| Node.js services (errors, logs, request context, traces, runtime metrics) | `@moooni/node` | Server (`mk_srv_…`) | [Node SDK](../../packages/sdk-node/README.md) |
+| Source maps from CI | `@moooni/cli` | Admin API (`mk_adm_…`) | [source maps](source-maps.md), [CLI](../../packages/cli/README.md) |
+| Servers and containers | `moooni-agent` | Agent (`mk_agt_…`) | [agent](agent.md) |
+| Anything with OpenTelemetry (logs, traces) | OTLP/HTTP at `/api/v1/ingest/otlp` | Server | [protocol: OTLP](../protocol/telemetry-v1.md#opentelemetry-otlphttp) |
+| Anything else | `POST /api/v1/ingest/*` JSON | Server | [telemetry protocol](../protocol/telemetry-v1.md) |
+
+Create keys in Settings → API keys, per project. Ingestion keys can only send data; they cannot read anything.
+Browser keys are public by nature: restrict them to your sites' origins and give them a rate limit.
+
+Every SDK batches, compresses, retries with backoff (honouring `Retry-After`) and never throws into your application.
+Send `release` (for example the git commit) so errors are grouped per release, source maps resolve and regressions
+are detected.

@@ -43,7 +43,7 @@ x-moooni-env: &moooni-env
   OIDC_REQUIRE_VERIFIED_EMAIL: ${OIDC_REQUIRE_VERIFIED_EMAIL:-}
   BILLING_WEBHOOK_URL: ${BILLING_WEBHOOK_URL:-}
   BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:-}
-  SMTP_FROM: ${SMTP_FROM:-Moooni <noreply@localhost>}
+  SMTP_FROM: ${SMTP_FROM:-}
   UPTIME_ALLOW_CIDRS: ${UPTIME_ALLOW_CIDRS:-}
   ARTIFACTS_DIR: /data/artifacts
   # Source maps on S3 instead of the shared volume (multi-host deployments): set ARTIFACTS_DRIVER=s3 and the bucket.
@@ -123,6 +123,8 @@ services:
       nofile: { soft: 262144, hard: 262144 }
     volumes:
       - clickhouse-data:/var/lib/clickhouse
+      # BACKUP … TO Disk('backups', …) lands here (docs/guides/backup-restore.md).
+      - clickhouse-backups:/backups
       # Retention and log level for ClickHouse's own log tables (they have none by default).
       - ./deploy/clickhouse/moooni.xml:/etc/clickhouse-server/config.d/moooni.xml:ro
     healthcheck:
@@ -213,6 +215,7 @@ networks:
 volumes:
   postgres-data:
   clickhouse-data:
+  clickhouse-backups:
   redis-data:
   artifacts:
   letsencrypt:

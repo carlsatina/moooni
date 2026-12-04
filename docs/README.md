@@ -1,0 +1,23 @@
+# Moooni documentation
+
+**Run it**
+- [Self-hosting (lightweight profile, Dokploy)](guides/self-hosting.md): one container plus PostgreSQL, for small installations.
+- [Production deployment](guides/production.md): Traefik, ClickHouse, Redis, replicated ingestion and workers.
+- [Production checklist](guides/production-checklist.md): before people depend on it.
+- [Configuration reference](guides/configuration.md): every setting.
+- [Operations runbook](guides/operations.md): health, common situations, account recovery, capacity.
+- [Backup and restore](guides/backup-restore.md), [upgrading](guides/upgrading.md).
+
+**Send data**
+- [SDKs and integrations](guides/sdks.md): browser, Node.js, OpenTelemetry, CLI.
+- [Infrastructure agent](guides/agent.md), [website analytics](guides/website-analytics.md),
+  [source maps](guides/source-maps.md).
+- [Telemetry protocol](protocol/telemetry-v1.md): ingestion endpoints, event format, status codes.
+
+**Build on it**
+- [REST API](guides/api.md) and [`openapi.json`](openapi.json).
+- [Security model](security.md).
+- [Releasing](guides/releasing.md).
+
+**Design**
+- [Plan and architecture](PLAN.md), [decisions (ADRs)](adr/README.md), [progress](PROGRESS.md).

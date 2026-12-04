@@ -5,6 +5,20 @@
   quiet; telemetry retention is unaffected (TTL on the Moooni tables, ADR 0019).
 -->
 <clickhouse>
+    <!-- Backups: BACKUP DATABASE moooni TO Disk('backups', 'moooni-<date>.zip') writes to the clickhouse-backups volume
+         (/backups); copy those files off the host. See docs/guides/backup-restore.md. -->
+    <storage_configuration>
+        <disks>
+            <backups>
+                <type>local</type>
+                <path>/backups/</path>
+            </backups>
+        </disks>
+    </storage_configuration>
+    <backups>
+        <allowed_disk>backups</allowed_disk>
+        <allowed_path>/backups/</allowed_path>
+    </backups>
     <logger>
         <level>warning</level>
     </logger>
