@@ -3,7 +3,7 @@ import { AppError, notFound } from '@moooni/shared';
 import type { PerfQuery } from '@moooni/telemetry-storage';
 import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
-import { orgAccess, projectAccess } from '../plugins/auth.ts';
+import { projectAccess, orgScope } from '../plugins/auth.ts';
 
 const DAY = 86_400_000;
 const FRONTEND_OPS = ['pageload', 'navigation'];
@@ -286,8 +286,12 @@ export async function performanceRoutes(app: App, s: Services): Promise<void> {
       },
     },
     async (req) => {
-      await orgAccess(req, s, req.params.orgId, 'telemetry:read');
-      const t = await s.traces.trace(req.params.orgId, req.params.traceId);
+      const scope = await orgScope(req, s, req.params.orgId, 'telemetry:read');
+      const full = await s.traces.trace(req.params.orgId, req.params.traceId);
+      // A trace can cross projects: members limited to some projects see their segments only.
+      const kept = full.transactions.filter((x) => scope.inScope(x.projectId));
+      const keptIds = new Set(kept.map((x) => x.spanId));
+      const t = { transactions: kept, spans: full.spans.filter((x) => keptIds.has(x.transactionSpanId)) };
       if (!t.transactions.length) throw notFound('Trace');
       const [projects, apps] = await Promise.all([
         s.prisma.project.findMany({ where: { id: { in: [...new Set(t.transactions.map((x) => x.projectId))] } }, select: { id: true, name: true } }),

@@ -106,31 +106,49 @@ export function requireSuperAdmin(req: FastifyRequest): Extract<Principal, { kin
 }
 
 /**
+ * The caller's role in an organization and the projects they are limited to (null = all; ADR 0030).
+ * API keys, super administrators, owners and admins are never limited.
+ */
+async function membershipOf(req: FastifyRequest, s: Services, organizationId: string): Promise<{ role: OrgRole; projects: Set<string> | null } | null> {
+  const p = requirePrincipal(req);
+  if (p.kind === 'apiKey') return p.organizationId === organizationId ? { role: p.role, projects: null } : null;
+  if (p.isSuperAdmin) {
+    const exists = await s.prisma.organization.count({ where: { id: organizationId } });
+    return exists ? { role: 'ORGANIZATION_OWNER', projects: null } : null;
+  }
+  const m = await s.prisma.membership.findUnique({
+    where: { organizationId_userId: { organizationId, userId: p.userId } },
+    select: { role: true, allProjects: true, projects: { select: { projectId: true } } },
+  });
+  if (!m) return null;
+  const limited = !m.allProjects && m.role !== 'ORGANIZATION_OWNER' && m.role !== 'ADMIN';
+  return { role: m.role, projects: limited ? new Set(m.projects.map((x) => x.projectId)) : null };
+}
+
+/**
  * Tenant gate. Returns the caller's effective role in the organization.
  * Non-members get 404 (existence is not leaked); members lacking the permission get 403.
  */
-export async function orgAccess(
-  req: FastifyRequest,
-  s: Services,
-  organizationId: string,
-  perm: Permission,
-): Promise<OrgRole> {
-  const p = requirePrincipal(req);
-  let role: OrgRole | null;
-  if (p.kind === 'apiKey') role = p.organizationId === organizationId ? p.role : null;
-  else if (p.isSuperAdmin) {
-    const exists = await s.prisma.organization.count({ where: { id: organizationId } });
-    role = exists ? 'ORGANIZATION_OWNER' : null;
-  } else {
-    const m = await s.prisma.membership.findUnique({
-      where: { organizationId_userId: { organizationId, userId: p.userId } },
-      select: { role: true },
-    });
-    role = m?.role ?? null;
-  }
-  if (!role) throw notFound('Organization');
-  if (!roleHas(role, perm)) throw forbidden();
-  return role;
+export async function orgAccess(req: FastifyRequest, s: Services, organizationId: string, perm: Permission): Promise<OrgRole> {
+  return (await orgScope(req, s, organizationId, perm)).role;
+}
+
+/**
+ * Like `orgAccess`, plus the projects the caller may see (null = all). Organization-level lists of project data
+ * filter with it; `inScope` checks one project.
+ */
+export async function orgScope(req: FastifyRequest, s: Services, organizationId: string, perm: Permission) {
+  const m = await membershipOf(req, s, organizationId);
+  if (!m) throw notFound('Organization');
+  if (!roleHas(m.role, perm)) throw forbidden();
+  const projects = m.projects;
+  return {
+    role: m.role,
+    projects,
+    inScope: (projectId: string) => projects === null || projects.has(projectId),
+    /** Prisma `where` fragment restricting a project-bound model to the scope. */
+    where: (): { projectId?: { in: string[] } } => (projects === null ? {} : { projectId: { in: [...projects] } }),
+  };
 }
 
 export async function projectAccess(req: FastifyRequest, s: Services, projectId: string, perm: Permission) {
@@ -138,8 +156,10 @@ export async function projectAccess(req: FastifyRequest, s: Services, projectId:
   const project = await s.prisma.project.findUnique({ where: { id: projectId } });
   if (!project) throw notFound('Project');
   try {
-    const role = await orgAccess(req, s, project.organizationId, perm);
-    return { project, role };
+    const scope = await orgScope(req, s, project.organizationId, perm);
+    // Outside the member's projects: indistinguishable from a project that does not exist.
+    if (!scope.inScope(project.id)) throw notFound('Project');
+    return { project, role: scope.role };
   } catch (err) {
     if (err instanceof AppError && err.code === 'NOT_FOUND') throw notFound('Project');
     throw err;

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -55,6 +56,37 @@ async function changeRole(userId: string, role: OrgRole) {
     qc.invalidateQueries({ queryKey: ['members'] });
   }
 }
+// ---- project access (ADR 0030) ----
+const projects = useQuery({
+  queryKey: ['projects', orgId],
+  queryFn: () => unwrap(api.GET('/api/v1/organizations/{orgId}/projects', { params: { path: { orgId } } })),
+});
+const projectName = (id: string) => projects.data.value?.data.find((p) => p.id === id)?.name ?? 'deleted project';
+const unrestrictedRole = (r: string) => r === 'ORGANIZATION_OWNER' || r === 'ADMIN';
+type MemberRow = NonNullable<typeof members.data.value>['data'][number];
+const access = ref<MemberRow | null>(null);
+const accessForm = reactive({ all: true, ids: [] as string[] });
+function editAccess(m: MemberRow) {
+  access.value = m;
+  Object.assign(accessForm, { all: m.projectIds === null, ids: [...(m.projectIds ?? [])] });
+}
+const toggle = (id: string, on: boolean) => {
+  accessForm.ids = on ? [...new Set([...accessForm.ids, id])] : accessForm.ids.filter((x) => x !== id);
+};
+const saveAccess = useMutation({
+  mutationFn: () =>
+    unwrap(
+      api.PATCH('/api/v1/organizations/{orgId}/members/{userId}', {
+        params: { path: { orgId, userId: access.value!.userId } },
+        body: { projectIds: accessForm.all ? null : accessForm.ids },
+      }),
+    ),
+  onSuccess: () => {
+    access.value = null;
+    qc.invalidateQueries({ queryKey: ['members'] });
+  },
+});
+
 const remove = (userId: string) =>
   unwrap(api.DELETE('/api/v1/organizations/{orgId}/members/{userId}', { params: { path: { orgId, userId } } })).then(() =>
     qc.invalidateQueries({ queryKey: ['members'] }),
@@ -93,7 +125,7 @@ const remove = (userId: string) =>
   <ErrorState v-if="members.error.value || error" :error="members.error.value || error" class="mb-3" />
   <div class="overflow-x-auto rounded-xl border bg-card">
     <Table>
-      <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Role</TableHead><TableHead>Joined</TableHead><TableHead class="w-10" /></TableRow></TableHeader>
+      <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Role</TableHead><TableHead>Projects</TableHead><TableHead>Joined</TableHead><TableHead class="w-10" /></TableRow></TableHeader>
       <TableBody>
         <TableRow v-for="m in members.data.value?.data ?? []" :key="m.userId">
           <TableCell class="font-medium">{{ m.name }} <Badge v-if="m.userId === auth.me?.user.id" variant="outline" class="ml-1">you</Badge></TableCell>
@@ -105,6 +137,12 @@ const remove = (userId: string) =>
             </Select>
             <Badge v-else variant="secondary">{{ label(m.role) }}</Badge>
           </TableCell>
+          <TableCell class="text-sm">
+            <span v-if="m.projectIds === null" class="text-muted-foreground">All projects</span>
+            <span v-else-if="!m.projectIds.length" class="text-destructive">None</span>
+            <span v-else :title="m.projectIds.map(projectName).join(', ')">{{ m.projectIds.length === 1 ? projectName(m.projectIds[0]!) : `${m.projectIds.length} projects` }}</span>
+            <Button v-if="canManage && !unrestrictedRole(m.role)" variant="link" size="sm" class="h-auto px-1" @click="editAccess(m)">Change</Button>
+          </TableCell>
           <TableCell class="text-sm text-muted-foreground">{{ timeAgo(m.createdAt) }}</TableCell>
           <TableCell>
             <ConfirmDialog v-if="canManage" :title="`Remove ${m.name}?`" description="They lose access to this organization immediately." confirm-label="Remove" :action="() => remove(m.userId)">
@@ -115,4 +153,31 @@ const remove = (userId: string) =>
       </TableBody>
     </Table>
   </div>
+
+  <Dialog :open="!!access" @update:open="(v) => !v && (access = null)">
+    <DialogContent class="sm:max-w-md">
+      <DialogHeader>
+        <DialogTitle>Project access for {{ access?.name }}</DialogTitle>
+        <DialogDescription>Their role ({{ access ? label(access.role) : '' }}) applies in the projects they can see. Other projects are hidden from them entirely.</DialogDescription>
+      </DialogHeader>
+      <form class="space-y-4" @submit.prevent="saveAccess.mutate()">
+        <div class="flex items-center gap-2">
+          <Checkbox id="all-projects" v-model="accessForm.all" />
+          <Label for="all-projects">All projects, including future ones</Label>
+        </div>
+        <fieldset v-if="!accessForm.all" class="max-h-64 space-y-2 overflow-y-auto rounded-md border p-3">
+          <legend class="px-1 text-xs text-muted-foreground">Only these projects</legend>
+          <div v-for="p in projects.data.value?.data ?? []" :key="p.id" class="flex items-center gap-2">
+            <Checkbox :id="`p-${p.id}`" :model-value="accessForm.ids.includes(p.id)" @update:model-value="(v) => toggle(p.id, v === true)" />
+            <Label :for="`p-${p.id}`" class="font-normal">{{ p.name }}</Label>
+          </div>
+        </fieldset>
+        <ErrorState v-if="saveAccess.error.value" :error="saveAccess.error.value" />
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="access = null">Cancel</Button>
+          <Button type="submit" :disabled="saveAccess.isPending.value">Save</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
 </template>

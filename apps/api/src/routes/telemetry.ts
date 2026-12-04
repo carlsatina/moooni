@@ -3,7 +3,7 @@ import { AppError } from '@moooni/shared';
 import { SEVERITIES, SEVERITY_LEVEL, severityFromLevel } from '@moooni/telemetry-schema';
 import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, errorResponses } from '../schemas.ts';
-import { orgAccess, projectAccess } from '../plugins/auth.ts';
+import { projectAccess, orgScope } from '../plugins/auth.ts';
 import { audit } from '../services/audit.ts';
 
 const MAX_RANGE_MS = 31 * 86_400_000;
@@ -330,20 +330,29 @@ export async function telemetryRoutes(app: App, s: Services): Promise<void> {
     },
     async (req) => {
       const orgId = req.params.orgId;
-      await orgAccess(req, s, orgId, 'telemetry:read');
+      const scope = await orgScope(req, s, orgId, 'telemetry:read');
       const now = new Date();
+      const since = new Date(now.getTime() - 86_400_000);
+      const severity = async () => {
+        if (!scope.projects) return s.logs.severityCounts(orgId, null, since, now);
+        const sum: Record<string, number> = {};
+        for (const pid of scope.projects)
+          for (const [lvl, n] of Object.entries(await s.logs.severityCounts(orgId, pid, since, now))) sum[lvl] = (sum[lvl] ?? 0) + n;
+        return sum;
+      };
       const [projects, applications, activeIngestionKeys, counts] = await Promise.all([
-        s.prisma.project.count({ where: { organizationId: orgId } }),
-        s.prisma.application.count({ where: { organizationId: orgId } }),
+        s.prisma.project.count({ where: { organizationId: orgId, ...(scope.projects ? { id: { in: [...scope.projects] } } : {}) } }),
+        s.prisma.application.count({ where: { organizationId: orgId, ...scope.where() } }),
         s.prisma.apiKey.count({
           where: {
             organizationId: orgId,
+            ...scope.where(),
             revokedAt: null,
             type: { in: ['BROWSER_INGEST', 'SERVER_INGEST', 'AGENT'] },
             OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
           },
         }),
-        s.logs.severityCounts(orgId, null, new Date(now.getTime() - 86_400_000), now),
+        severity(),
       ]);
       const logs24h = Object.fromEntries(
         Object.entries(counts).map(([lvl, n]) => [severityFromLevel(Number(lvl)), n]),

@@ -79,6 +79,8 @@ export const Member = Type.Object({
   email: Type.String(),
   name: Type.String(),
   role: OrgRoleSchema,
+  /** Projects the member is limited to; null = every project (ADR 0030). */
+  projectIds: Nullable(Type.Array(Uuid)),
   createdAt: DateTime,
 });
 

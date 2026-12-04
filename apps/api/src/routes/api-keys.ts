@@ -12,7 +12,7 @@ import {
   errorResponses,
   iso,
 } from '../schemas.ts';
-import { orgAccess } from '../plugins/auth.ts';
+import { orgAccess, orgScope } from '../plugins/auth.ts';
 import { audit } from '../services/audit.ts';
 import { INGEST_KEY_TYPES, generateApiKey } from '../services/api-keys.ts';
 
@@ -57,10 +57,13 @@ export async function apiKeyRoutes(app: App, s: Services): Promise<void> {
       },
     },
     async (req) => {
-      await orgAccess(req, s, req.params.orgId, 'apikey:read');
+      const scope = await orgScope(req, s, req.params.orgId, 'apikey:read');
+      if (req.query.projectId && !scope.inScope(req.query.projectId)) throw notFound('Project');
       const rows = await s.prisma.apiKey.findMany({
         where: {
           organizationId: req.params.orgId,
+          // Members limited to some projects see those projects' keys only (no organization-wide keys).
+          ...scope.where(),
           ...(req.query.projectId ? { projectId: req.query.projectId } : {}),
           ...(req.query.includeRevoked ? {} : { revokedAt: null }),
         },

@@ -5,7 +5,7 @@ import { CHANNEL_TYPES, ChannelConfigError, DeliveryError, NotificationSender, d
 import { SsrfGuard } from '@moooni/uptime';
 import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
-import { orgAccess, projectAccess, requireUser } from '../plugins/auth.ts';
+import { orgAccess, orgScope, projectAccess, requireUser } from '../plugins/auth.ts';
 import { audit } from '../services/audit.ts';
 import { correlate } from '../services/correlation.ts';
 
@@ -354,9 +354,9 @@ export async function alertRoutes(app: App, s: Services): Promise<void> {
     }));
   }
   const loadIncident = async (req: Parameters<typeof orgAccess>[0], orgId: string, id: string, perm: 'telemetry:read' | 'incident:manage') => {
-    await orgAccess(req, s, orgId, perm);
+    const scope = await orgScope(req, s, orgId, perm);
     const inc = await s.prisma.incident.findUnique({ where: { id } });
-    if (!inc || inc.organizationId !== orgId) throw notFound('Incident');
+    if (!inc || inc.organizationId !== orgId || !scope.inScope(inc.projectId)) throw notFound('Incident');
     return inc;
   };
 
@@ -371,11 +371,13 @@ export async function alertRoutes(app: App, s: Services): Promise<void> {
       },
     },
     async (req) => {
-      await orgAccess(req, s, req.params.orgId, 'telemetry:read');
+      const scope = await orgScope(req, s, req.params.orgId, 'telemetry:read');
+      if (req.query.projectId && !scope.inScope(req.query.projectId)) throw notFound('Project');
       const st = req.query.status ?? 'active';
       const rows = await s.prisma.incident.findMany({
         where: {
           organizationId: req.params.orgId,
+          ...scope.where(),
           ...(req.query.projectId ? { projectId: req.query.projectId } : {}),
           ...(st === 'active' ? { status: { not: 'RESOLVED' } } : st === 'resolved' ? { status: 'RESOLVED' } : {}),
         },
@@ -541,8 +543,8 @@ export async function alertRoutes(app: App, s: Services): Promise<void> {
     '/organizations/:orgId/silences',
     { schema: { tags: ['alerts'], params: IdParams('orgId'), response: { 200: Type.Object({ data: Type.Array(SilenceSchema) }), ...errorResponses } } },
     async (req) => {
-      await orgAccess(req, s, req.params.orgId, 'telemetry:read');
-      const rows = await s.prisma.silence.findMany({ where: { organizationId: req.params.orgId, endsAt: { gt: new Date(Date.now() - 7 * 86_400_000) } }, orderBy: { endsAt: 'desc' } });
+      const scope = await orgScope(req, s, req.params.orgId, 'telemetry:read');
+      const rows = await s.prisma.silence.findMany({ where: { organizationId: req.params.orgId, ...(scope.projects ? { projectId: { in: [...scope.projects] } } : {}), endsAt: { gt: new Date(Date.now() - 7 * 86_400_000) } }, orderBy: { endsAt: 'desc' } });
       return { data: rows.map(presentSilence) };
     },
   );
@@ -565,8 +567,10 @@ export async function alertRoutes(app: App, s: Services): Promise<void> {
     },
     async (req, reply) => {
       const user = requireUser(req);
-      await orgAccess(req, s, req.params.orgId, 'incident:manage');
+      const scope = await orgScope(req, s, req.params.orgId, 'incident:manage');
       const b = req.body;
+      // A member limited to some projects silences within them only, never organization-wide.
+      if (scope.projects && !(b.projectId && scope.inScope(b.projectId))) throw new AppError('VALIDATION_FAILED', 'Choose one of your projects for the silence');
       const startsAt = b.startsAt ? new Date(b.startsAt) : new Date();
       const endsAt = new Date(b.endsAt);
       if (endsAt <= startsAt) throw new AppError('VALIDATION_FAILED', '`endsAt` must be after `startsAt`');
@@ -583,8 +587,9 @@ export async function alertRoutes(app: App, s: Services): Promise<void> {
     '/organizations/:orgId/silences/:silenceId',
     { schema: { tags: ['alerts'], params: Type.Object({ orgId: Uuid, silenceId: Uuid }), response: { 204: Type.Null(), ...errorResponses } } },
     async (req, reply) => {
-      await orgAccess(req, s, req.params.orgId, 'incident:manage');
+      const scope = await orgScope(req, s, req.params.orgId, 'incident:manage');
       const x = await s.prisma.silence.findUnique({ where: { id: req.params.silenceId } });
+      if (x && scope.projects && !(x.projectId && scope.inScope(x.projectId))) throw notFound('Silence');
       if (!x || x.organizationId !== req.params.orgId) throw notFound('Silence');
       await s.prisma.silence.delete({ where: { id: x.id } });
       await audit(s.prisma, req, { organizationId: req.params.orgId, action: 'silence.deleted', targetType: 'silence', targetId: x.id });

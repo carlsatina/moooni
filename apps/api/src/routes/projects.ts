@@ -14,7 +14,7 @@ import {
   errorResponses,
   iso,
 } from '../schemas.ts';
-import { orgAccess, projectAccess } from '../plugins/auth.ts';
+import { orgAccess, orgScope, projectAccess } from '../plugins/auth.ts';
 import { audit } from '../services/audit.ts';
 
 const Slug = Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,47}$' });
@@ -31,9 +31,9 @@ export async function projectRoutes(app: App, s: Services): Promise<void> {
       },
     },
     async (req) => {
-      await orgAccess(req, s, req.params.orgId, 'project:read');
+      const scope = await orgScope(req, s, req.params.orgId, 'project:read');
       const rows = await s.prisma.project.findMany({
-        where: { organizationId: req.params.orgId },
+        where: { organizationId: req.params.orgId, ...(scope.projects ? { id: { in: [...scope.projects] } } : {}) },
         orderBy: { name: 'asc' },
         take: 1000,
       });

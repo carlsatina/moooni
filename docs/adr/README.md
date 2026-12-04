@@ -34,3 +34,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0027 | Per-organization and per-project retention | Accepted |
 | 0028 | OpenID Connect single sign-on | Accepted |
 | 0029 | TOTP two-factor sign-in | Accepted |
+| 0030 | Project-scoped access for members | Accepted |

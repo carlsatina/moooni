@@ -3680,6 +3680,7 @@
                           "email",
                           "name",
                           "role",
+                          "projectIds",
                           "createdAt"
                         ],
                         "properties": {
@@ -3700,6 +3701,20 @@
                               "DEVELOPER",
                               "OPERATOR",
                               "VIEWER"
+                            ]
+                          },
+                          "projectIds": {
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
                             ]
                           },
                           "createdAt": {
@@ -3939,6 +3954,7 @@
                         "email",
                         "name",
                         "role",
+                        "projectIds",
                         "createdAt"
                       ],
                       "properties": {
@@ -3959,6 +3975,20 @@
                             "DEVELOPER",
                             "OPERATOR",
                             "VIEWER"
+                          ]
+                        },
+                        "projectIds": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "format": "uuid"
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "createdAt": {
@@ -4155,15 +4185,13 @@
         "tags": [
           "members"
         ],
+        "description": "Change the role, or limit the member to some projects (`projectIds`; null = every project). Owners and admins always see every project.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "role"
-                ],
                 "properties": {
                   "role": {
                     "enum": [
@@ -4173,8 +4201,25 @@
                       "OPERATOR",
                       "VIEWER"
                     ]
+                  },
+                  "projectIds": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "maxItems": 1000,
+                        "uniqueItems": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
-                }
+                },
+                "minProperties": 1
               }
             }
           }
@@ -4217,6 +4262,7 @@
                         "email",
                         "name",
                         "role",
+                        "projectIds",
                         "createdAt"
                       ],
                       "properties": {
@@ -4237,6 +4283,20 @@
                             "DEVELOPER",
                             "OPERATOR",
                             "VIEWER"
+                          ]
+                        },
+                        "projectIds": {
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "format": "uuid"
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "createdAt": {

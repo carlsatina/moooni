@@ -9,6 +9,8 @@ import {
   Member,
   Organization,
   OrgRoleSchema,
+  Nullable,
+  Uuid,
   errorResponses,
   iso,
 } from '../schemas.ts';
@@ -18,6 +20,26 @@ import { hashPassword, passwordProblem } from '../services/passwords.ts';
 import type { OrgRole } from '@moooni/database';
 
 const OrgParams = IdParams('orgId');
+/** Member as the API shows it; `projectIds` null = every project (ADR 0030). */
+function presentMember(m: {
+  userId: string;
+  role: OrgRole;
+  allProjects: boolean;
+  createdAt: Date;
+  user: { email: string; name: string };
+  projects: { projectId: string }[];
+}) {
+  const unrestricted = m.allProjects || m.role === 'ORGANIZATION_OWNER' || m.role === 'ADMIN';
+  return {
+    userId: m.userId,
+    email: m.user.email,
+    name: m.user.name,
+    role: m.role,
+    projectIds: unrestricted ? null : m.projects.map((p) => p.projectId).sort(),
+    createdAt: m.createdAt.toISOString(),
+  };
+}
+
 const MemberParams = Type.Object({
   orgId: Type.String({ format: 'uuid' }),
   userId: Type.String({ format: 'uuid' }),
@@ -164,19 +186,10 @@ export async function organizationRoutes(app: App, s: Services): Promise<void> {
       await orgAccess(req, s, req.params.orgId, 'member:read');
       const ms = await s.prisma.membership.findMany({
         where: { organizationId: req.params.orgId },
-        include: { user: true },
+        include: { user: true, projects: { select: { projectId: true } } },
         orderBy: { createdAt: 'asc' },
       });
-      return {
-        data: ms.map((m) => ({
-          userId: m.userId,
-          email: m.user.email,
-          name: m.user.name,
-          role: m.role,
-          createdAt: m.createdAt.toISOString(),
-        })),
-        nextCursor: null,
-      };
+      return { data: ms.map(presentMember), nextCursor: null };
     },
   );
 
@@ -253,6 +266,7 @@ export async function organizationRoutes(app: App, s: Services): Promise<void> {
             email: user.email,
             name: user.name,
             role: m.role,
+            projectIds: null,
             createdAt: m.createdAt.toISOString(),
           },
         });
@@ -264,42 +278,49 @@ export async function organizationRoutes(app: App, s: Services): Promise<void> {
     {
       schema: {
         tags: ['members'],
+        description: 'Change the role, or limit the member to some projects (`projectIds`; null = every project). Owners and admins always see every project.',
         params: MemberParams,
-        body: Type.Object({ role: OrgRoleSchema }),
+        body: Type.Object(
+          { role: Type.Optional(OrgRoleSchema), projectIds: Type.Optional(Nullable(Type.Array(Uuid, { maxItems: 1000, uniqueItems: true }))) },
+          { minProperties: 1 },
+        ),
         response: { 200: DataOf(Member), ...errorResponses, 409: errorResponses[400] },
       },
     },
     async (req) => {
-      const actorRole = await orgAccess(req, s, req.params.orgId, 'member:manage');
-      const m = await s.prisma.membership.findUnique({
-        where: { organizationId_userId: { organizationId: req.params.orgId, userId: req.params.userId } },
-        include: { user: true },
-      });
+      const orgId = req.params.orgId;
+      const actorRole = await orgAccess(req, s, orgId, 'member:manage');
+      const key = { organizationId_userId: { organizationId: orgId, userId: req.params.userId } };
+      const m = await s.prisma.membership.findUnique({ where: key, include: { user: true, projects: { select: { projectId: true } } } });
       if (!m) throw notFound('Member');
-      assertCanGrant(actorRole, req.body.role);
+      const role = req.body.role ?? m.role;
+      assertCanGrant(actorRole, role);
       assertCanGrant(actorRole, m.role);
-      if (m.role === 'ORGANIZATION_OWNER' && req.body.role !== 'ORGANIZATION_OWNER')
-        await assertNotLastOwner(req.params.orgId, req.params.userId);
-      const u = await s.prisma.membership.update({
-        where: { organizationId_userId: { organizationId: req.params.orgId, userId: req.params.userId } },
-        data: { role: req.body.role },
-      });
-      await audit(s.prisma, req, {
-        organizationId: req.params.orgId,
-        action: 'member.role_changed',
-        targetType: 'user',
-        targetId: m.userId,
-        metadata: { from: m.role, to: u.role },
-      });
-      return {
-        data: {
-          userId: m.userId,
-          email: m.user.email,
-          name: m.user.name,
-          role: u.role,
-          createdAt: u.createdAt.toISOString(),
-        },
-      };
+      if (m.role === 'ORGANIZATION_OWNER' && role !== 'ORGANIZATION_OWNER') await assertNotLastOwner(orgId, req.params.userId);
+      const unrestricted = role === 'ORGANIZATION_OWNER' || role === 'ADMIN';
+      const ids = req.body.projectIds;
+      if (ids && unrestricted) throw new AppError('VALIDATION_FAILED', 'Owners and admins always see every project');
+      if (ids?.length && (await s.prisma.project.count({ where: { id: { in: ids }, organizationId: orgId } })) !== ids.length)
+        throw new AppError('VALIDATION_FAILED', 'Unknown project');
+      // Promotion to owner/admin lifts any project limit.
+      const allProjects = unrestricted ? true : ids === undefined ? m.allProjects : ids === null;
+      await s.prisma.$transaction([
+        s.prisma.membership.update({ where: key, data: { role, allProjects } }),
+        ...(ids !== undefined || allProjects
+          ? [
+              s.prisma.projectMember.deleteMany({ where: { organizationId: orgId, userId: m.userId } }),
+              ...(ids ? [s.prisma.projectMember.createMany({ data: ids.map((projectId) => ({ organizationId: orgId, userId: m.userId, projectId })) })] : []),
+            ]
+          : []),
+      ]);
+      const after = await s.prisma.membership.findUniqueOrThrow({ where: key, include: { user: true, projects: { select: { projectId: true } } } });
+      if (role !== m.role)
+        await audit(s.prisma, req, { organizationId: orgId, action: 'member.role_changed', targetType: 'user', targetId: m.userId, metadata: { from: m.role, to: role } });
+      const before = presentMember(m).projectIds;
+      const now = presentMember(after).projectIds;
+      if (JSON.stringify(before) !== JSON.stringify(now))
+        await audit(s.prisma, req, { organizationId: orgId, action: 'member.projects_changed', targetType: 'user', targetId: m.userId, metadata: { from: before, to: now } });
+      return { data: presentMember(after) };
     },
   );
 

@@ -1,7 +1,7 @@
 import { Type } from '@fastify/type-provider-typebox';
 import type { App, Services } from '../types.ts';
 import { IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
-import { orgAccess } from '../plugins/auth.ts';
+import { orgScope } from '../plugins/auth.ts';
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 export const monthStartDay = (ms: number) => `${day(ms).slice(0, 8)}01`;
@@ -35,7 +35,7 @@ export async function usageRoutes(app: App, s: Services): Promise<void> {
     },
     async (req) => {
       const orgId = req.params.orgId;
-      await orgAccess(req, s, orgId, 'org:read');
+      const scope = await orgScope(req, s, orgId, 'org:read');
       const now = Date.now();
       const days = req.query.days ?? 30;
       const [org, mtd, daily, projects] = await Promise.all([
@@ -53,7 +53,7 @@ export async function usageRoutes(app: App, s: Services): Promise<void> {
           suspended: org.suspendedAt !== null,
           suspendedReason: org.suspendedReason,
           // Deleted projects keep their usage (it counted toward the month); their name is null.
-          daily: daily.map((r) => ({ day: r.day, projectId: r.projectId, projectName: names.get(r.projectId) ?? null, eventType: r.eventType, events: r.events })),
+          daily: daily.filter((r) => scope.inScope(r.projectId)).map((r) => ({ day: r.day, projectId: r.projectId, projectName: names.get(r.projectId) ?? null, eventType: r.eventType, events: r.events })),
         },
       };
     },

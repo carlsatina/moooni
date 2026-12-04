@@ -1991,6 +1991,7 @@ export interface paths {
                                 name: string;
                                 /** @enum {unknown} */
                                 role: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                projectIds: string[] | null;
                                 /** Format: date-time */
                                 createdAt: string;
                             }[];
@@ -2102,6 +2103,7 @@ export interface paths {
                                 name: string;
                                 /** @enum {unknown} */
                                 role: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                projectIds: string[] | null;
                                 /** Format: date-time */
                                 createdAt: string;
                             };
@@ -2309,6 +2311,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
+        /** @description Change the role, or limit the member to some projects (`projectIds`; null = every project). Owners and admins always see every project. */
         patch: {
             parameters: {
                 query?: never;
@@ -2323,7 +2326,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {unknown} */
-                        role: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                        role?: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                        projectIds?: string[] | null;
                     };
                 };
             };
@@ -2342,6 +2346,7 @@ export interface paths {
                                 name: string;
                                 /** @enum {unknown} */
                                 role: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                projectIds: string[] | null;
                                 /** Format: date-time */
                                 createdAt: string;
                             };

@@ -157,13 +157,30 @@ model Membership {
   organizationId String       @map("organization_id") @db.Uuid
   userId         String       @map("user_id") @db.Uuid
   role           OrgRole
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// false: only the projects in `projects` (ADR 0030). Owners and admins always see every project.
+  allProjects    Boolean         @default(true) @map("all_projects")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projects       ProjectMember[]
 
   @@id([organizationId, userId])
   @@index([userId])
   @@map("memberships")
+}
+
+/// A project a member with `allProjects = false` may access (ADR 0030).
+model ProjectMember {
+  organizationId String     @map("organization_id") @db.Uuid
+  userId         String     @map("user_id") @db.Uuid
+  projectId      String     @map("project_id") @db.Uuid
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  membership     Membership @relation(fields: [organizationId, userId], references: [organizationId, userId], onDelete: Cascade)
+  project        Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([organizationId, userId])
+  @@map("project_members")
 }
 
 model Project {
@@ -178,6 +195,7 @@ model Project {
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
   organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   applications   Application[]
+  members        ProjectMember[]
   apiKeys        ApiKey[]
   goals          Goal[]
   savedQueries   SavedQuery[]

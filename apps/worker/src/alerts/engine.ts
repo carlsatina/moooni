@@ -181,7 +181,14 @@ export class AlertEngine {
         data: channels.map((c) => ({ organizationId: incident.organizationId, channelId: c.id, incidentId: incident.id, kind: message.kind, message: message as unknown as Prisma.InputJsonValue })),
       });
     if (inApp) {
-      const members = await this.#prisma.membership.findMany({ where: { organizationId: incident.organizationId }, select: { userId: true } });
+      // Members limited to some projects (ADR 0030) hear only about incidents in those projects.
+      const members = await this.#prisma.membership.findMany({
+        where: {
+          organizationId: incident.organizationId,
+          OR: [{ allProjects: true }, { role: { in: ['ORGANIZATION_OWNER', 'ADMIN'] } }, { projects: { some: { projectId: incident.projectId } } }],
+        },
+        select: { userId: true },
+      });
       if (members.length)
         await this.#prisma.inAppNotification.createMany({
           data: members.map((m) => ({
