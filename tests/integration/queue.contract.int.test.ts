@@ -86,16 +86,17 @@ describe.each(drivers)('TelemetryQueue contract: $name', (d) => {
   it('extends a lease that is still held, so a slow worker keeps its job', async () => {
     await fresh();
     await q.enqueue('telemetry', 1 as Lane, ev(1));
-    const [a] = await q.lease(1, 200);
+    // Generous margins: each renewal leaves 350 ms of slack, so a slow CI runner can't let the lease lapse.
+    const [a] = await q.lease(1, 600);
     for (let i = 0; i < 3; i++) {
-      await sleep(120);
-      expect(await q.extend([a!], 200)).toEqual([a!.id]);
+      await sleep(250);
+      expect(await q.extend([a!], 600)).toEqual([a!.id]);
     }
-    expect(await q.lease(1, 200)).toEqual([]); // 360 ms later: still hidden
+    expect(await q.lease(1, 600)).toEqual([]); // 750 ms later, past the first lease: still hidden
     await q.ack([a!.id]);
-    expect(await q.extend([a!], 200)).toEqual([]); // acked: nothing to extend, nothing comes back
-    await sleep(250);
-    expect(await q.lease(1, 200)).toEqual([]);
+    expect(await q.extend([a!], 600)).toEqual([]); // acked: nothing to extend, nothing comes back
+    await sleep(650);
+    expect(await q.lease(1, 600)).toEqual([]);
   });
 
   it('does not extend a lease another worker has taken over, and extends an expired one nobody took', async () => {
