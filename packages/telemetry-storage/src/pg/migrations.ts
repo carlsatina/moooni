@@ -449,4 +449,19 @@ CREATE TABLE telemetry.error_event_ids (
 CREATE UNIQUE INDEX error_event_ids_dedup_idx ON telemetry.error_event_ids (project_id, event_id, ts);
 `,
   },
+  {
+    name: '0010_usage',
+    sql: `
+-- Usage metering (ADR 0026): accepted events per organization, project, UTC day and event type. Kept in PostgreSQL in
+-- both storage profiles (small, upserted by every ingestion replica).
+CREATE TABLE telemetry.usage_daily (
+  organization_id uuid   NOT NULL,
+  project_id      uuid   NOT NULL,
+  day             date   NOT NULL,
+  event_type      text   NOT NULL,
+  events          bigint NOT NULL,
+  PRIMARY KEY (organization_id, day, project_id, event_type)
+);
+`,
+  },
 ];

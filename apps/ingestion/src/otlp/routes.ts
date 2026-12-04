@@ -3,13 +3,14 @@ import type { EventType, IngestRejection } from '@moooni/telemetry-schema';
 import { LIMITS } from '@moooni/telemetry-schema';
 import type { MetricsBuffer } from '@moooni/telemetry-storage';
 import type { ResolvedKey } from '../key-resolver.ts';
+import type { Denial } from '../plugin.ts';
 import { ExportLogsServiceRequest, ExportTraceServiceRequest, ProtobufError, decodeProtobuf, encodeExportResponse, encodeStatus } from './protobuf.ts';
 import { translateLogs, translateTraces, type Translated } from './translate.ts';
 
 /** The ingestion pipeline steps the OTLP routes reuse (see plugin.ts). */
 export interface OtlpDeps {
   authenticate(req: FastifyRequest, reply: FastifyReply): Promise<ResolvedKey | null>;
-  quota(key: ResolvedKey, n: number): Promise<number>;
+  admit(key: ResolvedKey, n: number): Promise<Denial | null>;
   ingestEvents(
     req: FastifyRequest,
     key: ResolvedKey,
@@ -25,6 +26,7 @@ export const MAX_OTLP_EVENTS = 10_000;
 
 // gRPC status codes used in google.rpc.Status bodies (OTLP/HTTP spec).
 const INVALID_ARGUMENT = 3;
+const PERMISSION_DENIED = 7;
 const RESOURCE_EXHAUSTED = 8;
 const UNAVAILABLE = 14;
 
@@ -72,8 +74,8 @@ export function registerOtlp(app: FastifyInstance, d: OtlpDeps): void {
         let rejectedItems = t.dropped;
         const reasons = new Set<string>(t.dropReason ? [t.dropReason] : []);
         if (t.events.length) {
-          const wait = await d.quota(key, t.events.length);
-          if (wait > 0) return otlpError(reply, proto, 429, RESOURCE_EXHAUSTED, 'Ingestion quota exceeded for this key', wait);
+          const denied = await d.admit(key, t.events.length);
+          if (denied) return otlpError(reply, proto, denied.status, denied.status === 403 ? PERMISSION_DENIED : RESOURCE_EXHAUSTED, denied.message, denied.retryAfter);
           let retryAfter: number | undefined;
           for (let i = 0; i < t.events.length; i += LIMITS.maxEventsPerBatch) {
             const chunk = t.events.slice(i, i + LIMITS.maxEventsPerBatch);

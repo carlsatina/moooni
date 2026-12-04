@@ -73,6 +73,11 @@ model Organization {
   id           String        @id @default(uuid(7)) @db.Uuid
   name         String
   slug         String        @unique
+  /// Accepted events per calendar month (UTC); null = unlimited (ADR 0026).
+  monthlyEventQuota BigInt?  @map("monthly_event_quota")
+  /// Set by a platform administrator: ingestion is refused while suspended.
+  suspendedAt     DateTime?  @map("suspended_at") @db.Timestamptz(3)
+  suspendedReason String?    @map("suspended_reason")
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
   memberships  Membership[]

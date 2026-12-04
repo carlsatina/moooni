@@ -157,12 +157,14 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [x] Security hardening pass — 2026-12-04: default-deny auth (routes must be marked `public`; auth + CSRF before the body is read); security headers on every response, strict CSP for the web app (inline theme script moved to `public/theme.js`), HSTS behind TLS; logs never contain headers, and credential query parameters (`?key=`) are redacted; automated sweep `tests/security/api.int.test.ts` over every OpenAPI route (401 / CSRF 403 / cross-tenant 404 / no 500 on malformed input / headers / cookie flags) + `packages/shared/test/logger.test.ts`; e2e passes under the CSP. Dependencies: nodemailer 7.0.13 → 10.6.3 (16 advisories; real SMTP send verified), `effect` ≥ 3.22.6 via a pnpm override (Prisma 7.10.1 pins 3.20.0; no stable Prisma fix yet) → `pnpm audit --prod` clean. **Not done:** external dynamic scanner (ZAP); ingestion responses lack browser security headers (JSON only).
 
 ## Phase 8 — Commercial readiness
-- [ ] Multi-tenant administration, usage metering, quotas
+- [x] Multi-tenant administration, usage metering, quotas — 2026-12-04 (ADR 0026): accepted events metered at ingestion per org/project/UTC day/event type into `telemetry.usage_daily` (buffered, 5 s flush); org `monthlyEventQuota` (soft, 429 `QUOTA_EXCEEDED`) and suspension (403 `ORG_SUSPENDED`) on native and OTLP ingestion; `GET /admin/organizations`, `PATCH /admin/organizations/:orgId` (audit-logged), `GET /organizations/:orgId/usage`; Admin page organizations table + limits dialog, Settings usage panel; usage purged with the org, kept for deleted projects. JSON bodies no longer type-coerced (null → 0 bug). Tests: `tests/integration/usage-quotas.int.test.ts`
 - [ ] Per-org/project retention
 - [ ] Advanced access control, OIDC SSO
 - [ ] White-label
 - [ ] Usage reports, optional billing hook
 - [ ] npm publishing for SDKs, signed agent releases + install script
+
+**Phase 8 known limitations (so far):** quotas are soft (a request under the quota when it starts is admitted whole; overshoot ≤ replicas × requests per 15 s cache window); limit changes reach ingestion within the key cache TTL (30 s); a crashed ingestion replica loses ≤ 5 s of usage counts (under-count only); month boundaries are UTC; no per-project quotas.
 
 ## Deliverables (master prompt §28)
 | # | Deliverable | Status | Location |
@@ -259,3 +261,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 7: ingestion phase timings + event-loop delay metrics; profiling shows CPU starvation during backlog drain, not Redis; 2-min 10k ev/s runs from a drained queue pass |
 | 2026-12-04 | GeoIP tested with a generated .mmdb (unit + end to end); S3 artifact store (ADR 0024), S3 contract run pending a test server |
 | 2026-12-04 | Phase 7: OTLP/HTTP ingestion for logs and traces (ADR 0025) |
+| 2026-12-04 | Phase 8: usage metering, organization quotas and suspension, admin organizations UI (ADR 0026); JSON bodies no longer type-coerced |

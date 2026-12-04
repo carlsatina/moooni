@@ -7,6 +7,7 @@ import PageHeader from '@/components/app/PageHeader.vue';
 import StatCard from '@/components/app/StatCard.vue';
 import ErrorState from '@/components/app/ErrorState.vue';
 import EChart from '@/components/app/EChart.vue';
+import AdminOrganizations from '@/components/app/AdminOrganizations.vue';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 const minutes = ref('60');
@@ -122,4 +123,5 @@ const latency = computed(() => {
       <StatCard label="Active API keys" :value="q.data.value.totals.apiKeys" />
     </div>
   </template>
+  <AdminOrganizations />
 </template>

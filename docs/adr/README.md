@@ -30,3 +30,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0023 | Queue lease extension during long writes | Accepted |
 | 0024 | S3 artifact store | Accepted |
 | 0025 | OTLP/HTTP ingestion (logs and traces) | Accepted |
+| 0026 | Usage metering and organization limits | Accepted |

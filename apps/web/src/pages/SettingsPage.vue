@@ -9,6 +9,7 @@ import ErrorState from '@/components/app/ErrorState.vue';
 import ConfirmDialog from '@/components/app/ConfirmDialog.vue';
 import CreateKeyDialog from '@/components/app/CreateKeyDialog.vue';
 import ApiKeyTable from '@/components/app/ApiKeyTable.vue';
+import UsagePanel from '@/components/app/UsagePanel.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -78,6 +79,7 @@ const mgmtKeys = useQuery({
       </div>
     </section>
 
+    <UsagePanel :org-id="org.id" />
     <section v-if="auth.can('apikey:read')" class="rounded-xl border bg-card p-5 lg:col-span-2">
       <div class="mb-3 flex items-center justify-between">
         <div>

@@ -1,7 +1,10 @@
 import { Type } from '@fastify/type-provider-typebox';
 import type { App, Services } from '../types.ts';
-import { DateTime, Nullable, errorResponses } from '../schemas.ts';
+import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
+import { audit } from '../services/audit.ts';
+import { monthStartDay } from './usage.ts';
 import { requireSuperAdmin } from '../plugins/auth.ts';
+import { notFound } from '../util.ts';
 
 const METRICS = [
   'ingest.requests',
@@ -13,6 +16,8 @@ const METRICS = [
   'ingest.events.rejected',
   'ingest.events.rate_limited',
   'ingest.events.dropped_overload',
+  'ingest.events.quota_exceeded',
+  'ingest.events.org_suspended',
   'ingest.latency_ms.sum',
   'ingest.latency_ms.count',
   'ingest.latency_ms.le_10',
@@ -108,6 +113,106 @@ export async function adminRoutes(app: App, s: Services): Promise<void> {
         },
         series,
       };
+    },
+  );
+
+  const AdminOrg = Type.Object({
+    id: Uuid,
+    name: Type.String(),
+    slug: Type.String(),
+    createdAt: DateTime,
+    members: Type.Integer(),
+    projects: Type.Integer(),
+    monthToDate: Type.Integer(),
+    monthlyEventQuota: Nullable(Type.Integer()),
+    suspendedAt: Nullable(DateTime),
+    suspendedReason: Nullable(Type.String()),
+  });
+  const orgRow = async (ids?: string[]) => {
+    const orgs = await s.prisma.organization.findMany({
+      where: ids ? { id: { in: ids } } : undefined,
+      orderBy: { createdAt: 'asc' },
+      include: { _count: { select: { memberships: true, projects: true } } },
+    });
+    const now = Date.now();
+    const usage = await s.usage.totals(orgs.map((o) => o.id), monthStartDay(now), new Date(now).toISOString().slice(0, 10));
+    return orgs.map((o) => ({
+      id: o.id,
+      name: o.name,
+      slug: o.slug,
+      createdAt: o.createdAt.toISOString(),
+      members: o._count.memberships,
+      projects: o._count.projects,
+      monthToDate: usage.get(o.id) ?? 0,
+      monthlyEventQuota: o.monthlyEventQuota === null ? null : Number(o.monthlyEventQuota),
+      suspendedAt: o.suspendedAt?.toISOString() ?? null,
+      suspendedReason: o.suspendedReason,
+    }));
+  };
+
+  app.get(
+    '/admin/organizations',
+    {
+      schema: {
+        tags: ['admin'],
+        description: 'Every organization with its size, usage this month and limits (super administrators only).',
+        response: { 200: Type.Object({ data: Type.Array(AdminOrg) }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      requireSuperAdmin(req);
+      return { data: await orgRow() };
+    },
+  );
+
+  app.patch(
+    '/admin/organizations/:orgId',
+    {
+      schema: {
+        tags: ['admin'],
+        description:
+          'Set the monthly event quota (null = unlimited) or suspend / resume ingestion. Applies to ingestion within the key cache TTL.',
+        params: IdParams('orgId'),
+        body: Type.Object(
+          {
+            monthlyEventQuota: Type.Optional(Nullable(Type.Integer({ minimum: 0, maximum: 1e15 }))),
+            suspended: Type.Optional(Type.Boolean()),
+            suspendedReason: Type.Optional(Nullable(Type.String({ maxLength: 500 }))),
+          },
+          { minProperties: 1 },
+        ),
+        response: { 200: Type.Object({ data: AdminOrg }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      requireSuperAdmin(req);
+      const id = req.params.orgId;
+      const before = await s.prisma.organization.findUnique({ where: { id } });
+      if (!before) throw notFound('Organization');
+      const b = req.body;
+      const data: { monthlyEventQuota?: bigint | null; suspendedAt?: Date | null; suspendedReason?: string | null } = {};
+      if (b.monthlyEventQuota !== undefined) data.monthlyEventQuota = b.monthlyEventQuota === null ? null : BigInt(b.monthlyEventQuota);
+      if (b.suspended !== undefined) {
+        data.suspendedAt = b.suspended ? (before.suspendedAt ?? new Date()) : null;
+        if (!b.suspended) data.suspendedReason = null;
+      }
+      if (b.suspendedReason !== undefined && b.suspended !== false) data.suspendedReason = b.suspendedReason;
+      await s.prisma.organization.update({ where: { id }, data });
+      await audit(s.prisma, req, {
+        organizationId: id,
+        action: 'organization.limits_updated',
+        targetType: 'organization',
+        targetId: id,
+        metadata: {
+          before: { monthlyEventQuota: before.monthlyEventQuota === null ? null : Number(before.monthlyEventQuota), suspended: before.suspendedAt !== null },
+          after: {
+            monthlyEventQuota: data.monthlyEventQuota === undefined ? undefined : data.monthlyEventQuota === null ? null : Number(data.monthlyEventQuota),
+            suspended: data.suspendedAt === undefined ? undefined : data.suspendedAt !== null,
+            reason: data.suspendedReason ?? undefined,
+          },
+        },
+      });
+      return { data: (await orgRow([id]))[0]! };
     },
   );
 }

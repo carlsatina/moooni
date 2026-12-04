@@ -3,11 +3,12 @@ import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import type { Config, Logger } from '@moooni/shared';
 import type { PrismaClient } from '@moooni/database';
 import { createQueue, createRateLimiter } from '@moooni/queue';
-import { MetricsBuffer, PgPlatformMetricsStore, type Pool } from '@moooni/telemetry-storage';
+import { MetricsBuffer, PgPlatformMetricsStore, PgUsageStore, type Pool } from '@moooni/telemetry-storage';
 import type { EventType } from '@moooni/telemetry-schema';
 import { ingestionPlugin } from './plugin.ts';
 import { DailySalt } from './salt.ts';
 import { GeoLookup } from './geo.ts';
+import { UsageMeter } from './usage-meter.ts';
 
 export { ingestionPlugin, type IngestionDeps } from './plugin.ts';
 export { normalizeEvent } from './normalize.ts';
@@ -17,6 +18,8 @@ export { DailySalt } from './salt.ts';
 
 export interface IngestionRuntime {
   register(app: FastifyInstance): Promise<void>;
+  /** Writes buffered usage counts now (tests, shutdown). */
+  flushUsage(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -32,6 +35,8 @@ export async function createIngestion(
   const salt = new DailySalt(prisma);
   const metrics = new MetricsBuffer(new PgPlatformMetricsStore(pool));
   metrics.start();
+  const meter = new UsageMeter(new PgUsageStore(pool), logger);
+  meter.start();
   // Event-loop delay per 10 s (p99 and max): separates "the process is short of CPU" from "a dependency is slow"
   // when ingest.latency_ms rises (ingest.ratelimit_ms and ingest.enqueue_ms time the Redis/PG calls).
   const loop = monitorEventLoopDelay({ resolution: 10 });
@@ -57,9 +62,12 @@ export async function createIngestion(
         salt,
         geo,
         rateLimiter: createRateLimiter(queue, logger),
+        usage: meter,
       });
     },
+    flushUsage: () => meter.flush(),
     async stop() {
+      await meter.stop();
       clearInterval(loopTimer);
       loop.disable();
       await metrics.stop();

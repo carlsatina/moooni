@@ -190,10 +190,10 @@ Unknown fields are ignored (forward compatibility).
 | `202` | `{ "accepted": n, "rejected": [{ "index", "reason", "retryable"? }] }` | Drop rejected events, except ones with `retryable: true` (overload): retry those after `Retry-After`. |
 | `400` | malformed JSON / batch shape | fix the client; do not retry |
 | `401` | missing, unknown, expired or revoked key | stop sending; do not retry |
-| `403` | origin not allowed for browser key | do not retry |
+| `403` | origin not allowed for browser key; `ORG_SUSPENDED` (organization suspended by the platform administrator) | do not retry |
 | `413` | payload too large | split the batch |
 | `415` | unsupported `Content-Encoding` | send identity or gzip |
-| `429` | rate limited or queue full; `Retry-After` seconds | back off (exponential + jitter, honour `Retry-After`) |
+| `429` | `RATE_LIMITED` (key rate limit), `QUOTA_EXCEEDED` (organization monthly quota used up; `Retry-After` ≤ 1 h), or queue full; `Retry-After` seconds | back off (exponential + jitter, honour `Retry-After`) |
 | `5xx` | server problem | retry with backoff |
 
 ## Delivery semantics

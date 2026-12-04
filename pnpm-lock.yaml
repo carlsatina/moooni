@@ -125,6 +125,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@fastify/ajv-compiler':
+        specifier: 4.0.8
+        version: 4.0.8
       '@fastify/cookie':
         specifier: ^11.1.5
         version: 11.1.5

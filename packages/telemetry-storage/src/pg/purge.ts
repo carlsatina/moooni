@@ -15,5 +15,7 @@ export class PgTelemetryPurge {
   }
   async organization(organizationId: string): Promise<void> {
     for (const t of TABLES) await this.#pool.query(`DELETE FROM telemetry.${t} WHERE organization_id = $1`, [organizationId]);
+    // Usage stays when a project is deleted (it counted toward the organization's month), and goes with the organization.
+    await this.#pool.query('DELETE FROM telemetry.usage_daily WHERE organization_id = $1', [organizationId]);
   }
 }

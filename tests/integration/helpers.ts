@@ -10,7 +10,7 @@ import {
   PgAnalyticsStore,
   PgIssueStore,
   PgLogStore,
-  PgPlatformMetricsStore,
+  PgPlatformMetricsStore, PgUsageStore,
   PgMetricStore,
   PgUptimeStore,
   PgTraceStore,
@@ -27,7 +27,7 @@ import {
   createClickHouse,
 } from '@moooni/telemetry-storage';
 import { ErrorProcessor, InfraProcessor, TraceProcessor, Maintenance, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaSourceMapLookup } from '@moooni/worker';
-import { createIngestion } from '@moooni/ingestion';
+import { createIngestion, type IngestionRuntime } from '@moooni/ingestion';
 import { buildApp, type App, type Services } from '@moooni/api';
 
 export interface Ctx {
@@ -36,6 +36,7 @@ export interface Ctx {
   config: Config;
   worker: TelemetryWorker;
   maintenance: Maintenance;
+  ingestion: IngestionRuntime;
   close(): Promise<void>;
   reset(): Promise<void>;
 }
@@ -70,6 +71,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     issues: clickhouse ? new ChIssueStore(clickhouse, new PgIssueStore(pool, { events: 'claims' })) : new PgIssueStore(pool),
     artifacts: createArtifactStore(config.artifacts),
     platformMetrics: new PgPlatformMetricsStore(pool),
+    usage: new PgUsageStore(pool),
     infraMetrics: clickhouse ? new ChMetricStore(clickhouse) : new PgMetricStore(pool),
     uptime: clickhouse ? new ChUptimeStore(clickhouse, pool) : new PgUptimeStore(pool),
     traces: clickhouse ? new ChTraceStore(clickhouse, new PgTraceStore(pool)) : new PgTraceStore(pool),
@@ -100,12 +102,13 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     config,
     worker,
     maintenance,
+    ingestion,
     async reset() {
       await pool.query(
         `TRUNCATE public.users, public.organizations, public.sessions, public.audit_logs, public.system_settings CASCADE`,
       );
       await pool.query(
-        'TRUNCATE telemetry.logs, telemetry.log_volume, telemetry.error_events, telemetry.error_event_ids, telemetry.issues, telemetry.metrics_host, telemetry.metrics_container, telemetry.metrics_process, telemetry.metrics_host_1h, telemetry.metrics_container_1h, telemetry.uptime_results, telemetry.uptime_daily, telemetry.uptime_state_changes, telemetry.transactions, telemetry.spans, telemetry.transaction_names, telemetry.transactions_1h CASCADE; TRUNCATE public.servers, public.containers CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
+        'TRUNCATE telemetry.logs, telemetry.log_volume, telemetry.error_events, telemetry.error_event_ids, telemetry.issues, telemetry.metrics_host, telemetry.metrics_container, telemetry.metrics_process, telemetry.metrics_host_1h, telemetry.metrics_container_1h, telemetry.uptime_results, telemetry.uptime_daily, telemetry.uptime_state_changes, telemetry.transactions, telemetry.spans, telemetry.transaction_names, telemetry.transactions_1h CASCADE; TRUNCATE public.servers, public.containers CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, telemetry.usage_daily, ingest.queue, ingest.dead_letter',
       );
       if (redisQueue) await redisQueue.purge();
       if (clickhouse) for (const t of CH_TENANT_TABLES) await clickhouse.command({ query: `TRUNCATE TABLE ${t}` });

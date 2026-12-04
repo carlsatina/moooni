@@ -8,7 +8,7 @@ import type {
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import type { PrismaClient, OrgRole } from '@moooni/database';
 import type { Config, Logger } from '@moooni/shared';
-import type { ClickHouseClient, AnalyticsStore, ArtifactStore, IssueStore, LogStore, PlatformMetricsStore, Pool, MetricStore, UptimeStore, TraceStore } from '@moooni/telemetry-storage';
+import type { ClickHouseClient, AnalyticsStore, ArtifactStore, IssueStore, LogStore, PlatformMetricsStore, UsageStore, Pool, MetricStore, UptimeStore, TraceStore } from '@moooni/telemetry-storage';
 import type { TelemetryQueue } from '@moooni/queue';
 
 export type App = FastifyInstance<
@@ -29,6 +29,7 @@ export interface Services {
   issues: IssueStore;
   artifacts: ArtifactStore;
   platformMetrics: PlatformMetricsStore;
+  usage: UsageStore;
   infraMetrics: MetricStore;
   uptime: UptimeStore;
   traces: TraceStore;

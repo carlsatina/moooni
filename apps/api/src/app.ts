@@ -1,3 +1,6 @@
+import AjvCompiler from '@fastify/ajv-compiler';
+
+type AjvPlugins = NonNullable<Parameters<ReturnType<typeof AjvCompiler>>[1]>['plugins'];
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import Fastify, { type FastifyBaseLogger, type FastifyError } from 'fastify';
@@ -24,6 +27,7 @@ import { uptimeRoutes } from './routes/uptime.ts';
 import { alertRoutes } from './routes/alerts.ts';
 import { performanceRoutes } from './routes/performance.ts';
 import { adminRoutes } from './routes/admin.ts';
+import { usageRoutes } from './routes/usage.ts';
 
 export interface BuildOptions {
   /** Mounts extra routes at the root (used to co-host ingestion in the lightweight profile). */
@@ -62,7 +66,18 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       const h = req.headers['x-request-id'];
       return typeof h === 'string' && REQUEST_ID_RE.test(h) ? h : uuidv7();
     },
-    ajv: { customOptions: { removeAdditional: 'all', coerceTypes: 'array', useDefaults: true } },
+    // Query strings and path parameters are text, so they are coerced to the schema's types; JSON bodies already carry
+    // types and are not coerced (coercion turned `null` into 0 or "" in nullable body fields).
+    schemaController: {
+      compilersFactory: {
+        buildValidator: (externalSchemas, ajvOpts) => {
+          const plugins = (ajvOpts as { plugins?: AjvPlugins } | undefined)?.plugins;
+          const coercing = AjvCompiler()(externalSchemas, { plugins, customOptions: { removeAdditional: 'all', useDefaults: true, coerceTypes: 'array' } });
+          const strict = AjvCompiler()(externalSchemas, { plugins, customOptions: { removeAdditional: 'all', useDefaults: true, coerceTypes: false } });
+          return (route) => (route.httpPart === 'body' ? strict(route) : coercing(route));
+        },
+      },
+    },
   }).withTypeProvider<TypeBoxTypeProvider>();
 
   const hsts = s.config.cookieSecure ? 'max-age=31536000' : null;
@@ -154,6 +169,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       await alertRoutes(a, s);
       await performanceRoutes(a, s);
       await adminRoutes(a, s);
+      await usageRoutes(a, s);
     },
     { prefix: '/api/v1' },
   );

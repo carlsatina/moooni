@@ -13,6 +13,9 @@ export interface ResolvedKey {
   allowedOrigins: string[];
   rateLimitPerSec: number;
   expiresAt: number | null;
+  /** Organization limits (ADR 0026); cached with the key, so changes apply within the key cache TTL. */
+  monthlyEventQuota: number | null;
+  suspended: boolean;
 }
 
 const INGEST_TYPES: ReadonlySet<ApiKeyType> = new Set(['BROWSER_INGEST', 'SERVER_INGEST', 'AGENT']);
@@ -69,6 +72,7 @@ export class KeyResolver {
         expiresAt: true,
         revokedAt: true,
         project: { select: { applications: { select: { id: true, excludedIps: true } } } },
+        organization: { select: { monthlyEventQuota: true, suspendedAt: true } },
       },
     });
     if (!k || k.revokedAt || !INGEST_TYPES.has(k.type) || !k.projectId) return null;
@@ -83,6 +87,8 @@ export class KeyResolver {
       allowedOrigins: k.allowedOrigins,
       rateLimitPerSec: k.rateLimitPerSec,
       expiresAt: k.expiresAt ? k.expiresAt.getTime() : null,
+      monthlyEventQuota: k.organization.monthlyEventQuota === null ? null : Number(k.organization.monthlyEventQuota),
+      suspended: k.organization.suspendedAt !== null,
     };
   }
 

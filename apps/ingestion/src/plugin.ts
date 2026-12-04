@@ -15,6 +15,7 @@ import {
 import type { Logger } from '@moooni/shared';
 import { LocalRateLimiter, type RateLimiter, type TelemetryQueue } from '@moooni/queue';
 import type { MetricsBuffer } from '@moooni/telemetry-storage';
+import { secondsToNextMonth, type UsageMeter } from './usage-meter.ts';
 import type { PrismaClient, ApiKeyType } from '@moooni/database';
 import { KeyResolver, type ResolvedKey } from './key-resolver.ts';
 import { normalizeEvent } from './normalize.ts';
@@ -37,6 +38,16 @@ export interface IngestionDeps {
   geo: GeoLookup;
   /** Per-key quotas; process-local when omitted. */
   rateLimiter?: RateLimiter;
+  /** Usage metering and organization quotas (ADR 0026); off when omitted. */
+  usage?: UsageMeter;
+}
+
+/** Why a request is refused before any event is processed. */
+export interface Denial {
+  status: 403 | 429;
+  code: 'ORG_SUSPENDED' | 'QUOTA_EXCEEDED' | 'RATE_LIMITED';
+  message: string;
+  retryAfter?: number;
 }
 
 /** Which event types each credential type may send. */
@@ -89,6 +100,7 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
   const keys = new KeyResolver(deps.prisma, deps.keyCacheTtlMs);
   const limiter = deps.rateLimiter ?? new LocalRateLimiter();
   const { metrics } = deps;
+  const meter = deps.usage ?? null;
 
   await app.register(cors, {
     origin: true,
@@ -202,13 +214,35 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
     return key;
   }
 
-  /** Per-key quota for `n` events: seconds to wait, 0 when allowed. */
-  async function quota(key: ResolvedKey, n: number): Promise<number> {
+  /**
+   * Admission of `n` events (ADR 0026): the organization must not be suspended or over its monthly quota, and the key
+   * must be within its rate limit. Returns null when admitted.
+   */
+  async function admit(key: ResolvedKey, n: number): Promise<Denial | null> {
+    if (key.suspended) {
+      metrics.inc('ingest.events.org_suspended', n);
+      return { status: 403, code: 'ORG_SUSPENDED', message: 'This organization is suspended; contact the platform administrator' };
+    }
+    if (meter && key.monthlyEventQuota !== null) {
+      const used = await meter.monthToDate(key.organizationId);
+      if (used >= key.monthlyEventQuota) {
+        metrics.inc('ingest.events.quota_exceeded', n);
+        return {
+          status: 429,
+          code: 'QUOTA_EXCEEDED',
+          message: `Monthly event quota of ${key.monthlyEventQuota} reached; it resets at the start of next month (UTC)`,
+          retryAfter: Math.min(3600, secondsToNextMonth(Date.now())),
+        };
+      }
+    }
     const tLimit = performance.now();
     const wait = await limiter.take(key.id, n, key.rateLimitPerSec);
     metrics.observe('ingest.ratelimit_ms', performance.now() - tLimit);
-    if (wait > 0) metrics.inc('ingest.events.rate_limited', n);
-    return wait;
+    if (wait > 0) {
+      metrics.inc('ingest.events.rate_limited', n);
+      return { status: 429, code: 'RATE_LIMITED', message: 'Ingestion quota exceeded for this key', retryAfter: wait };
+    }
+    return null;
   }
 
   /** Normalize and enqueue raw envelopes (≤ maxEventsPerBatch); the quota has already been taken. */
@@ -258,8 +292,14 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
         deps.logger.error({ err }, 'enqueue failed');
         res = { ok: false, retryAfterSec: 10 };
       }
-      if (res.ok) accepted += l.events.length;
-      else {
+      if (res.ok) {
+        accepted += l.events.length;
+        if (meter) {
+          const byType = new Map<string, number>();
+          for (const e of l.events) byType.set(e.eventType, (byType.get(e.eventType) ?? 0) + 1);
+          for (const [type, count] of byType) meter.add(key.organizationId, key.projectId, type, count);
+        }
+      } else {
         retryAfter = Math.max(retryAfter ?? 0, res.retryAfterSec ?? 5);
         for (const index of l.idx) rejected.push({ index, reason: 'overloaded', retryable: true });
       }
@@ -288,8 +328,8 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
         `Invalid batch: ${first ? `${first.instancePath || '/'} ${first.message}` : ''}`,
       );
     }
-    const wait = await quota(key, body.events.length);
-    if (wait > 0) return sendError(reply, 429, 'RATE_LIMITED', 'Ingestion quota exceeded for this key', wait);
+    const denied = await admit(key, body.events.length);
+    if (denied) return sendError(reply, denied.status, denied.code, denied.message, denied.retryAfter);
     const { accepted, rejected, retryAfter } = await ingestEvents(req, key, endpointTypes, body.events);
     if (accepted === 0 && retryAfter) {
       return sendError(reply, 429, 'OVERLOADED', 'Ingestion is temporarily overloaded', retryAfter);
@@ -301,7 +341,7 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
   for (const [name, types] of Object.entries(ENDPOINTS)) {
     app.post(`/api/v1/ingest/${name}`, timed(native(types)));
   }
-  registerOtlp(app, { authenticate, quota, ingestEvents, metrics, timed });
+  registerOtlp(app, { authenticate, admit, ingestEvents, metrics, timed });
 }
 
 export type { ApiKeyType };

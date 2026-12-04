@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { createQueue } from '@moooni/queue';
-import { createArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse } from '@moooni/telemetry-storage';
+import { createArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgUsageStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse } from '@moooni/telemetry-storage';
 import { SUPPORTED_EVENT_TYPES, runAllMigrations, startWorker, type WorkerRuntime } from '@moooni/worker';
 import { buildIngestionServer, createIngestion, type IngestionRuntime } from '@moooni/ingestion';
 import { buildApp, bootstrapFirstAdmin } from './index.ts';
@@ -38,6 +38,7 @@ if (config.roles.has('api')) {
     issues: clickhouse ? new ChIssueStore(clickhouse, new PgIssueStore(pool, { events: 'claims' })) : new PgIssueStore(pool),
     artifacts: createArtifactStore(config.artifacts),
     platformMetrics: new PgPlatformMetricsStore(pool),
+    usage: new PgUsageStore(pool),
     infraMetrics: clickhouse ? new ChMetricStore(clickhouse) : new PgMetricStore(pool),
     uptime: clickhouse ? new ChUptimeStore(clickhouse, pool) : new PgUptimeStore(pool),
     traces: clickhouse

@@ -80,6 +80,23 @@ export interface LogStore {
 }
 
 /** Internal self-monitoring counters, aggregated per minute. */
+/** Accepted events of one organization, project, UTC day (YYYY-MM-DD) and event type (ADR 0026). */
+export interface UsageRow {
+  organizationId: string;
+  projectId: string;
+  day: string;
+  eventType: string;
+  events: number;
+}
+
+export interface UsageStore {
+  /** Adds counts (upsert); called by ingestion replicas with buffered counts. */
+  increment(rows: UsageRow[]): Promise<void>;
+  /** Total events per organization over [fromDay, toDay] (inclusive). */
+  totals(organizationIds: string[], fromDay: string, toDay: string): Promise<Map<string, number>>;
+  daily(organizationId: string, fromDay: string, toDay: string): Promise<UsageRow[]>;
+}
+
 export interface PlatformMetricsStore {
   increment(values: Record<string, number>, at?: Date): Promise<void>;
   /** Per-minute series for the given metrics. */

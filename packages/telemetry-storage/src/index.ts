@@ -42,3 +42,4 @@ export { ChMetricStore } from './ch/metric-store.ts';
 export { ChTraceStore } from './ch/trace-store.ts';
 export { ChIssueStore } from './ch/issue-store.ts';
 export { ChUptimeStore } from './ch/uptime-store.ts';
+export { PgUsageStore } from './pg/usage.ts';
