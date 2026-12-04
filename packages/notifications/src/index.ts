@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import nodemailer from 'nodemailer';
+import nodemailer, { type Transporter } from 'nodemailer';
 import { SsrfError, guardedPost, type SsrfGuard } from '@moooni/uptime';
 
 export const CHANNEL_TYPES = ['email', 'telegram', 'slack', 'discord', 'teams', 'webhook'] as const;
@@ -170,7 +170,7 @@ export interface SenderOptions {
   smtpUrl?: string;
   smtpFrom?: string;
   /** Test hook: replaces the SMTP transport. */
-  mailTransport?: nodemailer.Transporter;
+  mailTransport?: Transporter;
   timeoutMs?: number;
 }
 
@@ -185,7 +185,7 @@ export class DeliveryError extends Error {
 /** Sends one message to one channel. Throws DeliveryError (retryable or not). */
 export class NotificationSender {
   readonly #o: SenderOptions;
-  #mail: nodemailer.Transporter | null = null;
+  #mail: Transporter | null = null;
   constructor(o: SenderOptions) {
     this.#o = o;
   }
@@ -222,7 +222,7 @@ export class NotificationSender {
     throw new DeliveryError(`HTTP ${res.status}${c.type === 'telegram' ? '' : `: ${res.body.slice(0, 200)}`}`, retryable);
   }
 
-  #transport(): nodemailer.Transporter {
+  #transport(): Transporter {
     if (this.#o.mailTransport) return this.#o.mailTransport;
     if (!this.#o.smtpUrl) throw new DeliveryError('SMTP is not configured (SMTP_URL)', false);
     this.#mail ??= nodemailer.createTransport(this.#o.smtpUrl);

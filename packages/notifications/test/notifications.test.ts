@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import nodemailer from 'nodemailer';
+import nodemailer, { type SendMailOptions } from 'nodemailer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SsrfGuard } from '@moooni/uptime';
 import { ChannelConfigError, DeliveryError, NotificationSender, describeChannel, parseChannelConfig, render, type NotificationMessage } from '../src/index.ts';
@@ -92,7 +92,7 @@ describe('sending', () => {
     const transport = nodemailer.createTransport({ jsonTransport: true });
     const sent: string[] = [];
     const orig = transport.sendMail.bind(transport);
-    transport.sendMail = (async (o: nodemailer.SendMailOptions) => {
+    transport.sendMail = (async (o: SendMailOptions) => {
       const info = await orig(o);
       sent.push((info as unknown as { message: string }).message);
       return info;

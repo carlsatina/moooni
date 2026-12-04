@@ -100,7 +100,7 @@ Users cannot grant a role above their own; an organization always keeps at least
 
 ## Known gaps (planned)
 - MFA (TOTP) and OIDC SSO — Phase 8.
-- Dependency advisories (`pnpm audit --prod`, 2026-12-04): `nodemailer` 7.0.13 (alert e-mail; fixed in ≥ 10.1.4, a major upgrade)
-  and `effect` (Prisma tooling) — upgrades pending.
+- Dependency advisories: `pnpm audit --prod` is clean as of 2026-12-04 (nodemailer upgraded to 10.6.3; `effect` pinned to
+  ^3.22.6 by a pnpm override until a stable Prisma release ships it). Re-run it before each release.
 - No external dynamic scanner (e.g. OWASP ZAP) is run; the sweep above is the automated check.
 - The ingestion service's own responses (JSON only) do not set the browser security headers.
