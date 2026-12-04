@@ -87,6 +87,11 @@ describe('uptime monitors', () => {
     expect(outages).toHaveLength(1);
     expect(outages[0]).toMatchObject({ error: 'unexpected status 503' });
     expect(outages[0].to).not.toBeNull();
+    // Query parameters next to the time range are honoured (failures only, limit).
+    const failed = (await call(ctx, s, 'GET', `/api/v1/projects/${project}/monitors/${id}/checks?failures=true`)).json().data;
+    expect(failed).toHaveLength(4);
+    expect(failed.every((c: { ok: boolean }) => !c.ok)).toBe(true);
+    expect((await call(ctx, s, 'GET', `/api/v1/projects/${project}/monitors/${id}/checks?limit=2`)).json().data).toHaveLength(2);
   });
 
   it('refuses private targets when a monitor is created', async () => {

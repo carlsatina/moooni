@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
-import { Activity, BarChart3, Bug, Building2, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Server, Settings, Sun, Users, X, History, HardDrive } from '@lucide/vue';
+import { Activity, BarChart3, Bug, Building2, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Server, Settings, Sun, Users, X, History, HardDrive, BellRing, Siren } from '@lucide/vue';
 import { useAuth } from '@/stores/auth';
+import NotificationBell from '@/components/app/NotificationBell.vue';
 import { useTheme } from '@/composables/useTheme';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -25,6 +26,9 @@ const nav = computed(() => [
       { to: '/analytics', label: 'Analytics', icon: BarChart3, show: auth.can('telemetry:read') },
       { to: '/logs', label: 'Logs', icon: ScrollText, show: auth.can('telemetry:read') },
       { to: '/infrastructure', label: 'Infrastructure', icon: HardDrive, show: auth.can('telemetry:read') },
+      { to: '/uptime', label: 'Uptime', icon: Activity, show: auth.can('telemetry:read') },
+      { to: '/incidents', label: 'Incidents', icon: Siren, show: auth.can('telemetry:read') },
+      { to: '/alerts', label: 'Alerts', icon: BellRing, show: auth.can('telemetry:read') },
     ],
   },
   {
@@ -107,6 +111,7 @@ async function logout() {
       <header class="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background/85 px-4 backdrop-blur">
         <Button variant="ghost" size="icon" class="lg:hidden" aria-label="Open menu" @click="mobileOpen = true"><Menu class="size-4" /></Button>
         <div class="ml-auto flex items-center gap-1">
+          <NotificationBell />
           <Button variant="ghost" size="icon" :aria-label="theme.dark.value ? 'Light theme' : 'Dark theme'" @click="theme.toggle()">
             <Sun v-if="theme.dark.value" class="size-4" />
             <Moon v-else class="size-4" />

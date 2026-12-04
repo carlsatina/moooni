@@ -25,6 +25,9 @@ export default defineConfig({
       WEB_DIST_DIR: 'apps/web/dist',
       INGEST_KEY_CACHE_TTL_MS: '0',
       WORKER_POLL_INTERVAL_MS: '100',
+      // The uptime spec runs its target site and webhook receiver on 127.0.0.1; channels need an encryption key.
+      UPTIME_ALLOW_CIDRS: '127.0.0.1/32',
+      MOOONI_ENCRYPTION_KEY: 'ZTJlLW9ubHktZW5jcnlwdGlvbi1rZXktMzItYnl0ZXM=',
     },
   },
 });

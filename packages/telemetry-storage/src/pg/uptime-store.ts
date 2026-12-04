@@ -77,11 +77,11 @@ export class PgUptimeStore implements UptimeStore {
     return out;
   }
 
-  async checks(scope: TenantScope, monitorId: string, from: Date, to: Date, limit: number): Promise<UptimeCheckRow[]> {
+  async checks(scope: TenantScope, monitorId: string, from: Date, to: Date, limit: number, failuresOnly = false): Promise<UptimeCheckRow[]> {
     const { rows } = await this.#pool.query(
       `SELECT ts, ok, status_code, latency_ms, error FROM telemetry.uptime_results
-       WHERE organization_id = $1 AND project_id = $2 AND monitor_id = $3 AND ts >= $4 AND ts < $5 ORDER BY ts DESC LIMIT $6`,
-      [scope.organizationId, scope.projectId, monitorId, from, to, limit],
+       WHERE organization_id = $1 AND project_id = $2 AND monitor_id = $3 AND ts >= $4 AND ts < $5 AND (NOT $7 OR NOT ok) ORDER BY ts DESC LIMIT $6`,
+      [scope.organizationId, scope.projectId, monitorId, from, to, limit, failuresOnly],
     );
     return rows.map(row);
   }

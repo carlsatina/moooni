@@ -81,6 +81,19 @@ see [`agents/infrastructure-go/README.md`](../../agents/infrastructure-go/README
 Docker socket proxy). Servers appear under **Infrastructure** after their first heartbeat and turn offline after three
 missed intervals.
 
+## Uptime checks and alerts
+- Uptime checks run from the Moooni container. Private, loopback, link-local (cloud metadata) and other internal
+  addresses are refused, also after redirects and DNS changes. To monitor internal services, allow their ranges
+  explicitly: `UPTIME_ALLOW_CIDRS=10.20.0.0/16,192.168.1.10/32`. The same rule applies to webhook notification
+  channels.
+- Notification channels (Slack, Discord, Teams, Telegram, webhook, e-mail) are stored encrypted with
+  `MOOONI_ENCRYPTION_KEY`; keep that key in your backups — without it, channels must be re-entered.
+- E-mail channels need an SMTP server: `SMTP_URL=smtp://user:pass@smtp.example.com:587` (or `smtps://…:465`) and
+  `SMTP_FROM="Moooni <alerts@example.com>"`.
+- Notifications link to `PUBLIC_URL/incidents/<id>`, so set `PUBLIC_URL` to the address people use.
+- Webhook channels with a secret send `X-Moooni-Signature: t=<unix>,v1=<hex>`; verify it as
+  `HMAC-SHA256(secret, "<t>.<raw body>")` and reject old timestamps.
+
 ## Retention
 `RETENTION_LOGS_DAYS` (default 14), `RETENTION_ERRORS_DAYS` (30), `RETENTION_METRICS_DAYS` (raw infrastructure
 samples, 7) and `RETENTION_METRICS_ROLLUP_DAYS` (hourly metric rollups, 90). An hourly job drops whole daily partitions older than this, so retention never

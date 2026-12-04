@@ -53,3 +53,13 @@ export type IssueDetail = Get<'/api/v1/issues/{issueId}'>;
 export type ErrorEventItem = Get<'/api/v1/issues/{issueId}/events'>['data'][number];
 export type IssueActivityItem = Get<'/api/v1/issues/{issueId}/activity'>['data'][number];
 export type IssueStatus = IssueListItem['status'];
+
+export type Monitor = Get<'/api/v1/projects/{projectId}/monitors'>['data'][number];
+export type MonitorDetail = Get<'/api/v1/projects/{projectId}/monitors/{monitorId}'>['data'];
+export type MaintenanceWindow = Get<'/api/v1/projects/{projectId}/maintenance'>['data'][number];
+export type AlertRule = Get<'/api/v1/projects/{projectId}/alert-rules'>['data'][number];
+export type Channel = Get<'/api/v1/organizations/{orgId}/channels'>['data'][number];
+export type IncidentItem = Get<'/api/v1/organizations/{orgId}/incidents'>['data'][number];
+export type IncidentDetail = Get<'/api/v1/organizations/{orgId}/incidents/{incidentId}'>['data'];
+export type SilenceItem = Get<'/api/v1/organizations/{orgId}/silences'>['data'][number];
+export type InAppNotification = Get<'/api/v1/me/notifications'>['data'][number];

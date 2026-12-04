@@ -62,7 +62,7 @@ export interface UptimeStore {
   recordStatus(scope: TenantScope, monitorId: string, ts: Date, status: string, error: string | null): Promise<void>;
   /** Most recent checks per monitor (newest first), for status bars. */
   recent(scope: TenantScope, monitorIds: string[], perMonitor: number): Promise<Map<string, UptimeCheckRow[]>>;
-  checks(scope: TenantScope, monitorId: string, from: Date, to: Date, limit: number): Promise<UptimeCheckRow[]>;
+  checks(scope: TenantScope, monitorId: string, from: Date, to: Date, limit: number, failuresOnly?: boolean): Promise<UptimeCheckRow[]>;
   series(scope: TenantScope, monitorId: string, from: Date, to: Date, maxPoints?: number): Promise<{ stepSeconds: number; points: UptimeBucket[] }>;
   /** Time-weighted availability per monitor over [from, to), with maintenance intervals excluded. */
   availability(scope: TenantScope, monitorIds: string[], from: Date, to: Date, maintenance?: Map<string, Interval[]>): Promise<Availability[]>;

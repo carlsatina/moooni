@@ -358,15 +358,15 @@ export async function uptimeRoutes(app: App, s: Services): Promise<void> {
       schema: {
         tags: ['uptime'],
         params: Type.Object({ projectId: Uuid, monitorId: Uuid }),
-        querystring: Type.Intersect([Range, Type.Object({ limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })), failures: Type.Optional(Type.Boolean()) })]),
+        // One object: with removeAdditional, each allOf branch would strip the other's properties.
+        querystring: Type.Object({ ...Range.properties, limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })), failures: Type.Optional(Type.Boolean()) }),
         response: { 200: Type.Object({ data: Type.Array(Recent) }), ...errorResponses },
       },
     },
     async (req) => {
       const { m, scope } = await loadMonitor(req, req.params.projectId, req.params.monitorId, 'telemetry:read');
       const { from, to } = range(req.query, DAY, 31 * DAY);
-      const rows = await s.uptime.checks(scope, m.id, from, to, req.query.limit ?? 100);
-      return { data: req.query.failures ? rows.filter((r) => !r.ok) : rows };
+      return { data: await s.uptime.checks(scope, m.id, from, to, req.query.limit ?? 100, req.query.failures ?? false) };
     },
   );
 

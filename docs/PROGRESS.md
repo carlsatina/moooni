@@ -5,8 +5,8 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 **Legend:** `[ ]` not started · `[~]` in progress · `[x]` done (implemented **and** tested) · `[!]` blocked
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
-**Current phase:** Phase 4 — Infrastructure monitoring (agent, storage, registry, API and dashboards done; 2 h resource/outage benchmark running). Phases 1 and 2 complete; Phase 3 complete except the 50 M-row log benchmark (needs ~30 GB disk).
-**Next up:** (1) record the agent benchmark result (`tests/performance/run-agent-benchmark.ts`); (2) Phase 5 UI — Uptime, Alerts, Incidents pages + notification bell, then e2e. Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; Node SDK process metrics; Docker container logs in the agent; verify the systemd unit on a real systemd host.
+**Current phase:** Phase 5 complete (uptime, alerting, incidents, notifications, UI). Phase 4 complete except the 2 h agent benchmark (running). Phases 1 and 2 complete; Phase 3 complete except the 50 M-row log benchmark (needs ~30 GB disk).
+**Next up:** (1) record the agent benchmark result (`tests/performance/run-agent-benchmark.ts`); (2) Phase 6 — application performance (transactions, percentiles, slow endpoints). Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; Node SDK process metrics; Docker container logs in the agent; verify the systemd unit on a real systemd host.
 
 ---
 
@@ -119,8 +119,10 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [x] Alert engine (rules, windows, consecutive thresholds, cooldown, dedup, grouping, silences, escalation) — 2026-12-04: `apps/worker/src/alerts` — 7 rule kinds, per-rule/per-project grouping with advisory locks, batched updates, reminders, escalation, maintenance + silences — ADR 0015
 - [x] Incidents (states, ack, assign, timeline) — 2026-12-04: API `/organizations/:id/incidents…` (status, assign, comments, timeline with deliveries); manual resolve closes firing alerts (re-fire opens a new incident)
 - [x] Notification adapters: SMTP, Telegram, Slack, Discord, Teams, webhook, in-app (+ retry, storm protection) — 2026-12-04: `packages/notifications`; encrypted channel settings; HMAC-signed webhooks; outbox with backoff retries; per-channel rate limit. Slack/Discord/Teams/Telegram/SMTP verified by payload tests only (no real accounts used)
-- [ ] Uptime / Alerts / Incidents UI
-- [~] Acceptance tests — 2026-12-04: `tests/integration/alerting.int.test.ts`: dispatch < 30 s after threshold (measured in ms), no alert on a single transient failure (threshold 3), 500 failing monitors → 1 incident and ≤ 2 messages; SSRF suite in `packages/uptime/test`. Missing: UI e2e
+- [x] Uptime / Alerts / Incidents UI — 2026-12-04: Uptime (monitors, maintenance windows), monitor detail (SLA 24h–90d, latency chart, outages, failed checks), Alerts (rules, channels with test send, silences), Incidents list/detail (ack, investigate, resolve, assign, comments, timeline, deliveries), header notification bell
+- [x] Acceptance tests — 2026-12-04: `tests/integration/alerting.int.test.ts`: dispatch < 30 s after threshold (measured in ms), no alert on a single transient failure (threshold 3), 500 failing monitors → 1 incident and ≤ 2 messages; SSRF suite in `packages/uptime/test`; e2e `tests/e2e/uptime-alerting.spec.ts` (real worker: monitor down → webhook + incident → ack → auto-resolve)
+
+**Phase 5 known limitations:** no ICMP checks; checks run from one location (the server); Slack/Discord/Teams/Telegram/SMTP payloads tested against local receivers only, not real accounts; per-channel rate limit is per worker process; rule evaluation is a single loop per worker (shard in Phase 8); status pages (public) not in scope.
 
 ## Phase 6 — Application performance
 - [ ] Transactions from browser + node SDKs, route templates, cardinality cap
@@ -214,3 +216,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Log volume rollup `telemetry.log_volume` (ADR 0012, migration 0004): exact, maintained in the insert statement; histogram/services/overview use it; 20 M benchmark re-run PASS |
 | 2026-12-04 | Phase 4: Go agent (collectors, Docker module, buffered transport, image, systemd unit, cross builds), METRIC/HEARTBEAT ingestion, metric storage + hourly rollups (ADR 0013), server/container registry, infrastructure API and dashboards, agent end-to-end and benchmark scripts |
 | 2026-12-04 | Fix: Prisma sessions pinned to UTC — with a non-UTC PostgreSQL `TimeZone` the pg adapter stored every DateTime shifted by the server offset (session expiry, audit times, …); Docker PostgreSQL defaults to UTC, so existing compose deployments were unaffected || 2026-12-04 | Phase 5 backend: uptime checks + SSRF guard + scheduler + SLA (ADR 0014); alert engine, incidents, notification channels with outbox delivery and storm protection (ADR 0015); `SMTP_URL`/`SMTP_FROM` settings; 198 tests pass |
+| 2026-12-04 | Phase 5 UI: Uptime, monitor detail, Alerts (rules/channels/silences), Incidents, notification bell; e2e uptime→incident flow. Fix: monitor checks query dropped `failures`/`limit` (TypeBox Intersect + ajv removeAdditional) |
