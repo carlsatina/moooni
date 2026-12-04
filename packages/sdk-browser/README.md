@@ -46,6 +46,19 @@ Errors from scripts on other origins appear only as "Script error." unless those
 (`crossorigin` attribute + `Access-Control-Allow-Origin`). Frames are marked in-app when they come from the page's
 own origin. Upload source maps from CI to see original file names and lines: [guide](../../docs/guides/source-maps.md).
 
+## Performance (tracing)
+Set `tracesSampleRate` (0–1, default 0 = off) to record page loads and SPA navigations as transactions: Navigation
+Timing phases, resource loads, `fetch`/XHR request spans and **Web Vitals** (LCP, FCP, CLS, INP, TTFB). A transaction
+ends after one second without network activity.
+
+Requests to the page's own origin carry a W3C `traceparent` header so your backend's transaction (Node SDK) joins
+the same trace. For APIs on other origins list them, and allow the header in their CORS configuration
+(`Access-Control-Allow-Headers: traceparent`):
+
+```ts
+Monitor.init({ …, tracesSampleRate: 0.2, tracePropagationTargets: ['https://api.example.com'], routeName: (p) => p.replace(/\/\d+/g, '/:id') });
+```
+
 ## Options
 | Option | Default | |
 |---|---|---|
@@ -62,6 +75,9 @@ own origin. Upload source maps from CI to see original file names and lines: [gu
 | `sampleRate` | `1` | fraction of page loads that send analytics |
 | `maxEventsPerMinute` | `300` | client-side rate limit (protects against loops) |
 | `maxBatchSize` / `flushInterval` / `maxQueueSize` | `20` / `5000` ms / `500` | batching |
+| `tracesSampleRate` | `0` | fraction of page loads / navigations recorded as transactions |
+| `tracePropagationTargets` | `[]` | other-origin URLs (prefix strings or RegExps) that receive `traceparent` |
+| `routeName(path)` | — | transaction name for a path (the server also folds numeric and UUID segments) |
 | `beforeSend(event)` | — | return a modified event, or `null` to drop it |
 | `debug` | `false` | log SDK problems to the console |
 

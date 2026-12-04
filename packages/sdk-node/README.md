@@ -55,6 +55,23 @@ In-app frames (outside `node_modules`) include the source lines around the error
 stack trace view. Keys that look sensitive (password, token, auth, cookie, card…) are replaced with `[Filtered]` in
 attributes and tags; the server scrubs again.
 
+## Performance (tracing)
+Set `tracesSampleRate` (0–1, default 0 = off). Requests handled by the Express / Fastify integrations become
+transactions named by their route template (`GET /orders/:id`); outgoing `fetch` and `http(s)` calls are recorded
+as spans and carry a W3C `traceparent` header, so downstream services that use Moooni join the same trace. An
+incoming `traceparent` continues the caller's trace and follows its sampling decision.
+
+```ts
+import pg from 'pg';
+Monitor.instrumentPg(pg);                                  // db.query spans (query text, never values)
+await Monitor.startSpan('function', 'price calculation', () => price(cart));
+await Monitor.startTransaction('send-invoices', 'job', () => sendInvoices());   // jobs and consumers
+queue.publish({ ...msg, traceparent: Monitor.traceparent() });                 // hand the trace to a consumer
+// consumer: Monitor.startTransaction('process-order', 'queue.process', () => handle(msg), msg.traceparent)
+```
+
+`tracePropagation: false` stops adding the header to outgoing requests.
+
 ## Options
 | Option | Default | |
 |---|---|---|
@@ -64,4 +81,5 @@ attributes and tags; the server scrubs again.
 | `contextLines` | `true` | read source lines for in-app frames |
 | `minLogSeverity` | `INFO` | |
 | `flushInterval` / `maxBatchSize` / `maxQueueSize` | `2000` ms / `100` / `5000` | batching (gzip, retry with backoff + jitter, `Retry-After`) |
+| `tracesSampleRate` / `tracePropagation` | `0` / `true` | performance monitoring; `traceparent` on outgoing calls |
 | `ignoreErrors`, `beforeSend`, `debug` | | |

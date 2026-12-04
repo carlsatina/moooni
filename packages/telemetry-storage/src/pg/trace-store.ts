@@ -4,6 +4,8 @@ import type { TenantScope } from '../types.ts';
 import type { PerfPoint, PerfQuery, PerfStats, TraceSpan, TraceStore, TraceTransaction, TransactionRow, TransactionSample, VitalsRow } from '../trace-types.ts';
 
 const HOUR = 3_600_000;
+/** Requests per minute with 4 significant digits (low rates must not round to 0). */
+const rate = (x: number) => Number(x.toPrecision(4));
 const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
 /** Latency histogram: bucket b holds durations in [1.1^b − 1, 1.1^(b+1) − 1) ms. */
 const BUCKET_SQL = `LEAST(250, floor(ln(duration_ms + 1) / ln(1.1)))::smallint`;
@@ -149,7 +151,7 @@ export class PgTraceStore implements TraceStore {
       const r = rows[0]!;
       const n = Number(r.n);
       const p = (r.p as number[] | null) ?? [null, null, null, null];
-      return { exact: true, count: Math.round(n), throughput: r1(n / minutes)!, errorRate: n ? Number(r.e) / n : 0, avg: r1(r.a), p50: r1(p[0]), p75: r1(p[1]), p95: r1(p[2]), p99: r1(p[3]) };
+      return { exact: true, count: Math.round(n), throughput: rate(n / minutes), errorRate: n ? Number(r.e) / n : 0, avg: r1(r.a), p50: r1(p[0]), p75: r1(p[1]), p95: r1(p[2]), p99: r1(p[3]) };
     }
     const params: unknown[] = [];
     const { rows } = await this.#pool.query(
@@ -167,7 +169,7 @@ export class PgTraceStore implements TraceStore {
       d += Number(r.d);
     }
     const [p50, p75, p95, p99] = histogramPercentiles(hist);
-    return { exact: false, count: Math.round(n), throughput: r1(n / minutes)!, errorRate: n ? e / n : 0, avg: n ? r1(d / n) : null, p50: p50!, p75: p75!, p95: p95!, p99: p99! };
+    return { exact: false, count: Math.round(n), throughput: rate(n / minutes), errorRate: n ? e / n : 0, avg: n ? r1(d / n) : null, p50: p50!, p75: p75!, p95: p95!, p99: p99! };
   }
 
   async series(q: PerfQuery, maxPoints = 120): Promise<{ stepSeconds: number; points: PerfPoint[] }> {
@@ -184,7 +186,7 @@ export class PgTraceStore implements TraceStore {
       );
       return {
         stepSeconds: step,
-        points: rows.map((r) => ({ ts: (r.b as Date).toISOString(), count: Math.round(Number(r.n)), errors: Math.round(Number(r.e)), p50: r1((r.p as number[])[0]), p95: r1((r.p as number[])[1]) })),
+        points: fillBuckets(q, step, rows.map((r) => ({ ts: (r.b as Date).toISOString(), count: Math.round(Number(r.n)), errors: Math.round(Number(r.e)), p50: r1((r.p as number[])[0]), p95: r1((r.p as number[])[1]) }))),
       };
     }
     const { rows } = await this.#pool.query(
@@ -203,10 +205,14 @@ export class PgTraceStore implements TraceStore {
     }
     return {
       stepSeconds: step,
-      points: [...by.entries()].map(([ts, x]) => {
-        const [p50, p95] = histogramPercentiles(x.hist, [0.5, 0.95]);
-        return { ts, count: Math.round(x.n), errors: Math.round(x.e), p50: p50!, p95: p95! };
-      }),
+      points: fillBuckets(
+        q,
+        step,
+        [...by.entries()].map(([ts, x]) => {
+          const [p50, p95] = histogramPercentiles(x.hist, [0.5, 0.95]);
+          return { ts, count: Math.round(x.n), errors: Math.round(x.e), p50: p50!, p95: p95! };
+        }),
+      ),
     };
   }
 
@@ -224,7 +230,7 @@ export class PgTraceStore implements TraceStore {
       out = rows.map((r) => {
         const n = Number(r.n);
         const p = r.p as number[];
-        return { name: r.name, op: r.op, count: Math.round(n), throughput: r1(n / minutes)!, errorRate: n ? Number(r.e) / n : 0, avg: r1(r.a), p50: r1(p[0]), p75: r1(p[1]), p95: r1(p[2]), p99: r1(p[3]) };
+        return { name: r.name, op: r.op, count: Math.round(n), throughput: rate(n / minutes), errorRate: n ? Number(r.e) / n : 0, avg: r1(r.a), p50: r1(p[0]), p75: r1(p[1]), p95: r1(p[2]), p99: r1(p[3]) };
       });
     } else {
       const { rows } = await this.#pool.query(
@@ -243,7 +249,7 @@ export class PgTraceStore implements TraceStore {
       }
       out = [...by.values()].map((x) => {
         const [p50, p75, p95, p99] = histogramPercentiles(x.hist);
-        return { name: x.name, op: x.op, count: Math.round(x.n), throughput: r1(x.n / minutes)!, errorRate: x.n ? x.e / x.n : 0, avg: x.n ? r1(x.d / x.n) : null, p50: p50!, p75: p75!, p95: p95!, p99: p99! };
+        return { name: x.name, op: x.op, count: Math.round(x.n), throughput: rate(x.n / minutes), errorRate: x.n ? x.e / x.n : 0, avg: x.n ? r1(x.d / x.n) : null, p50: p50!, p75: p75!, p95: p95!, p99: p99! };
       });
     }
     const total = out.reduce((a, x) => a + x.count * (x.avg ?? 0), 0);
@@ -345,4 +351,13 @@ export class PgTraceStore implements TraceStore {
       client.release();
     }
   }
+}
+
+/** Every bucket of the range, in order: empty ones have count 0 and no percentiles (charts show gaps, not lines). */
+function fillBuckets(q: PerfQuery, step: number, points: PerfPoint[]): PerfPoint[] {
+  const byTs = new Map(points.map((p) => [Date.parse(p.ts), p]));
+  const ms = step * 1000;
+  const out: PerfPoint[] = [];
+  for (let t = Math.floor(q.from.getTime() / ms) * ms; t < q.to.getTime(); t += ms) out.push(byTs.get(t) ?? { ts: new Date(t).toISOString(), count: 0, errors: 0, p50: null, p95: null });
+  return out;
 }

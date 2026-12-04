@@ -20,3 +20,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0013 | Infrastructure metrics: typed samples, hourly rollups, registry in Prisma | Accepted |
 | 0014 | Uptime checks: scheduler, SSRF guard, status history and SLA | Accepted |
 | 0015 | Alerting: rule evaluation, incident grouping and notification delivery | Accepted |
+| 0016 | Performance monitoring: transactions, spans and distributed traces | Accepted |

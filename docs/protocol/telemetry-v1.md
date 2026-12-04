@@ -13,9 +13,9 @@ How SDKs, agents and custom clients send telemetry to Moooni. Contracts live in
 | `POST /api/v1/ingest/errors` | `ERROR` |
 | `POST /api/v1/ingest/metrics` | `METRIC` (infrastructure agent) |
 | `POST /api/v1/ingest/heartbeat` | `HEARTBEAT` (infrastructure agent) |
+| `POST /api/v1/ingest/traces` | `TRANSACTION` |
 
-More endpoints (`/traces`) are added as each type gets storage.
-Until then, unsupported types are rejected **per event** with `event_type_not_supported_yet`.
+Types without storage (`SESSION`, `SPAN`) are rejected **per event** with `event_type_not_supported_yet`.
 
 ## Authentication
 
@@ -135,6 +135,24 @@ sample after start has no rates); arrays hold at most 64 entries.
 kernel, arch, cpu_model, cores, mem_total, boot_time (epoch s), virtualization? }`, `docker? { enabled, available }`,
 `buffer? { batches, bytes, dropped }`. The newest heartbeat per host updates the server's inventory; an older one
 (replayed after an outage) does not.
+
+### Transaction `data` (TRANSACTION)
+
+One event per **trace segment**: the work one service did for one request, page load, navigation or job, with its
+spans inline. Design in [ADR 0016](../adr/0016-transactions-and-traces.md).
+
+- Envelope `trace_id` (32 lowercase hex) and `span_id` (16 hex, the segment's own span) are **required**
+  (`trace_ids_required`). The envelope `timestamp` is the segment's start.
+- `name` (≤ 512; route template such as `GET /orders/:id`, or a page path; ids and query strings are folded
+  server-side), `op` (`http.server`, `pageload`, `navigation`, `job`, …), `duration_ms`, `status` (`ok`, `error`,
+  `cancelled`, …), `parent_span_id?` (the caller's span, from the incoming `traceparent`), `sample_rate?` (0–1; counts
+  are weighted by `1 / sample_rate`), `http? { method, status_code, url }` (query removed),
+  `measurements? { lcp, fcp, ttfb, inp, cls }` (browser page loads, ms except CLS).
+- `spans[]` (≤ 1000): `span_id`, `parent_span_id`, `op` (`http.client`, `db.query`, `resource.script`, …),
+  `description?` (≤ 2048; HTTP descriptions lose their query string), `start_offset_ms` (from the segment start),
+  `duration_ms`, `status?`, `data?` (flat string / number / boolean values).
+- Propagation: SDKs send `traceparent: 00-<trace_id>-<span id of the outgoing call>-<01 sampled | 00>` to downstream
+  services, which continue the trace and follow the sampling flag.
 
 ### Envelope fields
 | Field | Required | Notes |

@@ -5,8 +5,8 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 **Legend:** `[ ]` not started · `[~]` in progress · `[x]` done (implemented **and** tested) · `[!]` blocked
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
-**Current phase:** Phase 5 complete (uptime, alerting, incidents, notifications, UI). Phase 4 complete except the 2 h agent benchmark (running). Phases 1 and 2 complete; Phase 3 complete except the 50 M-row log benchmark (needs ~30 GB disk).
-**Next up:** (1) record the agent benchmark result (`tests/performance/run-agent-benchmark.ts`); (2) Phase 6 — application performance (transactions, percentiles, slow endpoints). Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; Node SDK process metrics; Docker container logs in the agent; verify the systemd unit on a real systemd host.
+**Current phase:** Phase 6 complete (transactions, percentiles, Web Vitals, tracing in both SDKs, performance UI and trace waterfall). Phase 5 complete (uptime, alerting, incidents, notifications, UI). Phase 4 complete except the 2 h agent benchmark (running). Phases 1 and 2 complete; Phase 3 complete except the 50 M-row log benchmark (needs ~30 GB disk).
+**Next up:** (1) record the agent benchmark result (`tests/performance/run-agent-benchmark.ts`); (2) Phase 7 — scalability & correlation (ClickHouse stores, Redis queue, production compose, correlation timeline). Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; Node SDK process metrics; Docker container logs in the agent; verify the systemd unit on a real systemd host.
 
 ---
 
@@ -125,13 +125,15 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 **Phase 5 known limitations:** no ICMP checks; checks run from one location (the server); Slack/Discord/Teams/Telegram/SMTP payloads tested against local receivers only, not real accounts; per-channel rate limit is per worker process; rule evaluation is a single loop per worker (shard in Phase 8); status pages (public) not in scope.
 
 ## Phase 6 — Application performance
-- [ ] Transactions from browser + node SDKs, route templates, cardinality cap
-- [ ] Percentiles, throughput, error rate, slow endpoints
-- [ ] Core Web Vitals
-- [ ] DB / HTTP client / job instrumentation
-- [ ] W3C trace context propagation, span storage, sampling
-- [ ] Performance + trace waterfall UI
-- [ ] Acceptance tests
+- [x] Transactions from browser + node SDKs, route templates, cardinality cap — 2026-12-04: `TRANSACTION` events (one per trace segment, spans inline; ADR 0016), `/ingest/traces`; Node SDK express/fastify request transactions named by route template (404s → `<unmatched>`); browser `pageload` / `navigation` transactions; server-side name normalization (ids, UUIDs, hex, tokens → `:id`, query dropped); `TRACES_MAX_NAMES_PER_PROJECT` (1000) with overflow to `<other>`; tests in `traces.int.test.ts` + both SDK suites
+- [x] Percentiles, throughput, error rate, slow endpoints — 2026-12-04: exact `percentile_cont` from raw rows ≤ 48 h, hourly log-bucket histograms (~5 %) beyond; sample-rate weighted counts; API overview / transactions (sort by time spent, count, p95, errors) / transaction detail (series, slowest + recent samples, status codes); zero-filled series
+- [x] Core Web Vitals — 2026-12-04: browser SDK collects FCP, LCP, CLS, INP (slowest interaction), TTFB; p75 per page in `/performance/vitals` (≤ 7 days) with good / needs-improvement / poor colouring in the UI
+- [x] DB / HTTP client / job instrumentation — 2026-12-04: Node `fetch` + `http(s).request/get` spans, opt-in `Monitor.instrumentPg(pg)` (query text only), `startSpan`, `startTransaction` (jobs, queue consumers with a passed `traceparent`); browser fetch/XHR spans, Navigation Timing phases and resource spans
+- [x] W3C trace context propagation, span storage, sampling — 2026-12-04: `traceparent` in/out in Node (propagated even with tracing off), browser to same-origin + `tracePropagationTargets`; head sampling via `tracesSampleRate`, upstream decision followed; `telemetry.transactions` / `spans` daily partitions (`RETENTION_TRACES_DAYS` 7), rollup `RETENTION_TRACES_ROLLUP_DAYS` 90, purge on project/org deletion
+- [x] Performance + trace waterfall UI — 2026-12-04: `/performance` (filters range/kind/environment, stat cards, throughput + p50/p95 chart, transactions table, Web Vitals tab), transaction detail (stats, chart, status codes, slowest/recent → trace), `/traces/:traceId` waterfall (nested segments and spans across services, collapse, per-service colours, detail panel)
+- [x] Acceptance tests — 2026-12-04: browser → node → node trace as one waterfall (e2e `tests/e2e/performance-tracing.spec.ts`, real Chromium + two Node services with the SDK); percentiles equal `percentile_cont` of a 2 000-sample fixture and the rollup within 6 % (`traces.int.test.ts`); cardinality cap (cap 20 → 20 names + `<other>`)
+
+**Phase 6 known limitations:** head-based sampling only (no tail sampling); no clock-skew correction between hosts in the waterfall; INP is approximated as the slowest interaction; only `pg` is auto-instrumented among databases (others via `startSpan`); browser transactions end after 1 s network idle, so long-polling pages end at the 30 s cap; percentiles beyond 48 h are approximate (~5 %); trace lookup reads ≤ 500 segments / 10 000 spans.
 
 ## Phase 7 — Scalability & correlation
 - [ ] ClickHouse implementations of all stores (shared contract tests pass on PG + CH)
@@ -161,12 +163,12 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 5 | Backend API | [~] | `apps/api`, `apps/ingestion` |
 | 6 | Web dashboard | [~] | `apps/web` |
 | 7 | Browser SDK | [~] | `packages/sdk-browser` |
-| 8 | Node SDK | [ ] | `packages/sdk-node` |
-| 9 | Go agent | [ ] | `agents/infrastructure-go` |
-| 10 | Uptime service | [ ] | `apps/worker` |
-| 11 | Alert engine | [ ] | `packages/alert-engine` |
-| 12 | Notification adapters | [ ] | `packages/notification-adapters` |
-| 13 | Incident management | [ ] | `apps/api`, `apps/web` |
+| 8 | Node SDK | [~] | `packages/sdk-node` (logs, errors, tracing; process metrics pending) |
+| 9 | Go agent | [~] | `agents/infrastructure-go` (container logs, real systemd verification pending) |
+| 10 | Uptime service | [x] | `packages/uptime`, `apps/worker/src/uptime` |
+| 11 | Alert engine | [x] | `apps/worker/src/alerts` |
+| 12 | Notification adapters | [x] | `packages/notifications` |
+| 13 | Incident management | [x] | `apps/api`, `apps/web` |
 | 14 | Docker deployment | [~] | `Dockerfile`, `docker-compose.yml` (production compose: Phase 7) |
 | 15 | Automated tests | [~] | `tests/`, per-package |
 | 16 | Benchmark suite | [~] | `tests/performance` |
@@ -215,5 +217,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 3 log search benchmark (`bench:logs`): adaptive full-text plan (common lexemes walk the time index, rare ones use GIN); 20 M rows PASS (worst p95 18 ms); 50 M run pending (disk) |
 | 2026-12-04 | Log volume rollup `telemetry.log_volume` (ADR 0012, migration 0004): exact, maintained in the insert statement; histogram/services/overview use it; 20 M benchmark re-run PASS |
 | 2026-12-04 | Phase 4: Go agent (collectors, Docker module, buffered transport, image, systemd unit, cross builds), METRIC/HEARTBEAT ingestion, metric storage + hourly rollups (ADR 0013), server/container registry, infrastructure API and dashboards, agent end-to-end and benchmark scripts |
-| 2026-12-04 | Fix: Prisma sessions pinned to UTC — with a non-UTC PostgreSQL `TimeZone` the pg adapter stored every DateTime shifted by the server offset (session expiry, audit times, …); Docker PostgreSQL defaults to UTC, so existing compose deployments were unaffected || 2026-12-04 | Phase 5 backend: uptime checks + SSRF guard + scheduler + SLA (ADR 0014); alert engine, incidents, notification channels with outbox delivery and storm protection (ADR 0015); `SMTP_URL`/`SMTP_FROM` settings; 198 tests pass |
+| 2026-12-04 | Fix: Prisma sessions pinned to UTC — with a non-UTC PostgreSQL `TimeZone` the pg adapter stored every DateTime shifted by the server offset (session expiry, audit times, …); Docker PostgreSQL defaults to UTC, so existing compose deployments were unaffected |
+| 2026-12-04 | Phase 5 backend: uptime checks + SSRF guard + scheduler + SLA (ADR 0014); alert engine, incidents, notification channels with outbox delivery and storm protection (ADR 0015); `SMTP_URL`/`SMTP_FROM` settings; 198 tests pass |
 | 2026-12-04 | Phase 5 UI: Uptime, monitor detail, Alerts (rules/channels/silences), Incidents, notification bell; e2e uptime→incident flow. Fix: monitor checks query dropped `failures`/`limit` (TypeBox Intersect + ajv removeAdditional) |
+| 2026-12-04 | Phase 6: TRANSACTION protocol + `/ingest/traces`, transactions/spans storage with name cap and hourly histogram rollup (ADR 0016), performance + trace API, tracing in Node SDK (express/fastify, fetch/http, pg, jobs) and browser SDK (page loads, navigations, Web Vitals, request spans), Performance / transaction / trace waterfall pages, browser→node→node e2e |

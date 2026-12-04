@@ -55,3 +55,20 @@ export function formatUptime(sec: number | null | undefined): string {
   const m = Math.floor((sec % 3600) / 60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 }
+
+/** Milliseconds, e.g. "850 ms", "1.24 s". */
+export function formatMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return '—';
+  if (ms < 1) return `${ms.toFixed(2)} ms`;
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(2)} s`;
+  return formatDuration(ms / 1000);
+}
+
+/** Requests per minute; low rates read better per hour. */
+export function formatThroughput(perMin: number): string {
+  if (perMin >= 10) return `${Math.round(perMin)}/min`;
+  if (perMin >= 1) return `${perMin.toFixed(1)}/min`;
+  const perHour = perMin * 60;
+  return perHour >= 0.01 ? `${perHour.toFixed(perHour >= 10 ? 0 : 2)}/h` : '0/h';
+}
