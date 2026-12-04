@@ -28,18 +28,20 @@ export class Maintenance {
   readonly #uptimeStore: UptimeStore | null;
   readonly #traceStore: TraceStore | null;
   readonly #exclusive: Exclusive;
+  readonly #tenantRetention: { run(now?: Date): Promise<void> } | null;
   #metricHoursDone = false;
   constructor(
     retention: RetentionManager,
     analytics: AnalyticsStore,
     prisma: PrismaClient,
     logger: Logger,
-    stores: { metrics?: MetricStore; uptime?: UptimeStore; traces?: TraceStore; exclusive?: Exclusive } = {},
+    stores: { metrics?: MetricStore; uptime?: UptimeStore; traces?: TraceStore; exclusive?: Exclusive; tenantRetention?: { run(now?: Date): Promise<void> } } = {},
   ) {
     this.#exclusive = stores.exclusive ?? (async (_name, fn) => (await fn(), true));
     this.#metricStore = stores.metrics ?? null;
     this.#uptimeStore = stores.uptime ?? null;
     this.#traceStore = stores.traces ?? null;
+    this.#tenantRetention = stores.tenantRetention ?? null;
     this.#retention = retention;
     this.#analytics = analytics;
     this.#prisma = prisma;
@@ -79,6 +81,7 @@ export class Maintenance {
     await this.#retention.ensurePartitions();
     const { dropped } = await this.#retention.applyRetention();
     if (dropped.length) this.#logger.info({ dropped }, 'retention dropped partitions');
+    await this.#tenantRetention?.run();
     const { count } = await this.#prisma.session.deleteMany({ where: { expiresAt: { lt: new Date() } } });
     if (count) this.#logger.info({ count }, 'expired sessions removed');
     // Destroy visitor-hash salts older than today: past hashes can no longer be linked to anyone.

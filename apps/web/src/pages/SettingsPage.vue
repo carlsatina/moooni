@@ -10,6 +10,7 @@ import ConfirmDialog from '@/components/app/ConfirmDialog.vue';
 import CreateKeyDialog from '@/components/app/CreateKeyDialog.vue';
 import ApiKeyTable from '@/components/app/ApiKeyTable.vue';
 import UsagePanel from '@/components/app/UsagePanel.vue';
+import RetentionEditor from '@/components/app/RetentionEditor.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -80,6 +81,7 @@ const mgmtKeys = useQuery({
     </section>
 
     <UsagePanel :org-id="org.id" />
+    <RetentionEditor scope="organization" :id="org.id" :editable="auth.can('org:update')" />
     <section v-if="auth.can('apikey:read')" class="rounded-xl border bg-card p-5 lg:col-span-2">
       <div class="mb-3 flex items-center justify-between">
         <div>

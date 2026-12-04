@@ -11,6 +11,7 @@ import ConfirmDialog from '@/components/app/ConfirmDialog.vue';
 import CreateKeyDialog from '@/components/app/CreateKeyDialog.vue';
 import ApiKeyTable from '@/components/app/ApiKeyTable.vue';
 import CopyButton from '@/components/app/CopyButton.vue';
+import RetentionEditor from '@/components/app/RetentionEditor.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -173,6 +174,7 @@ const APP_TYPES: Application['type'][] = ['WEBSITE', 'FRONTEND', 'BACKEND', 'SER
           <ErrorState v-if="saveProject.error.value" :error="saveProject.error.value" />
           <Button type="submit" :disabled="saveProject.isPending.value">Save</Button>
         </form>
+        <RetentionEditor scope="project" :id="projectId" :editable="auth.can('project:manage')" class="max-w-3xl" />
         <div class="max-w-md rounded-xl border border-destructive/30 p-4">
           <div class="font-medium">Delete project</div>
           <p class="mt-1 text-sm text-muted-foreground">Deletes its applications, keys and stored logs. This cannot be undone.</p>

@@ -78,6 +78,8 @@ model Organization {
   /// Set by a platform administrator: ingestion is refused while suspended.
   suspendedAt     DateTime?  @map("suspended_at") @db.Timestamptz(3)
   suspendedReason String?    @map("suspended_reason")
+  /// Retention overrides in days per data category (ADR 0027), e.g. {"logs": 7}; capped by the platform settings.
+  retentionDays   Json       @default("{}") @map("retention_days")
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
   memberships  Membership[]
@@ -110,6 +112,8 @@ model Project {
   slug           String
   description    String?
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Retention overrides per data category (ADR 0027); win over the organization's.
+  retentionDays  Json          @default("{}") @map("retention_days")
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
   organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   applications   Application[]

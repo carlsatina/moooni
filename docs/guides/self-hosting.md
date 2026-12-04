@@ -97,4 +97,10 @@ missed intervals.
 ## Retention
 `RETENTION_LOGS_DAYS` (default 14), `RETENTION_ERRORS_DAYS` (30), `RETENTION_METRICS_DAYS` (raw infrastructure
 samples, 7) and `RETENTION_METRICS_ROLLUP_DAYS` (hourly metric rollups, 90). An hourly job drops whole daily partitions older than this, so retention never
-runs long `DELETE`s against ingestion. Per-project retention is planned (Phase 8).
+runs long `DELETE`s against ingestion.
+
+These settings are the platform limit. Organizations (Settings → Data retention) and projects (project → Settings) can
+set a **shorter** retention per data category (logs, errors, traces, metrics, analytics, uptime); a project's value
+wins over its organization's. The hourly worker job then deletes the older raw data of those projects in small batches
+(ClickHouse: lightweight deletes). Lowering a `RETENTION_*` setting caps every override; aggregated rollups (log volume,
+hourly metrics, analytics daily, uptime daily, transaction rollups) follow the platform settings only (ADR 0027).

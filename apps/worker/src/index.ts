@@ -1,4 +1,4 @@
-import { SecretBox, type Config, type Logger } from '@moooni/shared';
+import { SecretBox, platformRetention, type Config, type Logger } from '@moooni/shared';
 import { coalesce } from './coalesce.ts';
 import { createQueue } from '@moooni/queue';
 import {
@@ -12,7 +12,8 @@ import {
   PgPlatformMetricsStore,
   PgRetentionManager,
   createArtifactStore,
-  type Pool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse, applyClickHouseRetention } from '@moooni/telemetry-storage';
+  type Pool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse, applyClickHouseRetention, TenantRetentionPurge } from '@moooni/telemetry-storage';
+import { TenantRetentionJob } from './tenant-retention.ts';
 import type { PrismaClient } from '@moooni/database';
 import { TelemetryWorker } from './telemetry-worker.ts';
 import { Maintenance, type Exclusive } from './maintenance.ts';
@@ -28,6 +29,7 @@ import { SourceMapSymbolicator, prismaSourceMapLookup } from './errors/sourcemap
 
 export { TelemetryWorker, SUPPORTED_EVENT_TYPES } from './telemetry-worker.ts';
 export { Maintenance } from './maintenance.ts';
+export { TenantRetentionJob } from './tenant-retention.ts';
 export { InfraProcessor } from './infra/processor.ts';
 export { TraceProcessor } from './traces/processor.ts';
 export { UptimeScheduler, type StatusChange } from './uptime/scheduler.ts';
@@ -74,6 +76,7 @@ export async function startWorker(
     uptime: uptimeStore,
     traces: traceStore,
     exclusive: pgExclusive(pool),
+    tenantRetention: new TenantRetentionJob(prisma, new TenantRetentionPurge(pool, clickhouse), platformRetention(config.retention), logger),
   });
   await maintenance.runOnce(); // partitions must exist before the first insert
   void maintenance.guarded('rollups');

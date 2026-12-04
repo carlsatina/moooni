@@ -24,6 +24,7 @@ export { MetricsBuffer, LATENCY_BUCKET_BOUNDS } from './metrics-buffer.ts';
 export * from './analytics-types.ts';
 export { PgAnalyticsStore } from './pg/analytics-store.ts';
 export { PgTelemetryPurge } from './pg/purge.ts';
+export { TenantRetentionPurge } from './tenant-retention.ts';
 export * from './issue-types.ts';
 export { PgIssueStore } from './pg/issue-store.ts';
 export * from './artifacts.ts';

@@ -28,6 +28,7 @@ import { alertRoutes } from './routes/alerts.ts';
 import { performanceRoutes } from './routes/performance.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { usageRoutes } from './routes/usage.ts';
+import { retentionRoutes } from './routes/retention.ts';
 
 export interface BuildOptions {
   /** Mounts extra routes at the root (used to co-host ingestion in the lightweight profile). */
@@ -170,6 +171,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       await performanceRoutes(a, s);
       await adminRoutes(a, s);
       await usageRoutes(a, s);
+      await retentionRoutes(a, s);
     },
     { prefix: '/api/v1' },
   );

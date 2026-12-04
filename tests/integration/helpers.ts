@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { createLogger, loadConfig, type Config } from '@moooni/shared';
+import { createLogger, loadConfig, platformRetention, type Config } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { PgQueue, RedisQueue, type TelemetryQueue } from '@moooni/queue';
 import {
@@ -10,7 +10,7 @@ import {
   PgAnalyticsStore,
   PgIssueStore,
   PgLogStore,
-  PgPlatformMetricsStore, PgUsageStore,
+  PgPlatformMetricsStore, PgUsageStore, TenantRetentionPurge,
   PgMetricStore,
   PgUptimeStore,
   PgTraceStore,
@@ -26,7 +26,7 @@ import {
   CH_TENANT_TABLES,
   createClickHouse,
 } from '@moooni/telemetry-storage';
-import { ErrorProcessor, InfraProcessor, TraceProcessor, Maintenance, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaSourceMapLookup } from '@moooni/worker';
+import { ErrorProcessor, InfraProcessor, TraceProcessor, Maintenance, TenantRetentionJob, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaSourceMapLookup } from '@moooni/worker';
 import { createIngestion, type IngestionRuntime } from '@moooni/ingestion';
 import { buildApp, type App, type Services } from '@moooni/api';
 
@@ -95,7 +95,12 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
   });
   const retention = new PgRetentionManager(pool, config.retention);
   await retention.ensurePartitions();
-  const maintenance = new Maintenance(retention, s.analytics, prisma, logger, { metrics: s.infraMetrics, uptime: s.uptime, traces: s.traces });
+  const maintenance = new Maintenance(retention, s.analytics, prisma, logger, {
+    metrics: s.infraMetrics,
+    uptime: s.uptime,
+    traces: s.traces,
+    tenantRetention: new TenantRetentionJob(prisma, new TenantRetentionPurge(pool, clickhouse), platformRetention(config.retention), logger),
+  });
   return {
     app,
     s,

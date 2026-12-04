@@ -158,13 +158,13 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 
 ## Phase 8 — Commercial readiness
 - [x] Multi-tenant administration, usage metering, quotas — 2026-12-04 (ADR 0026): accepted events metered at ingestion per org/project/UTC day/event type into `telemetry.usage_daily` (buffered, 5 s flush); org `monthlyEventQuota` (soft, 429 `QUOTA_EXCEEDED`) and suspension (403 `ORG_SUSPENDED`) on native and OTLP ingestion; `GET /admin/organizations`, `PATCH /admin/organizations/:orgId` (audit-logged), `GET /organizations/:orgId/usage`; Admin page organizations table + limits dialog, Settings usage panel; usage purged with the org, kept for deleted projects. JSON bodies no longer type-coerced (null → 0 bug). Tests: `tests/integration/usage-quotas.int.test.ts`
-- [ ] Per-org/project retention
+- [x] Per-org/project retention — 2026-12-04 (ADR 0027): overrides per raw-data category (logs, errors, traces, metrics, analytics, uptime) on organizations and projects (project wins), only shorter than the platform `RETENTION_*` (API refuses longer); hourly worker job deletes older rows per project (PG batches of 5 000, ClickHouse lightweight deletes; errors also drop dedup ids and stale issues); `GET/PUT /organizations/:orgId/retention`, `/projects/:projectId/retention` (audit-logged); retention editor in Settings and project settings with a confirmation before data is deleted. Tests: `tenant-retention.int.test.ts` (PG and ClickHouse), `packages/shared/test/retention.test.ts`
 - [ ] Advanced access control, OIDC SSO
 - [ ] White-label
 - [ ] Usage reports, optional billing hook
 - [ ] npm publishing for SDKs, signed agent releases + install script
 
-**Phase 8 known limitations (so far):** quotas are soft (a request under the quota when it starts is admitted whole; overshoot ≤ replicas × requests per 15 s cache window); limit changes reach ingestion within the key cache TTL (30 s); a crashed ingestion replica loses ≤ 5 s of usage counts (under-count only); month boundaries are UTC; no per-project quotas.
+**Phase 8 known limitations (so far):** quotas are soft (a request under the quota when it starts is admitted whole; overshoot ≤ replicas × requests per 15 s cache window); limit changes reach ingestion within the key cache TTL (30 s); a crashed ingestion replica loses ≤ 5 s of usage counts (under-count only); month boundaries are UTC; no per-project quotas. Retention overrides can only shorten the platform retention; deletion happens up to an hour late; rollups follow platform retention only; the retention job scans all projects hourly.
 
 ## Deliverables (master prompt §28)
 | # | Deliverable | Status | Location |
@@ -262,3 +262,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | GeoIP tested with a generated .mmdb (unit + end to end); S3 artifact store (ADR 0024), S3 contract run pending a test server |
 | 2026-12-04 | Phase 7: OTLP/HTTP ingestion for logs and traces (ADR 0025) |
 | 2026-12-04 | Phase 8: usage metering, organization quotas and suspension, admin organizations UI (ADR 0026); JSON bodies no longer type-coerced |
+| 2026-12-04 | Phase 8: per-organization and per-project retention (ADR 0027) |
