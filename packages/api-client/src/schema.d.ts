@@ -83,6 +83,7 @@ export interface paths {
                                 email: string;
                                 name: string;
                                 isSuperAdmin: boolean;
+                                hasPassword: boolean;
                             };
                             csrfToken: string;
                             organizations: {
@@ -225,6 +226,7 @@ export interface paths {
                                 email: string;
                                 name: string;
                                 isSuperAdmin: boolean;
+                                hasPassword: boolean;
                             };
                             csrfToken: string;
                             organizations: {
@@ -390,6 +392,7 @@ export interface paths {
                                 email: string;
                                 name: string;
                                 isSuperAdmin: boolean;
+                                hasPassword: boolean;
                             };
                             csrfToken: string;
                             organizations: {
@@ -578,6 +581,48 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Sign-in methods offered on the login page. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            passwordLogin: boolean;
+                            oidc: {
+                                displayName: string;
+                                startUrl: string;
+                            } | null;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1199,7 +1244,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** @description Add an existing user by email, or create a new user (name + initial password required). */
+        /** @description Add an existing user by email, or create a new user (name + initial password required; with single sign-on configured the password may be left out). */
         post: {
             parameters: {
                 query?: never;

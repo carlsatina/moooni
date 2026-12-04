@@ -94,6 +94,22 @@ missed intervals.
 - Webhook channels with a secret send `X-Moooni-Signature: t=<unix>,v1=<hex>`; verify it as
   `HMAC-SHA256(secret, "<t>.<raw body>")` and reject old timestamps.
 
+## Single sign-on (OpenID Connect)
+Any OpenID Connect provider works (Keycloak, Okta, Microsoft Entra ID, Google, Authentik, Dex…). Register Moooni as a
+confidential web client with redirect URI `<PUBLIC_URL>/api/v1/auth/oidc/callback`, then set `OIDC_ISSUER`,
+`OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` (see `.env.example`). The login page then shows "Sign in with
+`OIDC_DISPLAY_NAME`".
+
+- A person signing in is matched by the identity they used before, else by **verified** e-mail address to an existing
+  account (which is then linked). Unknown people are refused unless `OIDC_AUTO_CREATE_USERS=true`; new users then join
+  `OIDC_DEFAULT_ORGANIZATION` (slug) with `OIDC_DEFAULT_ROLE`.
+- `OIDC_ALLOWED_EMAIL_DOMAINS` limits who may sign in. Administrators can add members without a password; they sign
+  in through the provider.
+- `PASSWORD_LOGIN=false` turns password sign-in off for everyone except super administrators, who keep it as a
+  break-glass path when the provider is down.
+- Organization roles stay managed in Moooni (no group-to-role mapping yet). Signing out of Moooni does not sign you out
+  of the provider.
+
 ## Retention
 `RETENTION_LOGS_DAYS` (default 14), `RETENTION_ERRORS_DAYS` (30), `RETENTION_METRICS_DAYS` (raw infrastructure
 samples, 7) and `RETENTION_METRICS_ROLLUP_DAYS` (hourly metric rollups, 90). An hourly job drops whole daily partitions older than this, so retention never

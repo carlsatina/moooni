@@ -69,7 +69,7 @@ const remove = (userId: string) =>
         <DialogContent class="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Add member</DialogTitle>
-            <DialogDescription>Existing users are added by email. For new users, also set a name and an initial password to share with them.</DialogDescription>
+            <DialogDescription>Existing users are added by email. For new users, also set a name and an initial password to share with them; with single sign-on, leave the password empty and they sign in through your identity provider.</DialogDescription>
           </DialogHeader>
           <form class="space-y-4" @submit.prevent="add.mutate()">
             <div class="space-y-1.5"><Label for="memail">Email</Label><Input id="memail" v-model="form.email" type="email" required /></div>

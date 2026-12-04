@@ -198,7 +198,7 @@ export async function organizationRoutes(app: App, s: Services): Promise<void> {
       schema: {
         tags: ['members'],
         description:
-          'Add an existing user by email, or create a new user (name + initial password required).',
+          'Add an existing user by email, or create a new user (name + initial password required; with single sign-on configured the password may be left out).',
         params: OrgParams,
         body: Type.Object({
           email: Type.String({ format: 'email', maxLength: 254 }),
@@ -215,15 +215,20 @@ export async function organizationRoutes(app: App, s: Services): Promise<void> {
       const email = req.body.email.toLowerCase();
       let user = await s.prisma.user.findUnique({ where: { email } });
       if (!user) {
-        if (!req.body.name || !req.body.password)
+        // With single sign-on, new users may be created without a password: they sign in through the provider,
+        // matched by their verified e-mail address (ADR 0028).
+        const ssoOnly = !req.body.password && s.config.auth.oidc !== null;
+        if (!req.body.name || (!req.body.password && !ssoOnly))
           throw new AppError(
             'VALIDATION_FAILED',
             'User does not exist: name and password are required to create it',
           );
-        const problem = passwordProblem(req.body.password);
-        if (problem) throw new AppError('VALIDATION_FAILED', problem);
+        if (req.body.password) {
+          const problem = passwordProblem(req.body.password);
+          if (problem) throw new AppError('VALIDATION_FAILED', problem);
+        }
         user = await s.prisma.user.create({
-          data: { email, name: req.body.name, passwordHash: await hashPassword(req.body.password) },
+          data: { email, name: req.body.name, passwordHash: req.body.password ? await hashPassword(req.body.password) : null },
         });
       }
       const existing = await s.prisma.membership.findUnique({

@@ -32,3 +32,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0025 | OTLP/HTTP ingestion (logs and traces) | Accepted |
 | 0026 | Usage metering and organization limits | Accepted |
 | 0027 | Per-organization and per-project retention | Accepted |
+| 0028 | OpenID Connect single sign-on | Accepted |

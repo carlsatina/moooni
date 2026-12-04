@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import { useQuery } from '@tanstack/vue-query';
 import { useRoute, useRouter } from 'vue-router';
+import { KeyRound } from '@lucide/vue';
+import { api, unwrap } from '@/lib/api';
 import { useAuth } from '@/stores/auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,14 +18,30 @@ const email = ref('');
 const password = ref('');
 const busy = ref(false);
 const error = ref<unknown>(null);
+const next = computed(() => (typeof route.query.next === 'string' && /^\/(?![/\\])/.test(route.query.next) ? route.query.next : '/'));
+
+const providers = useQuery({ queryKey: ['auth-providers'], queryFn: () => unwrap(api.GET('/api/v1/auth/providers')), staleTime: Infinity });
+const sso = computed(() => providers.data.value?.oidc ?? null);
+const ssoHref = computed(() => (sso.value ? `${sso.value.startUrl}?returnTo=${encodeURIComponent(next.value)}` : '#'));
+/** With password sign-in disabled the form stays reachable for super administrators (break-glass). */
+const showPasswordForm = ref(false);
+const passwordForm = computed(() => providers.data.value?.passwordLogin !== false || showPasswordForm.value || !sso.value);
+
+const SSO_ERRORS: Record<string, string> = {
+  sso_failed: 'Single sign-on did not complete. Please try again.',
+  sso_no_account: 'There is no account for this identity. Ask an administrator to add you.',
+  sso_domain: 'Your e-mail domain is not allowed to sign in here.',
+  sso_email_unverified: 'Your identity provider has not verified your e-mail address, so it cannot be linked to an account.',
+  sso_disabled: 'This account is disabled.',
+};
+const ssoError = computed(() => (typeof route.query.error === 'string' ? (SSO_ERRORS[route.query.error] ?? SSO_ERRORS.sso_failed) : null));
 
 async function submit() {
   busy.value = true;
   error.value = null;
   try {
     await auth.login(email.value, password.value);
-    const next = typeof route.query.next === 'string' && route.query.next.startsWith('/') ? route.query.next : '/';
-    router.replace(next);
+    router.replace(next.value);
   } catch (e) {
     error.value = e;
   } finally {
@@ -33,10 +52,22 @@ async function submit() {
 
 <template>
   <AuthShell title="Sign in" subtitle="Unified monitoring for your applications and infrastructure.">
-    <form class="space-y-4" @submit.prevent="submit">
+    <p v-if="ssoError" class="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">{{ ssoError }}</p>
+    <template v-if="sso">
+      <Button as="a" :href="ssoHref" class="w-full" :variant="passwordForm ? 'outline' : 'default'">
+        <KeyRound class="size-4" /> Sign in with {{ sso.displayName }}
+      </Button>
+      <div v-if="passwordForm" class="my-4 flex items-center gap-3 text-xs text-muted-foreground">
+        <span class="h-px flex-1 bg-border" />or<span class="h-px flex-1 bg-border" />
+      </div>
+      <button v-else type="button" class="mt-4 w-full text-center text-xs text-muted-foreground underline-offset-4 hover:underline" @click="showPasswordForm = true">
+        Administrator sign-in with password
+      </button>
+    </template>
+    <form v-if="passwordForm" class="space-y-4" @submit.prevent="submit">
       <div class="space-y-1.5">
         <Label for="email">Email</Label>
-        <Input id="email" v-model="email" type="email" autocomplete="username" required autofocus />
+        <Input id="email" v-model="email" type="email" autocomplete="username" required :autofocus="!sso" />
       </div>
       <div class="space-y-1.5">
         <Label for="password">Password</Label>

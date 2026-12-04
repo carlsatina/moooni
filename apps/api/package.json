@@ -29,6 +29,7 @@
     "@moooni/worker": "workspace:*",
     "@node-rs/argon2": "^2.2.2",
     "fastify": "^5.12.8",
+    "openid-client": "^6.9.1",
     "typebox": "^1.4.7"
   }
 }

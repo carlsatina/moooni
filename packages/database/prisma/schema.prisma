@@ -40,7 +40,8 @@ model User {
   id           String       @id @default(uuid(7)) @db.Uuid
   email        String       @unique
   name         String
-  passwordHash String       @map("password_hash")
+  /// Null for accounts that only sign in with SSO (ADR 0028).
+  passwordHash String?      @map("password_hash")
   isSuperAdmin Boolean      @default(false) @map("is_super_admin")
   disabledAt   DateTime?    @map("disabled_at") @db.Timestamptz(3)
   lastLoginAt  DateTime?    @map("last_login_at") @db.Timestamptz(3)
@@ -49,8 +50,36 @@ model User {
   memberships  Membership[]
   sessions     Session[]
   savedQueries SavedQuery[]
+  identities   UserIdentity[]
 
   @@map("users")
+}
+
+/// An external identity linked to a user: OIDC issuer + subject (ADR 0028).
+model UserIdentity {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  issuer      String
+  subject     String
+  email       String?
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastLoginAt DateTime? @map("last_login_at") @db.Timestamptz(3)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([issuer, subject])
+  @@index([userId])
+  @@map("user_identities")
+}
+
+/// A sign-in in progress at the identity provider; the id is sha256(state). Single use, 10 minutes.
+model OidcLoginState {
+  id           String   @id
+  codeVerifier String   @map("code_verifier")
+  nonce        String
+  returnTo     String   @map("return_to")
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@map("oidc_login_states")
 }
 
 model Session {

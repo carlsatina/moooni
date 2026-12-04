@@ -50,6 +50,54 @@ export interface Config {
   /** Outgoing e-mail for notification channels (smtp(s)://user:pass@host:port). */
   smtp: { url: string | undefined; from: string };
   trustProxy: boolean;
+  auth: {
+    /** Password sign-in; when false only super administrators may use it (break-glass), everyone else uses SSO. */
+    passwordLogin: boolean;
+    /** OpenID Connect single sign-on (ADR 0028); null when OIDC_ISSUER is unset. */
+    oidc: OidcConfig | null;
+  };
+}
+
+export interface OidcConfig {
+  issuer: string;
+  clientId: string;
+  clientSecret: string | undefined;
+  displayName: string;
+  scopes: string;
+  /** Lower-case e-mail domains allowed to sign in; empty = any. */
+  allowedDomains: string[];
+  /** Create a user on first sign-in (otherwise an administrator must add them first). */
+  autoCreateUsers: boolean;
+  /** Organization slug new SSO users join, with `defaultRole`. */
+  defaultOrganization: string | undefined;
+  defaultRole: 'ADMIN' | 'DEVELOPER' | 'OPERATOR' | 'VIEWER';
+  /** Link to an existing account by e-mail only when the provider says the address is verified. */
+  requireVerifiedEmail: boolean;
+  /** Allow an http:// issuer (development and tests only). */
+  allowInsecureHttp: boolean;
+}
+
+function oidcConfig(env: NodeJS.ProcessEnv): OidcConfig | null {
+  const issuer = env.OIDC_ISSUER;
+  if (!issuer) return null;
+  if (!env.OIDC_CLIENT_ID) throw new Error('OIDC_CLIENT_ID is required when OIDC_ISSUER is set');
+  const allowInsecureHttp = bool(env, 'OIDC_ALLOW_INSECURE_HTTP', false);
+  if (!issuer.startsWith('https://') && !allowInsecureHttp) throw new Error('OIDC_ISSUER must use https (OIDC_ALLOW_INSECURE_HTTP=true for development)');
+  const role = (env.OIDC_DEFAULT_ROLE ?? 'VIEWER').toUpperCase();
+  if (!['ADMIN', 'DEVELOPER', 'OPERATOR', 'VIEWER'].includes(role)) throw new Error(`Invalid OIDC_DEFAULT_ROLE: ${role}`);
+  return {
+    issuer,
+    clientId: env.OIDC_CLIENT_ID,
+    clientSecret: env.OIDC_CLIENT_SECRET || undefined,
+    displayName: env.OIDC_DISPLAY_NAME || 'Single sign-on',
+    scopes: env.OIDC_SCOPES || 'openid email profile',
+    allowedDomains: (env.OIDC_ALLOWED_EMAIL_DOMAINS ?? '').split(',').map((d) => d.trim().toLowerCase()).filter(Boolean),
+    autoCreateUsers: bool(env, 'OIDC_AUTO_CREATE_USERS', false),
+    defaultOrganization: env.OIDC_DEFAULT_ORGANIZATION || undefined,
+    defaultRole: role as OidcConfig['defaultRole'],
+    requireVerifiedEmail: bool(env, 'OIDC_REQUIRE_VERIFIED_EMAIL', true),
+    allowInsecureHttp,
+  };
 }
 
 function int(env: NodeJS.ProcessEnv, key: string, def: number): number {
@@ -131,6 +179,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxy: bool(env, 'TRUST_PROXY', false),
     traces: { maxNamesPerProject: int(env, 'TRACES_MAX_NAMES_PER_PROJECT', 1000) },
     smtp: { url: env.SMTP_URL || undefined, from: env.SMTP_FROM || 'Moooni <noreply@localhost>' },
+    auth: { passwordLogin: bool(env, 'PASSWORD_LOGIN', true), oidc: oidcConfig(env) },
     analytics: { geoipDbPath: env.GEOIP_DB_PATH || undefined },
     artifacts: {
       driver: env.ARTIFACTS_DRIVER === 's3' ? 's3' : 'fs',

@@ -55,7 +55,8 @@ const mgmtKeys = useQuery({
     <section class="rounded-xl border bg-card p-5">
       <h2 class="font-semibold">Your account</h2>
       <p class="mt-1 text-sm text-muted-foreground">{{ auth.me?.user.email }}</p>
-      <form class="mt-4 space-y-3" @submit.prevent="changePw.mutate()">
+      <p v-if="auth.me && !auth.me.user.hasPassword" class="mt-4 text-sm text-muted-foreground">You sign in with single sign-on; this account has no password.</p>
+      <form v-else class="mt-4 space-y-3" @submit.prevent="changePw.mutate()">
         <div class="space-y-1.5"><Label for="cur">Current password</Label><Input id="cur" v-model="current" type="password" autocomplete="current-password" required /></div>
         <div class="space-y-1.5"><Label for="new">New password</Label><Input id="new" v-model="next" type="password" autocomplete="new-password" minlength="12" required /></div>
         <ErrorState v-if="changePw.error.value" :error="changePw.error.value" />

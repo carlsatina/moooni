@@ -22,7 +22,7 @@ export async function buildMe(s: Services, userId: string, csrfToken: string) {
     ? await s.prisma.organization.findMany({ orderBy: { name: 'asc' }, take: 500 })
     : memberships.map((m) => m.organization).sort((a, b) => a.name.localeCompare(b.name));
   return {
-    user: { id: user.id, email: user.email, name: user.name, isSuperAdmin: user.isSuperAdmin },
+    user: { id: user.id, email: user.email, name: user.name, isSuperAdmin: user.isSuperAdmin, hasPassword: user.passwordHash !== null },
     csrfToken,
     organizations: orgs.map((o) => ({
       id: o.id,
@@ -34,7 +34,7 @@ export async function buildMe(s: Services, userId: string, csrfToken: string) {
   };
 }
 
-function setSessionCookie(s: Services, reply: FastifyReply, token: string, expiresAt: Date) {
+export function setSessionCookie(s: Services, reply: FastifyReply, token: string, expiresAt: Date) {
   reply.setCookie(SESSION_COOKIE, token, {
     path: '/',
     httpOnly: true,
@@ -131,8 +131,16 @@ export async function authRoutes(app: App, s: Services): Promise<void> {
         await burnPasswordCheck(req.body.password);
         throw new AppError('UNAUTHENTICATED', 'Invalid email or password');
       }
+      if (!user.passwordHash) {
+        // SSO-only account: same answer and timing as a wrong password.
+        await burnPasswordCheck(req.body.password);
+        throw new AppError('UNAUTHENTICATED', 'Invalid email or password');
+      }
       if (!(await verifyPassword(user.passwordHash, req.body.password)) || user.disabledAt)
         throw new AppError('UNAUTHENTICATED', 'Invalid email or password');
+      // Only someone who knows the password learns that password sign-in is off for them.
+      if (!s.config.auth.passwordLogin && !user.isSuperAdmin)
+        throw new AppError('FORBIDDEN', 'Password sign-in is disabled; use single sign-on');
       const session = await createSession(s.prisma, user.id, s.config.sessionTtlHours, {
         ip: req.ip,
         userAgent: req.headers['user-agent'],
@@ -178,6 +186,7 @@ export async function authRoutes(app: App, s: Services): Promise<void> {
       const problem = passwordProblem(req.body.newPassword);
       if (problem) throw new AppError('VALIDATION_FAILED', problem);
       const user = await s.prisma.user.findUniqueOrThrow({ where: { id: p.userId } });
+      if (!user.passwordHash) throw new AppError('BAD_REQUEST', 'This account signs in with single sign-on and has no password');
       if (!(await verifyPassword(user.passwordHash, req.body.currentPassword)))
         throw new AppError('BAD_REQUEST', 'Current password is incorrect');
       await s.prisma.user.update({
