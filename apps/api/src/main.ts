@@ -6,7 +6,7 @@
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { createQueue } from '@moooni/queue';
-import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, createClickHouse } from '@moooni/telemetry-storage';
+import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse } from '@moooni/telemetry-storage';
 import { SUPPORTED_EVENT_TYPES, runAllMigrations, startWorker, type WorkerRuntime } from '@moooni/worker';
 import { buildIngestionServer, createIngestion, type IngestionRuntime } from '@moooni/ingestion';
 import { buildApp, bootstrapFirstAdmin } from './index.ts';
@@ -38,7 +38,8 @@ if (config.roles.has('api')) {
     artifacts: new FsArtifactStore(config.artifacts.dir),
     platformMetrics: new PgPlatformMetricsStore(pool),
     infraMetrics: clickhouse ? new ChMetricStore(clickhouse) : new PgMetricStore(pool),
-    uptime: new PgUptimeStore(pool), traces: clickhouse
+    uptime: clickhouse ? new ChUptimeStore(clickhouse, pool) : new PgUptimeStore(pool),
+    traces: clickhouse
       ? new ChTraceStore(clickhouse, new PgTraceStore(pool), { rawRetentionDays: config.retention.tracesDays })
       : new PgTraceStore(pool, { rawRetentionDays: config.retention.tracesDays }),
     queue: createQueue({ ...config.queue, maxPendingEvents: config.ingest.maxQueueEvents }, pool),

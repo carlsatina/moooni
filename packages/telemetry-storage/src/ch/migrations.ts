@@ -172,6 +172,24 @@ export const CH_MIGRATIONS: ChMigration[] = [
       SETTINGS non_replicated_deduplication_window = 1000`,
     ],
   },
+  {
+    name: '0006_uptime',
+    statements: [
+      // One row per uptime check (ADR 0014); confirmed status changes stay in PostgreSQL.
+      `CREATE TABLE IF NOT EXISTS uptime_results (
+        organization_id UUID, project_id UUID, monitor_id UUID, ts DateTime64(3, 'UTC') CODEC(Delta, ZSTD), ok Bool,
+        status_code Nullable(UInt16), latency_ms UInt32, error String, region LowCardinality(String)
+      ) ENGINE = MergeTree
+      PARTITION BY toDate(ts)
+      ORDER BY (organization_id, project_id, monitor_id, ts)`,
+      `CREATE TABLE IF NOT EXISTS uptime_daily (
+        organization_id UUID, project_id UUID, monitor_id UUID, day Date, checks UInt32, failures UInt32,
+        latency_avg Nullable(Float64), latency_p50 Nullable(Float64), latency_p95 Nullable(Float64), latency_max Nullable(UInt32), version UInt64
+      ) ENGINE = ReplacingMergeTree(version)
+      PARTITION BY toYYYYMM(day)
+      ORDER BY (organization_id, project_id, monitor_id, day)`,
+    ],
+  },
 ];
 
 /** Applies pending migrations in order; records them in schema_migrations. */

@@ -1,5 +1,6 @@
 import pg from 'pg';
-import { createClickHouse, runClickHouseMigrations } from '@moooni/telemetry-storage';
+import { loadConfig } from '@moooni/shared';
+import { applyClickHouseRetention, createClickHouse, runClickHouseMigrations } from '@moooni/telemetry-storage';
 import { runAllMigrations } from '../../apps/worker/src/migrate.ts';
 
 /** Recreates the test database schemas and applies all migrations once per run. */
@@ -29,6 +30,8 @@ export default async function setup(): Promise<void> {
     const tables = await (await ch.query({ query: 'SELECT name FROM system.tables WHERE database = currentDatabase()', format: 'JSONEachRow' })).json<{ name: string }>();
     for (const t of tables) await ch.command({ query: `DROP TABLE IF EXISTS \`${db}\`.\`${t.name}\`` });
     await runClickHouseMigrations(ch);
+    // Retention TTLs as the worker sets them (checks every ALTER is valid for every table).
+    await applyClickHouseRetention(ch, loadConfig({ NODE_ENV: 'test', DATABASE_URL: url }).retention);
     await ch.close();
   }
 }

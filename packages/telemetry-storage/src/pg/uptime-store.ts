@@ -3,7 +3,7 @@ import type { TenantScope } from '../types.ts';
 import type { Availability, Interval, Outage, UptimeBucket, UptimeCheckRow, UptimeResult, UptimeStore } from '../uptime-types.ts';
 
 const DAY = 86_400_000;
-const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
+export const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
 const row = (r: Record<string, unknown>): UptimeCheckRow => ({
   ts: (r.ts as Date).toISOString(),
   ok: r.ok as boolean,
@@ -11,7 +11,7 @@ const row = (r: Record<string, unknown>): UptimeCheckRow => ({
   latencyMs: r.latency_ms as number,
   error: (r.error as string | null) ?? null,
 });
-const num = (v: unknown) => (v === null || v === undefined ? null : Math.round(Number(v) * 10) / 10);
+export const num = (v: unknown) => (v === null || v === undefined ? null : Math.round(Number(v) * 10) / 10);
 
 /** Length of `iv` not covered by `minus` (both lists of [from, to) in ms). */
 export function subtractIntervals(iv: [number, number][], minus: [number, number][]): [number, number][] {
@@ -132,7 +132,7 @@ export class PgUptimeStore implements UptimeStore {
     if (!monitorIds.length) return [];
     const [intervals, stats] = await Promise.all([
       this.#statusIntervals(scope, monitorIds, from, to),
-      this.#stats(scope, monitorIds, from, to),
+      this.resultStats(scope, monitorIds, from, to),
     ]);
     return monitorIds.map((id) => {
       const iv = intervals.get(id) ?? [];
@@ -162,7 +162,8 @@ export class PgUptimeStore implements UptimeStore {
    * Check counts and latency percentiles. Ranges up to 31 days read raw checks (exact); longer ranges combine daily
    * rows (check-weighted average of daily percentiles — an approximation, documented in ADR 0014).
    */
-  async #stats(scope: TenantScope, monitorIds: string[], from: Date, to: Date) {
+  /** Overridden by ChUptimeStore (check results in ClickHouse). */
+  async resultStats(scope: TenantScope, monitorIds: string[], from: Date, to: Date) {
     const out = new Map<string, { checks: number; failures: number; avg: number | null; p50: number | null; p95: number | null; p99: number | null }>();
     if (to.getTime() - from.getTime() <= 31 * DAY) {
       const { rows } = await this.#pool.query(

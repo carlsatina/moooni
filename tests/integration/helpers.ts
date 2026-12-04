@@ -22,6 +22,7 @@ import {
   ChMetricStore,
   ChTraceStore,
   ChIssueStore,
+  ChUptimeStore,
   CH_TENANT_TABLES,
   createClickHouse,
 } from '@moooni/telemetry-storage';
@@ -70,7 +71,8 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     artifacts: new FsArtifactStore(config.artifacts.dir),
     platformMetrics: new PgPlatformMetricsStore(pool),
     infraMetrics: clickhouse ? new ChMetricStore(clickhouse) : new PgMetricStore(pool),
-    uptime: new PgUptimeStore(pool), traces: clickhouse ? new ChTraceStore(clickhouse, new PgTraceStore(pool)) : new PgTraceStore(pool),
+    uptime: clickhouse ? new ChUptimeStore(clickhouse, pool) : new PgUptimeStore(pool),
+    traces: clickhouse ? new ChTraceStore(clickhouse, new PgTraceStore(pool)) : new PgTraceStore(pool),
     queue,
   };
   const ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
@@ -230,8 +232,10 @@ export async function telemetryRows(ctx: Ctx, table: string, opts: { projectId?:
     );
     return rows;
   }
+  const engine = await (await ctx.s.clickhouse.query({ query: 'SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = {t:String}', query_params: { t: table }, format: 'JSONEachRow' })).json<{ engine: string }>();
+  const final = /Replacing|Summing|Aggregating|Collapsing/.test(engine[0]?.engine ?? '') ? ' FINAL' : '';
   const rs = await ctx.s.clickhouse.query({
-    query: `SELECT * FROM ${table} FINAL${opts.projectId ? ' WHERE project_id = {p:UUID}' : ''}${opts.orderBy ? ` ORDER BY ${opts.orderBy}` : ''}`,
+    query: `SELECT * FROM ${table}${final}${opts.projectId ? ' WHERE project_id = {p:UUID}' : ''}${opts.orderBy ? ` ORDER BY ${opts.orderBy}` : ''}`,
     query_params: opts.projectId ? { p: opts.projectId } : {},
     format: 'JSONEachRow',
   });

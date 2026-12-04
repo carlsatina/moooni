@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createLogger } from '@moooni/shared';
 import { SsrfGuard } from '@moooni/uptime';
 import { UptimeScheduler, type StatusChange } from '@moooni/worker';
-import { call, createCtx, createProject, setupAdmin, type Ctx, type Session } from './helpers.ts';
+import { call, createCtx, createProject, setupAdmin, type Ctx, type Session, telemetryRows } from './helpers.ts';
 
 let ctx: Ctx;
 let s: Session;
@@ -137,7 +137,7 @@ describe('uptime monitors', () => {
     const [a, b] = await Promise.all([sched.tick(), other.tick()]);
     await Promise.all([sched.idle(), other.idle()]);
     expect(a + b).toBe(20);
-    const { rows } = await ctx.s.pool.query('SELECT count(*)::int n, count(DISTINCT monitor_id)::int d FROM telemetry.uptime_results');
-    expect(rows[0]).toEqual({ n: 20, d: 20 });
+    const results = await telemetryRows(ctx, 'uptime_results');
+    expect({ n: results.length, d: new Set(results.map((r) => r.monitor_id)).size }).toEqual({ n: 20, d: 20 });
   });
 });

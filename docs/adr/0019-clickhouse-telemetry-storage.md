@@ -10,7 +10,7 @@ production profile, both passing one contract suite. PostgreSQL keeps all metada
 ## Decision
 - `STORAGE_DRIVER=clickhouse` + `CLICKHOUSE_URL` (HTTP interface, `@clickhouse/client`) selects the ClickHouse
   implementation for every store that has one; the rest stay on PostgreSQL. This lets the stores move one at a time
-  (implemented so far: logs).
+  (all telemetry stores have one: logs, analytics, metrics, traces, error occurrences, uptime results).
 - **Contract:** the integration suite (all store behaviour through the real API and worker) runs on both engines;
   CI runs it a second time with `TEST_STORAGE_DRIVER=clickhouse`. Tests that inspect PostgreSQL internals check the
   same facts on ClickHouse or skip only the engine-specific precondition.
@@ -31,7 +31,8 @@ production profile, both passing one contract suite. PostgreSQL keeps all metada
   tokens `user` and `42`; PostgreSQL's `simple` parser also indexes the hyphenated word. No stemming on either engine.
 - **Retention:** table TTLs set from `RETENTION_*` at worker start (`materialize_ttl_after_modify = 0`).
 - **Split stores:** state with uniqueness or updates stays in PostgreSQL — the transaction-name registry (cardinality
-  cap) and issues with their counters, hourly counts and activity (ADR 0010). For errors, the issue transaction claims
+  cap), issues with their counters, hourly counts and activity (ADR 0010), confirmed uptime status changes (availability
+  and outages; a few rows per monitor) and the platform self-monitoring counters. For errors, the issue transaction claims
   the batch's event ids in `telemetry.error_event_ids`, so only newly claimed occurrences count; the full occurrences
   are then written to ClickHouse (skipping those already there). A retry after a ClickHouse failure counts nothing
   twice and writes the missing rows. If a job is dead-lettered between the two writes, the issue counts occurrences
