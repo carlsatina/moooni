@@ -18,14 +18,14 @@
     "db:migrate": "node scripts/migrate.ts",
     "db:seed": "node scripts/seed-dev.ts",
     "openapi:generate": "node scripts/generate-openapi.ts && pnpm --filter @moooni/api-client generate",
-    "test:e2e": "pnpm --filter @moooni/web --filter @arshii/monitor build && playwright test",
+    "test:e2e": "pnpm --filter @moooni/web --filter @moooni/browser build && playwright test",
     "bench:ingest": "node tests/performance/run-ingest-benchmark.ts",
     "bench:analytics": "node tests/performance/run-analytics-benchmark.ts",
     "bench:logs": "node tests/performance/run-logs-benchmark.ts"
   },
   "devDependencies": {
-    "@arshii/monitor-node": "workspace:*",
-    "@arshii/moooni-cli": "workspace:*",
+    "@moooni/node": "workspace:*",
+    "@moooni/cli": "workspace:*",
     "@aws-sdk/client-s3": "^3.1184.0",
     "@eslint/js": "^10.0.1",
     "@moooni/api": "workspace:*",

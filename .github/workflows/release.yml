@@ -1,0 +1,79 @@
+# Release (ADR 0033): pushing a tag vX.Y.Z publishes the SDKs to npm (with provenance) and creates a GitHub release with
+# the agent binaries, the installer and SHA256SUMS signed by this workflow's identity (cosign keyless, Sigstore).
+# install.sh trusts only signatures from this file on a v* tag; renaming or moving it breaks verification.
+name: release
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 11.9.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 26, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/check-release-version.mjs "$GITHUB_REF_NAME"
+      - run: pnpm lint && pnpm typecheck && pnpm test:unit
+      - run: node scripts/check-packages.mjs
+
+  npm:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 11.9.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 26, cache: pnpm, registry-url: 'https://registry.npmjs.org' }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @moooni/node --filter @moooni/browser --filter @moooni/cli build
+      # Prereleases (v1.2.3-rc.1) go to the "next" dist-tag, so `npm install @moooni/node` keeps the stable version.
+      - name: Publish
+        run: |
+          case "$GITHUB_REF_NAME" in *-*) TAG=next ;; *) TAG=latest ;; esac
+          pnpm --filter @moooni/node --filter @moooni/browser --filter @moooni/cli publish --access public --no-git-checks --tag "$TAG"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: 'true'
+
+  agent:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release
+      id-token: write # keyless signing
+    steps:
+      - uses: actions/checkout@v4
+      - run: agents/infrastructure-go/go.sh test ./...
+      - run: VERSION="$GITHUB_REF_NAME" agents/infrastructure-go/build.sh
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign SHA256SUMS
+        working-directory: agents/infrastructure-go/dist
+        run: |
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      - run: VERSION="$GITHUB_REF_NAME" agents/infrastructure-go/test/install-test.sh
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRE=""; case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" agents/infrastructure-go/dist/* --verify-tag $PRE --title "$GITHUB_REF_NAME" --notes \
+            "Agent install: \`curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/install.sh | sudo MOOONI_URL=… MOOONI_API_KEY=… MOOONI_VERSION=${GITHUB_REF_NAME} sh\`. SDKs: @moooni/node, @moooni/browser, @moooni/cli ${GITHUB_REF_NAME#v} on npm."

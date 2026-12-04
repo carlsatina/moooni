@@ -1,9 +1,9 @@
-# @arshii/moooni-cli
+# @moooni/cli
 
 Command line for Moooni. Currently: upload source maps from CI.
 
 ```bash
-npx @arshii/moooni-cli sourcemaps upload ./dist --release "$GIT_SHA" --url-prefix "~/" \
+npx @moooni/cli sourcemaps upload ./dist --release "$GIT_SHA" --url-prefix "~/" \
   --project "$MOOONI_PROJECT" --url "$MOOONI_URL" --api-key "$MOOONI_API_KEY" --delete-after
 ```
 

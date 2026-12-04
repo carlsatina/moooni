@@ -2,7 +2,7 @@
 # Configuration: /etc/moooni-agent/agent.env (MOOONI_URL, MOOONI_API_KEY, …; mode 0600).
 [Unit]
 Description=Moooni monitoring agent
-Documentation=https://github.com/arshii/moooni/tree/main/agents/infrastructure-go
+Documentation=https://github.com/carlsatina/moooni/tree/main/agents/infrastructure-go
 After=network-online.target docker.service
 Wants=network-online.target
 

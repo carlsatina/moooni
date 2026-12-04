@@ -28,7 +28,7 @@ curl -X POST http://localhost:3000/api/v1/ingest/logs \
 ## Add website analytics
 Create a *Website* application and a *Browser* ingestion key, then:
 ```ts
-import Monitor from '@arshii/monitor';
+import Monitor from '@moooni/browser';
 Monitor.init({ endpoint: 'https://monitor.example.com', apiKey: 'mk_pub_...' });
 Monitor.track('signup', { plan: 'pro' });
 ```

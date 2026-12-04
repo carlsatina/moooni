@@ -11,12 +11,6 @@ importers:
 
   .:
     devDependencies:
-      '@arshii/monitor-node':
-        specifier: workspace:*
-        version: link:packages/sdk-node
-      '@arshii/moooni-cli':
-        specifier: workspace:*
-        version: link:packages/cli
       '@aws-sdk/client-s3':
         specifier: ^3.1184.0
         version: 3.1184.0
@@ -26,12 +20,18 @@ importers:
       '@moooni/api':
         specifier: workspace:*
         version: link:apps/api
+      '@moooni/cli':
+        specifier: workspace:*
+        version: link:packages/cli
       '@moooni/database':
         specifier: workspace:*
         version: link:packages/database
       '@moooni/ingestion':
         specifier: workspace:*
         version: link:apps/ingestion
+      '@moooni/node':
+        specifier: workspace:*
+        version: link:packages/sdk-node
       '@moooni/notifications':
         specifier: workspace:*
         version: link:packages/notifications
@@ -109,7 +109,7 @@ importers:
         version: 6.1.1(supports-color@10.2.2)
       oidc-provider:
         specifier: ^9.16.0
-        version: 9.16.0
+        version: 9.16.0(supports-color@10.2.2)
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -329,7 +329,14 @@ importers:
         specifier: ^7.13.0
         version: 7.13.0(typescript@6.0.3)
 
-  packages/cli: {}
+  packages/cli:
+    devDependencies:
+      tsup:
+        specifier: ^9.0.0
+        version: 9.0.0(jiti@2.7.0)(postcss@8.5.34)(typescript@6.0.3)(yaml@2.9.1)
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
 
   packages/database:
     dependencies:
@@ -399,6 +406,12 @@ importers:
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
+      tsup:
+        specifier: ^9.0.0
+        version: 9.0.0(jiti@2.7.0)(postcss@8.5.34)(typescript@6.0.3)(yaml@2.9.1)
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
 
   packages/shared:
     dependencies:
@@ -6259,7 +6272,7 @@ snapshots:
 
   ohash@2.0.12: {}
 
-  oidc-provider@9.16.0:
+  oidc-provider@9.16.0(supports-color@10.2.2):
     dependencies:
       debug: 4.4.3(supports-color@10.2.2)
       jose: 6.2.19

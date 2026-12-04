@@ -1,10 +1,10 @@
-# @arshii/monitor-node
+# @moooni/node
 
 Moooni's Node.js SDK: errors (grouped into issues), structured logs, and per-request context
 (request id, W3C trace id) for Express, Fastify and pino. Node 20+, no runtime dependencies.
 
 ```ts
-import Monitor from '@arshii/monitor-node';
+import Monitor from '@moooni/node';
 
 Monitor.init({
   endpoint: 'https://monitor.example.com',

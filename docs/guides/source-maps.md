@@ -16,7 +16,7 @@ Vite: `build: { sourcemap: 'hidden' }` (maps are generated but not referenced fr
 Create an **Admin API key** (Organization → API keys) and store it as a CI secret.
 
 ```bash
-npx @arshii/moooni-cli sourcemaps upload ./dist \
+npx @moooni/cli sourcemaps upload ./dist \
   --release "$GIT_SHA" \
   --url-prefix "~/" \
   --project "$MOOONI_PROJECT" --url "$MOOONI_URL" --api-key "$MOOONI_API_KEY" \

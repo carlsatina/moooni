@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { NodeClient } from '@arshii/monitor-node';
+import { NodeClient } from '@moooni/node';
 import { call, createCtx, createKey, createProject, drain, ingest, login, setupAdmin, type Ctx, type Session } from './helpers.ts';
 
 let ctx: Ctx;

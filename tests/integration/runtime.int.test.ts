@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net';
-import { NodeClient } from '@arshii/monitor-node';
+import { NodeClient } from '@moooni/node';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { call, createCtx, createKey, createProject, drain, setupAdmin, type Ctx, type Session } from './helpers.ts';
 

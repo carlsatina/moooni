@@ -2,7 +2,7 @@
  * Moooni browser SDK. Framework-independent; every public method is safe to call before init()
  * and never throws into the host application.
  *
- *   import Monitor from '@arshii/monitor';
+ *   import Monitor from '@moooni/browser';
  *   Monitor.init({ endpoint: 'https://monitor.example.com', apiKey: 'mk_pub_…' });
  *   Monitor.track('checkout_completed', { amount: 500 });
  */

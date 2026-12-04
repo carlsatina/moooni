@@ -1,14 +1,14 @@
-# @arshii/monitor
+# @moooni/browser
 
 Moooni's browser SDK: page views (including SPA navigation), sessions, custom events, logs and error tracking.
 Cookie-free, framework-independent, **about 6.5 KB gzipped**, and it never throws into your app.
 
 ```bash
-npm install @arshii/monitor
+npm install @moooni/browser
 ```
 
 ```ts
-import Monitor from '@arshii/monitor';
+import Monitor from '@moooni/browser';
 
 Monitor.init({
   endpoint: 'https://monitor.example.com',
@@ -26,7 +26,7 @@ Monitor.setContext('plan', { tier: 'pro' });
 Without a bundler:
 
 ```html
-<script src="https://unpkg.com/@arshii/monitor/dist/moooni.global.js"></script>
+<script src="https://unpkg.com/@moooni/browser/dist/moooni.global.js"></script>
 <script>Moooni.init({ endpoint: 'https://monitor.example.com', apiKey: 'mk_pub_…' });</script>
 ```
 

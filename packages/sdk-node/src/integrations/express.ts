@@ -1,8 +1,8 @@
 import { scopeFromHeaders, storage } from '../context.ts';
 import type { NodeClient } from '../client.ts';
 
-interface Req { method: string; originalUrl?: string; url: string; headers: Record<string, string | string[] | undefined>; route?: { path?: string }; baseUrl?: string }
-interface Res { statusCode: number; setHeader(name: string, value: string): void; on(event: 'finish' | 'close', fn: () => void): void; writableFinished?: boolean }
+export interface Req { method: string; originalUrl?: string; url: string; headers: Record<string, string | string[] | undefined>; route?: { path?: string }; baseUrl?: string }
+export interface Res { statusCode: number; setHeader(name: string, value: string): void; on(event: 'finish' | 'close', fn: () => void): void; writableFinished?: boolean }
 type Next = (err?: unknown) => void;
 
 /**

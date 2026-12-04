@@ -5,7 +5,7 @@ import { Script, createContext } from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { findSourceMaps, uploadSourceMaps } from '@arshii/moooni-cli';
+import { findSourceMaps, uploadSourceMaps } from '@moooni/cli';
 import { parseStack } from '../../packages/sdk-browser/src/errors.ts';
 import { call, createCtx, createKey, createProject, drain, ingest, login, setupAdmin, type Ctx, type Session } from './helpers.ts';
 

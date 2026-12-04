@@ -45,12 +45,21 @@ jobs:
         env: { TEST_QUEUE_DRIVER: redis } # whole pipeline again on the Redis queue
       - run: pnpm test:integration
         env: { TEST_STORAGE_DRIVER: clickhouse } # and on the ClickHouse stores (storage contract on both engines)
-      - run: pnpm --filter @moooni/web --filter @arshii/monitor build # SDK build enforces the 10 KB gzip budget
+      - run: pnpm --filter @moooni/web --filter @moooni/browser build # SDK build enforces the 10 KB gzip budget
+      - run: node scripts/check-packages.mjs # npm packages pack, install and load as published
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
       - uses: actions/upload-artifact@v4
         if: failure()
         with: { name: playwright, path: test-results }
+
+  agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: agents/infrastructure-go/go.sh test ./...
+      - run: VERSION=v0.0.0-test agents/infrastructure-go/build.sh
+      - run: agents/infrastructure-go/test/install-test.sh # installer on Linux: signature, checksums, config
 
   docker:
     runs-on: ubuntu-latest

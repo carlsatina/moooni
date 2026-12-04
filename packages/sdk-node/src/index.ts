@@ -1,7 +1,7 @@
 /**
  * Moooni Node.js SDK: errors, structured logs and request context.
  *
- *   import Monitor from '@arshii/monitor-node';
+ *   import Monitor from '@moooni/node';
  *   Monitor.init({ endpoint: 'https://monitor.example.com', apiKey: process.env.MOOONI_KEY!, service: 'api', release: '1.4.2' });
  *   app.use(Monitor.expressRequestHandler());  …routes…  app.use(Monitor.expressErrorHandler());
  */

@@ -1,19 +1,59 @@
 {
-  "name": "@arshii/moooni-cli",
+  "name": "@moooni/cli",
   "version": "0.1.0",
   "description": "Moooni command line: upload source maps from CI.",
   "license": "MIT",
+  "author": "Moooni contributors",
+  "homepage": "https://github.com/carlsatina/moooni/tree/main/packages/cli#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/carlsatina/moooni.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/carlsatina/moooni/issues"
+  },
+  "keywords": [
+    "source-maps",
+    "sourcemaps",
+    "monitoring",
+    "cli"
+  ],
   "type": "module",
-  "bin": { "moooni-cli": "./src/cli.ts" },
-  "exports": { ".": "./src/sourcemaps.ts" },
-  "files": ["dist", "README.md"],
-  "engines": { "node": ">=20" },
+  "bin": {
+    "moooni-cli": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/sourcemaps.ts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "publishConfig": {
-    "bin": { "moooni-cli": "./dist/cli.js" },
-    "exports": { ".": "./dist/sourcemaps.js" }
+    "bin": {
+      "moooni-cli": "./dist/cli.js"
+    },
+    "exports": {
+      ".": {
+        "types": "./dist/sourcemaps.d.ts",
+        "import": "./dist/sourcemaps.js"
+      }
+    },
+    "access": "public",
+    "provenance": true,
+    "types": "./dist/sourcemaps.d.ts"
   },
   "scripts": {
-    "build": "tsup src/cli.ts src/sourcemaps.ts --format esm --target node20 --clean",
+    "build": "tsup src/cli.ts src/sourcemaps.ts --format esm --dts --target node20 --clean",
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "tsup": "^9.0.0",
+    "typescript": "~6.0.3"
   }
 }

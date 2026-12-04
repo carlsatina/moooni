@@ -3,7 +3,7 @@ import type { NodeClient } from '../client.ts';
 
 interface FReq { method: string; url: string; headers: Record<string, string | string[] | undefined>; routeOptions?: { url?: string } }
 interface FReply { statusCode: number; header(k: string, v: string): unknown }
-interface FInstance {
+export interface FInstance {
   addHook(name: 'onRequest', fn: (req: FReq, reply: FReply, done: () => void) => void): unknown;
   addHook(name: 'onError', fn: (req: FReq, reply: FReply, err: Error & { statusCode?: number }, done: () => void) => void): unknown;
   addHook(name: 'onResponse', fn: (req: FReq, reply: FReply, done: () => void) => void): unknown;

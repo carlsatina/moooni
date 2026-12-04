@@ -1,8 +1,27 @@
 {
-  "name": "@arshii/monitor-node",
+  "name": "@moooni/node",
   "version": "0.1.0",
   "description": "Moooni Node.js SDK: errors, structured logs, request context (Express, Fastify, pino).",
   "license": "MIT",
+  "author": "Moooni contributors",
+  "homepage": "https://github.com/carlsatina/moooni/tree/main/packages/sdk-node#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/carlsatina/moooni.git",
+    "directory": "packages/sdk-node"
+  },
+  "bugs": {
+    "url": "https://github.com/carlsatina/moooni/issues"
+  },
+  "keywords": [
+    "monitoring",
+    "errors",
+    "logging",
+    "apm",
+    "express",
+    "fastify",
+    "pino"
+  ],
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
@@ -10,7 +29,8 @@
   "main": "./src/index.ts",
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"
@@ -28,9 +48,13 @@
       }
     },
     "main": "./dist/index.cjs",
-    "types": "./dist/index.d.ts"
+    "types": "./dist/index.d.ts",
+    "access": "public",
+    "provenance": true
   },
   "devDependencies": {
-    "fastify": "^5.12.8"
+    "fastify": "^5.12.8",
+    "tsup": "^9.0.0",
+    "typescript": "~6.0.3"
   }
 }
