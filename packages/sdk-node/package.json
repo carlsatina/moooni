@@ -30,5 +30,7 @@
     "main": "./dist/index.cjs",
     "types": "./dist/index.d.ts"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "fastify": "^5.12.8"
+  }
 }

@@ -1,0 +1,221 @@
+import { Type, type Static } from '@fastify/type-provider-typebox';
+import { AppError, notFound } from '@moooni/shared';
+import type { PerfQuery } from '@moooni/telemetry-storage';
+import type { App, Services } from '../types.ts';
+import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
+import { orgAccess, projectAccess } from '../plugins/auth.ts';
+
+const DAY = 86_400_000;
+const FRONTEND_OPS = ['pageload', 'navigation'];
+const Filters = Type.Object({
+  from: Type.Optional(DateTime),
+  to: Type.Optional(DateTime),
+  environment: Type.Optional(Type.String({ maxLength: 256 })),
+  /** backend = everything except page loads / navigations; frontend = only those. */
+  kind: Type.Optional(Type.Enum(['all', 'backend', 'frontend'])),
+});
+const Stats = Type.Object({
+  count: Type.Integer(),
+  throughput: Type.Number(),
+  errorRate: Type.Number(),
+  avg: Nullable(Type.Number()),
+  p50: Nullable(Type.Number()),
+  p75: Nullable(Type.Number()),
+  p95: Nullable(Type.Number()),
+  p99: Nullable(Type.Number()),
+});
+const Series = Type.Object({ stepSeconds: Type.Integer(), points: Type.Array(Type.Object({ ts: DateTime, count: Type.Integer(), errors: Type.Integer(), p50: Nullable(Type.Number()), p95: Nullable(Type.Number()) })) });
+const Sample = Type.Object({ traceId: Type.String(), spanId: Type.String(), ts: DateTime, durationMs: Type.Number(), status: Type.String(), httpStatus: Nullable(Type.Integer()), release: Nullable(Type.String()) });
+
+function query(q: Static<typeof Filters>, scope: { organizationId: string; projectId: string }, defMs = DAY): PerfQuery {
+  const to = q.to ? new Date(q.to) : new Date();
+  const from = q.from ? new Date(q.from) : new Date(to.getTime() - defMs);
+  if (from >= to) throw new AppError('VALIDATION_FAILED', '`from` must be before `to`');
+  if (to.getTime() - from.getTime() > 92 * DAY) throw new AppError('VALIDATION_FAILED', 'Time range is limited to 92 days');
+  return {
+    ...scope,
+    from,
+    to,
+    ...(q.environment ? { environment: q.environment } : {}),
+    ...(q.kind === 'frontend' ? { ops: FRONTEND_OPS } : q.kind === 'backend' ? { excludeOps: FRONTEND_OPS } : {}),
+  };
+}
+
+/** Application performance: transactions, percentiles, Web Vitals and traces (ADR 0016). */
+export async function performanceRoutes(app: App, s: Services): Promise<void> {
+  const scopeOf = async (req: Parameters<typeof projectAccess>[0], projectId: string) => {
+    const { project } = await projectAccess(req, s, projectId, 'telemetry:read');
+    return { organizationId: project.organizationId, projectId: project.id };
+  };
+
+  app.get(
+    '/projects/:projectId/performance/overview',
+    {
+      schema: {
+        tags: ['performance'],
+        params: IdParams('projectId'),
+        querystring: Filters,
+        response: { 200: Type.Object({ data: Type.Object({ stats: Type.Intersect([Stats, Type.Object({ exact: Type.Boolean() })]), series: Series }) }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const q = query(req.query, await scopeOf(req, req.params.projectId));
+      const [stats, series] = await Promise.all([s.traces.stats(q), s.traces.series(q)]);
+      return { data: { stats, series } };
+    },
+  );
+
+  app.get(
+    '/projects/:projectId/performance/transactions',
+    {
+      schema: {
+        tags: ['performance'],
+        params: IdParams('projectId'),
+        querystring: Type.Object({
+          ...Filters.properties,
+          sort: Type.Optional(Type.Enum(['impact', 'count', 'p95', 'errorRate'])),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
+        }),
+        response: { 200: Type.Object({ data: Type.Array(Type.Intersect([Stats, Type.Object({ name: Type.String(), op: Type.String(), impact: Type.Number() })])) }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const q = query(req.query, await scopeOf(req, req.params.projectId));
+      return { data: await s.traces.transactions(q, req.query.sort ?? 'impact', req.query.limit ?? 100) };
+    },
+  );
+
+  app.get(
+    '/projects/:projectId/performance/transaction',
+    {
+      schema: {
+        tags: ['performance'],
+        params: IdParams('projectId'),
+        querystring: Type.Object({ ...Filters.properties, name: Type.String({ minLength: 1, maxLength: 512 }) }),
+        response: {
+          200: Type.Object({
+            data: Type.Object({
+              name: Type.String(),
+              stats: Type.Intersect([Stats, Type.Object({ exact: Type.Boolean() })]),
+              series: Series,
+              slowest: Type.Array(Sample),
+              recent: Type.Array(Sample),
+              statusCodes: Type.Array(Type.Object({ status: Nullable(Type.Integer()), count: Type.Integer() })),
+            }),
+          }),
+          ...errorResponses,
+        },
+      },
+    },
+    async (req) => {
+      const q = { ...query(req.query, await scopeOf(req, req.params.projectId)), name: req.query.name };
+      const [stats, series, slowest, recent, statusCodes] = await Promise.all([
+        s.traces.stats(q),
+        s.traces.series(q),
+        s.traces.samples(q, 'slowest', 20),
+        s.traces.samples(q, 'recent', 20),
+        s.traces.statusCodes(q),
+      ]);
+      return { data: { name: req.query.name, stats, series, slowest, recent, statusCodes } };
+    },
+  );
+
+  app.get(
+    '/projects/:projectId/performance/vitals',
+    {
+      schema: {
+        tags: ['performance'],
+        params: IdParams('projectId'),
+        querystring: Filters,
+        response: {
+          200: Type.Object({
+            data: Type.Array(Type.Object({ name: Type.String(), count: Type.Integer(), lcp: Nullable(Type.Number()), fcp: Nullable(Type.Number()), cls: Nullable(Type.Number()), inp: Nullable(Type.Number()), ttfb: Nullable(Type.Number()) })),
+          }),
+          ...errorResponses,
+        },
+      },
+    },
+    async (req) => {
+      const q = query(req.query, await scopeOf(req, req.params.projectId), 7 * DAY);
+      if (q.to.getTime() - q.from.getTime() > 7 * DAY) throw new AppError('VALIDATION_FAILED', 'Web Vitals are available for up to 7 days');
+      return { data: await s.traces.vitals({ ...q, ops: FRONTEND_OPS }) };
+    },
+  );
+
+  app.get(
+    '/organizations/:orgId/traces/:traceId',
+    {
+      schema: {
+        tags: ['performance'],
+        params: Type.Object({ orgId: Uuid, traceId: Type.String({ pattern: '^[0-9a-f]{32}$' }) }),
+        response: {
+          200: Type.Object({
+            data: Type.Object({
+              traceId: Type.String(),
+              start: DateTime,
+              durationMs: Type.Number(),
+              transactions: Type.Array(
+                Type.Object({
+                  projectId: Uuid,
+                  projectName: Type.String(),
+                  applicationId: Nullable(Uuid),
+                  applicationName: Nullable(Type.String()),
+                  spanId: Type.String(),
+                  parentSpanId: Nullable(Type.String()),
+                  ts: DateTime,
+                  durationMs: Type.Number(),
+                  name: Type.String(),
+                  op: Type.String(),
+                  status: Type.String(),
+                  httpMethod: Nullable(Type.String()),
+                  httpStatus: Nullable(Type.Integer()),
+                  service: Nullable(Type.String()),
+                  environment: Type.String(),
+                  release: Nullable(Type.String()),
+                  measurements: Type.Object({ lcp: Nullable(Type.Number()), fcp: Nullable(Type.Number()), ttfb: Nullable(Type.Number()), inp: Nullable(Type.Number()), cls: Nullable(Type.Number()) }),
+                }),
+              ),
+              spans: Type.Array(
+                Type.Object({
+                  transactionSpanId: Type.String(),
+                  spanId: Type.String(),
+                  parentSpanId: Type.String(),
+                  ts: DateTime,
+                  durationMs: Type.Number(),
+                  op: Type.String(),
+                  description: Nullable(Type.String()),
+                  status: Nullable(Type.String()),
+                  data: Nullable(Type.Record(Type.String(), Type.Unknown())),
+                }),
+              ),
+            }),
+          }),
+          ...errorResponses,
+        },
+      },
+    },
+    async (req) => {
+      await orgAccess(req, s, req.params.orgId, 'telemetry:read');
+      const t = await s.traces.trace(req.params.orgId, req.params.traceId);
+      if (!t.transactions.length) throw notFound('Trace');
+      const [projects, apps] = await Promise.all([
+        s.prisma.project.findMany({ where: { id: { in: [...new Set(t.transactions.map((x) => x.projectId))] } }, select: { id: true, name: true } }),
+        s.prisma.application.findMany({ where: { id: { in: t.transactions.map((x) => x.applicationId).filter((x): x is string => !!x) } }, select: { id: true, name: true } }),
+      ]);
+      const pn = new Map(projects.map((p) => [p.id, p.name]));
+      const an = new Map(apps.map((a) => [a.id, a.name]));
+      const starts = [...t.transactions.map((x) => Date.parse(x.ts)), ...t.spans.map((x) => Date.parse(x.ts))];
+      const ends = [...t.transactions.map((x) => Date.parse(x.ts) + x.durationMs), ...t.spans.map((x) => Date.parse(x.ts) + x.durationMs)];
+      const start = Math.min(...starts);
+      return {
+        data: {
+          traceId: req.params.traceId,
+          start: new Date(start).toISOString(),
+          durationMs: Math.round((Math.max(...ends) - start) * 10) / 10,
+          transactions: t.transactions.map(({ eventId: _e, ...x }) => ({ ...x, projectName: pn.get(x.projectId) ?? '', applicationName: x.applicationId ? (an.get(x.applicationId) ?? null) : null })),
+          spans: t.spans,
+        },
+      };
+    },
+  );
+}

@@ -195,3 +195,4 @@ export * from './analytics.ts';
 import { FILTERED, SENSITIVE_KEY } from './errors.ts';
 export * from './errors.ts';
 export * from './infra.ts';
+export * from './traces.ts';

@@ -3,6 +3,7 @@ import { Transport } from './transport';
 import { Sessions } from './session';
 import { cleanProps, uuid } from './util';
 import { Breadcrumbs, describeElement, scrubUrl, toExceptions, type ExceptionPayload } from './errors';
+import { BrowserTracing } from './tracing';
 
 type Kind = OutgoingEvent['event_type'];
 
@@ -22,6 +23,7 @@ export class Client {
   readonly #crumbs = new Breadcrumbs();
   #userId: string | null = null;
   #lastError = { key: '', at: 0 };
+  #tracing: BrowserTracing | null = null;
 
   constructor(cfg: MonitorConfig) {
     this.cfg = cfg;
@@ -37,8 +39,18 @@ export class Client {
     const dnt = typeof navigator !== 'undefined' && (navigator.doNotTrack === '1' || (globalThis as { doNotTrack?: string }).doNotTrack === '1');
     this.#analyticsAllowed = this.#sampledIn && !(cfg.respectDoNotTrack && dnt);
     this.transport.kick();
+    if ((cfg.tracesSampleRate ?? 0) > 0 && typeof window !== 'undefined')
+      this.#tracing = new BrowserTracing({
+        sampleRate: Math.min(1, cfg.tracesSampleRate!),
+        targets: cfg.tracePropagationTargets ?? [],
+        ...(cfg.routeName ? { routeName: cfg.routeName } : {}),
+        route: () => this.#currentRoute(),
+        ingest: cfg.endpoint.replace(/\/+$/, ''),
+        emit: (payload, ids) => this.#emit('TRANSACTION', payload, undefined, undefined, ids),
+      });
     this.#listenLifecycle();
-    if (cfg.features?.pageViews !== false && this.#analyticsAllowed) this.#instrumentRouting();
+    const pageViews = cfg.features?.pageViews !== false && this.#analyticsAllowed;
+    if (pageViews || this.#tracing) this.#instrumentRouting(pageViews);
     this.#instrumentErrors();
   }
 
@@ -101,13 +113,14 @@ export class Client {
   }
 
   close(): void {
+    this.#tracing?.close();
     for (const fn of this.#cleanup) fn();
     this.#cleanup = [];
     this.transport.flushOnUnload();
   }
 
   // ---------- internals ----------
-  #emit(type: Kind, data: Record<string, unknown>, severity?: Severity, attributes?: Record<string, unknown>): void {
+  #emit(type: Kind, data: Record<string, unknown>, severity?: Severity, attributes?: Record<string, unknown>, ids?: { timestamp: string; traceId: string; spanId: string }): void {
     const now = Date.now();
     const minute = Math.floor(now / 60_000);
     if (minute !== this.#minute) {
@@ -122,7 +135,8 @@ export class Client {
       schema_version: 1,
       event_id: uuid(),
       event_type: type,
-      timestamp: new Date(now).toISOString(),
+      timestamp: ids?.timestamp ?? new Date(now).toISOString(),
+      ...(ids ? { trace_id: ids.traceId, span_id: ids.spanId } : {}),
       ...(severity ? { severity } : {}),
       ...(this.cfg.applicationId ? { application_id: this.cfg.applicationId } : {}),
       ...(this.cfg.service ? { service: this.cfg.service } : {}),
@@ -231,7 +245,7 @@ export class Client {
         });
       }
     }
-    if (crumbs || f.httpErrors !== false) this.#instrumentHttp(crumbs, f.httpErrors !== false);
+    if (crumbs || f.httpErrors !== false || this.#tracing) this.#instrumentHttp(crumbs, f.httpErrors !== false);
   }
 
   #onHttp(method: string, url: string, status: number, started: number, reportErrors: boolean, crumbs: boolean): void {
@@ -247,15 +261,28 @@ export class Client {
     if (typeof fetch === 'function') {
       const original = fetch;
       const onHttp = (...a: Parameters<OnHttp>) => this.#onHttp(...a);
+      const tracing = this.#tracing;
       const patched = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
         const method = (init?.method ?? (input as Request)?.method ?? 'GET').toUpperCase();
         const started = now();
+        if (own(url)) return original.call(this as typeof globalThis, input, init);
+        const t = tracing?.request(method, url);
+        if (t?.traceparent) {
+          const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+          if (!headers.has('traceparent')) headers.set('traceparent', t.traceparent);
+          init = { ...init, headers };
+        }
         const p = original.call(this as typeof globalThis, input, init);
-        if (own(url)) return p;
         p.then(
-          (r) => onHttp(method, url, r.status, started, reportErrors, crumbs),
-          () => onHttp(method, url, 0, started, false, crumbs),
+          (r) => {
+            t?.end(r.status);
+            onHttp(method, url, r.status, started, reportErrors, crumbs);
+          },
+          () => {
+            t?.end(0);
+            onHttp(method, url, 0, started, false, crumbs);
+          },
         ).catch(() => undefined);
         return p;
       } as typeof fetch;
@@ -269,6 +296,7 @@ export class Client {
       const open = proto.open;
       const send = proto.send;
       const onHttp = (...a: Parameters<OnHttp>) => this.#onHttp(...a);
+      const tracing = this.#tracing;
       type Tagged = XMLHttpRequest & { __m?: { method: string; url: string; started: number } };
       proto.open = function (this: Tagged, method: string, url: string | URL, ...rest: unknown[]) {
         this.__m = { method: String(method).toUpperCase(), url: String(url), started: 0 };
@@ -278,8 +306,16 @@ export class Client {
         const m = this.__m;
         if (m && !own(m.url)) {
           m.started = now();
+          const t = tracing?.request(m.method, m.url);
+          if (t?.traceparent)
+            try {
+              this.setRequestHeader('traceparent', t.traceparent);
+            } catch {
+              /* not open */
+            }
           this.addEventListener('loadend', () => {
             try {
+              t?.end(this.status);
               onHttp(m.method, m.url, this.status, m.started, reportErrors && this.status !== 0, crumbs);
             } catch {
               /* ignore */
@@ -310,16 +346,18 @@ export class Client {
   }
 
   /** SPA support: wrap history.pushState/replaceState and listen to popstate/hashchange. */
-  #instrumentRouting(): void {
+  #instrumentRouting(pageViews: boolean): void {
     if (typeof history === 'undefined' || typeof window === 'undefined') return;
     let last = this.#currentRoute();
     const onChange = () => {
       const now = this.#currentRoute();
       if (now === last) return;
+      // A query-only change is not a new route for performance purposes.
+      if (now.split('?')[0] !== last.split('?')[0]) this.#tracing?.navigation(now);
       last = now;
       this.#crumbs.add({ category: 'navigation', message: now });
       // Let the router update document.title first.
-      setTimeout(() => this.pageView(now), 0);
+      if (pageViews) setTimeout(() => this.pageView(now), 0);
     };
     const wrap = (name: 'pushState' | 'replaceState') => {
       const original = history[name];
@@ -345,6 +383,7 @@ export class Client {
       window.removeEventListener('popstate', onChange);
       window.removeEventListener('hashchange', onChange);
     });
+    if (!pageViews) return;
     if (document.readyState === 'loading') {
       const ready = () => this.pageView(last);
       document.addEventListener('DOMContentLoaded', ready, { once: true });

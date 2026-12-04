@@ -29,13 +29,20 @@ export interface NodeMonitorConfig {
   /** Errors whose "Type: message" matches are dropped. */
   ignoreErrors?: (string | RegExp)[];
   beforeSend?: (event: OutgoingEvent) => OutgoingEvent | null;
+  /**
+   * Share of requests / jobs recorded as transactions with spans (0–1). Default 0: performance monitoring off.
+   * When a caller already decided (traceparent sampled flag), that decision is followed while tracing is on.
+   */
+  tracesSampleRate?: number;
+  /** Add W3C traceparent to outgoing fetch / http(s) requests made during a request. Default true. */
+  tracePropagation?: boolean;
   debug?: boolean;
 }
 
 export interface OutgoingEvent {
   schema_version: 1;
   event_id: string;
-  event_type: 'LOG' | 'ERROR';
+  event_type: 'LOG' | 'ERROR' | 'TRANSACTION';
   timestamp: string;
   severity?: Severity;
   application_id?: string;

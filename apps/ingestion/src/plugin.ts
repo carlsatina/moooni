@@ -60,6 +60,7 @@ const ENDPOINTS: Record<string, ReadonlySet<EventType> | 'any'> = {
   metrics: new Set(['METRIC']),
   heartbeat: new Set(['HEARTBEAT']),
   analytics: new Set(['PAGE_VIEW', 'CUSTOM_EVENT']),
+  traces: new Set(['TRANSACTION']),
 };
 
 function sendError(reply: FastifyReply, status: number, code: string, message: string, retryAfter?: number) {

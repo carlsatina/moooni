@@ -25,7 +25,8 @@ export interface Config {
     maxAttempts: number;
     concurrency: number;
   };
-  retention: { logsDays: number; analyticsDays: number; analyticsRollupDays: number; errorsDays: number; metricsDays: number; metricsRollupDays: number; uptimeDays: number; uptimeRollupDays: number; platformMetricsDays: number };
+  retention: { logsDays: number; analyticsDays: number; analyticsRollupDays: number; errorsDays: number; metricsDays: number; metricsRollupDays: number; uptimeDays: number; uptimeRollupDays: number; tracesDays: number; tracesRollupDays: number; platformMetricsDays: number };
+  traces: { maxNamesPerProject: number };
   analytics: { geoipDbPath: string | undefined };
   artifacts: { dir: string; maxSourceMapBytes: number };
   uptime: {
@@ -107,9 +108,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       metricsRollupDays: int(env, 'RETENTION_METRICS_ROLLUP_DAYS', 90),
       uptimeDays: int(env, 'RETENTION_UPTIME_DAYS', 30),
       uptimeRollupDays: int(env, 'RETENTION_UPTIME_ROLLUP_DAYS', 400),
+      tracesDays: int(env, 'RETENTION_TRACES_DAYS', 7),
+      tracesRollupDays: int(env, 'RETENTION_TRACES_ROLLUP_DAYS', 90),
       platformMetricsDays: int(env, 'RETENTION_PLATFORM_METRICS_DAYS', 7),
     },
     trustProxy: bool(env, 'TRUST_PROXY', false),
+    traces: { maxNamesPerProject: int(env, 'TRACES_MAX_NAMES_PER_PROJECT', 1000) },
     smtp: { url: env.SMTP_URL || undefined, from: env.SMTP_FROM || 'Moooni <noreply@localhost>' },
     analytics: { geoipDbPath: env.GEOIP_DB_PATH || undefined },
     artifacts: {

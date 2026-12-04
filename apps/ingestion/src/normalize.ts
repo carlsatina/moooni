@@ -5,6 +5,9 @@ import {
   ErrorDataSchema,
   HeartbeatDataSchema,
   MetricDataSchema,
+  TransactionDataSchema,
+  normalizeTransactionName,
+  type TransactionData,
   scrubText,
   scrubValue,
   type ErrorData,
@@ -27,6 +30,7 @@ const dataValidators: Partial<Record<EventType, ReturnType<typeof Compile>>> = {
   ERROR: Compile(ErrorDataSchema),
   METRIC: Compile(MetricDataSchema),
   HEARTBEAT: Compile(HeartbeatDataSchema),
+  TRANSACTION: Compile(TransactionDataSchema),
   PAGE_VIEW: Compile(PageViewDataSchema),
   CUSTOM_EVENT: Compile(CustomEventDataSchema),
 };
@@ -81,6 +85,9 @@ export function normalizeEvent(raw: unknown, ctx: NormalizeContext): NormalizeRe
 
   // Infrastructure telemetry is keyed by host.
   if ((e.event_type === 'METRIC' || e.event_type === 'HEARTBEAT') && !e.host_id) return { ok: false, reason: 'host_id_required' };
+  // Transactions are trace segments: W3C ids are required.
+  if (e.event_type === 'TRANSACTION' && (!/^[0-9a-f]{32}$/.test(e.trace_id ?? '') || !/^[0-9a-f]{16}$/.test(e.span_id ?? '')))
+    return { ok: false, reason: 'trace_ids_required' };
 
   let ts = ctx.now;
   if (e.timestamp) {
@@ -103,6 +110,8 @@ export function normalizeEvent(raw: unknown, ctx: NormalizeContext): NormalizeRe
       message: d.message.slice(0, LIMITS.maxMessageLength),
       ...(d.logger ? { logger: d.logger } : {}),
     };
+  } else if (e.event_type === 'TRANSACTION') {
+    normalizedData = scrubTransaction(data as TransactionData) as unknown as Record<string, unknown>;
   } else if (e.event_type === 'ERROR') {
     normalizedData = scrubError(data as ErrorData) as unknown as Record<string, unknown>;
   } else if (e.event_type === 'PAGE_VIEW' || e.event_type === 'CUSTOM_EVENT') {
@@ -142,6 +151,25 @@ export function normalizeEvent(raw: unknown, ctx: NormalizeContext): NormalizeRe
       attributes: sanitizeAttributes(e.attributes),
       data: normalizedData,
     },
+  };
+}
+
+/** Transactions: route-like names are normalized; query strings (often secrets or ids) are removed from URLs. */
+export function scrubTransaction(d: TransactionData): TransactionData {
+  const noQuery = (u: string) => u.split(/[?#]/)[0]!;
+  return {
+    ...d,
+    name: normalizeTransactionName(d.name),
+    ...(d.http ? { http: { ...d.http, ...(d.http.url ? { url: noQuery(d.http.url) } : {}) } } : {}),
+    ...(d.spans
+      ? {
+          spans: d.spans.map((sp) => ({
+            ...sp,
+            ...(sp.description && /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /.test(sp.description) ? { description: noQuery(sp.description) } : {}),
+            ...(sp.data && typeof sp.data.url === 'string' ? { data: { ...sp.data, url: noQuery(sp.data.url) } } : {}),
+          })),
+        }
+      : {}),
   };
 }
 

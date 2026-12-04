@@ -13,11 +13,12 @@ import {
   PgPlatformMetricsStore,
   PgMetricStore,
   PgUptimeStore,
+  PgTraceStore,
   PgRetentionManager,
   createPgPool,
   FsArtifactStore,
 } from '@moooni/telemetry-storage';
-import { ErrorProcessor, InfraProcessor, Maintenance, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaSourceMapLookup } from '@moooni/worker';
+import { ErrorProcessor, InfraProcessor, TraceProcessor, Maintenance, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaSourceMapLookup } from '@moooni/worker';
 import { createIngestion } from '@moooni/ingestion';
 import { buildApp, type App, type Services } from '@moooni/api';
 
@@ -56,7 +57,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     artifacts: new FsArtifactStore(config.artifacts.dir),
     platformMetrics: new PgPlatformMetricsStore(pool),
     infraMetrics: new PgMetricStore(pool),
-    uptime: new PgUptimeStore(pool),
+    uptime: new PgUptimeStore(pool), traces: new PgTraceStore(pool),
     queue,
   };
   const ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
@@ -68,6 +69,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     logs: s.logs,
     analytics: s.analytics,
     infra: new InfraProcessor(prisma, s.infraMetrics),
+    traces: new TraceProcessor(s.traces, config.traces.maxNamesPerProject),
     errors: new ErrorProcessor(s.issues, logger, new SourceMapSymbolicator(prismaSourceMapLookup(prisma), s.artifacts)),
     metrics,
     logger,
@@ -76,7 +78,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
   });
   const retention = new PgRetentionManager(pool, config.retention);
   await retention.ensurePartitions();
-  const maintenance = new Maintenance(retention, s.analytics, prisma, logger, { metrics: s.infraMetrics, uptime: s.uptime });
+  const maintenance = new Maintenance(retention, s.analytics, prisma, logger, { metrics: s.infraMetrics, uptime: s.uptime, traces: s.traces });
   return {
     app,
     s,
@@ -88,7 +90,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
         `TRUNCATE public.users, public.organizations, public.sessions, public.audit_logs, public.system_settings CASCADE`,
       );
       await pool.query(
-        'TRUNCATE telemetry.logs, telemetry.log_volume, telemetry.error_events, telemetry.issues, telemetry.metrics_host, telemetry.metrics_container, telemetry.metrics_host_1h, telemetry.metrics_container_1h, telemetry.uptime_results, telemetry.uptime_daily, telemetry.uptime_state_changes CASCADE; TRUNCATE public.servers, public.containers CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
+        'TRUNCATE telemetry.logs, telemetry.log_volume, telemetry.error_events, telemetry.issues, telemetry.metrics_host, telemetry.metrics_container, telemetry.metrics_host_1h, telemetry.metrics_container_1h, telemetry.uptime_results, telemetry.uptime_daily, telemetry.uptime_state_changes, telemetry.transactions, telemetry.spans, telemetry.transaction_names, telemetry.transactions_1h CASCADE; TRUNCATE public.servers, public.containers CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
       );
     },
     async close() {

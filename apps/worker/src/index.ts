@@ -7,6 +7,7 @@ import {
   PgLogStore,
   PgMetricStore,
   PgUptimeStore,
+  PgTraceStore,
   PgPlatformMetricsStore,
   PgRetentionManager,
   FsArtifactStore,
@@ -16,6 +17,7 @@ import type { PrismaClient } from '@moooni/database';
 import { TelemetryWorker } from './telemetry-worker.ts';
 import { Maintenance } from './maintenance.ts';
 import { InfraProcessor } from './infra/processor.ts';
+import { TraceProcessor } from './traces/processor.ts';
 import { UptimeScheduler } from './uptime/scheduler.ts';
 import { AlertEngine } from './alerts/engine.ts';
 import { AlertRunner } from './alerts/runner.ts';
@@ -27,6 +29,7 @@ import { SourceMapSymbolicator, prismaSourceMapLookup } from './errors/sourcemap
 export { TelemetryWorker, SUPPORTED_EVENT_TYPES } from './telemetry-worker.ts';
 export { Maintenance } from './maintenance.ts';
 export { InfraProcessor } from './infra/processor.ts';
+export { TraceProcessor } from './traces/processor.ts';
 export { UptimeScheduler, type StatusChange } from './uptime/scheduler.ts';
 export { AlertEngine, keyTarget, type Target } from './alerts/engine.ts';
 export { AlertRunner } from './alerts/runner.ts';
@@ -50,6 +53,7 @@ export async function startWorker(
   const analytics = new PgAnalyticsStore(pool);
   const metricStore = new PgMetricStore(pool);
   const uptimeStore = new PgUptimeStore(pool);
+  const traceStore = new PgTraceStore(pool, { rawRetentionDays: config.retention.tracesDays });
   const issueStore = new PgIssueStore(pool);
   const logStore = new PgLogStore(pool);
   const guard = new SsrfGuard({ allowCidrs: config.uptime.allowCidrs });
@@ -61,7 +65,7 @@ export async function startWorker(
     config.encryptionKey ? new SecretBox(config.encryptionKey) : null,
     logger,
   );
-  const maintenance = new Maintenance(retention, analytics, prisma, logger, { metrics: metricStore, uptime: uptimeStore });
+  const maintenance = new Maintenance(retention, analytics, prisma, logger, { metrics: metricStore, uptime: uptimeStore, traces: traceStore });
   await maintenance.runOnce(); // partitions must exist before the first insert
   void maintenance.rollups().catch((err) => logger.error({ err }, 'initial analytics rollup failed'));
   void maintenance.metricRollups().catch((err) => logger.error({ err }, 'initial metric rollup failed'));
@@ -76,6 +80,7 @@ export async function startWorker(
       new SourceMapSymbolicator(prismaSourceMapLookup(prisma), new FsArtifactStore(config.artifacts.dir)),
     ),
     infra: new InfraProcessor(prisma, metricStore),
+    traces: new TraceProcessor(traceStore, config.traces.maxNamesPerProject),
     metrics,
     logger,
     ...config.worker,

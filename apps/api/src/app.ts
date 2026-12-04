@@ -22,6 +22,7 @@ import { sourceMapRoutes } from './routes/source-maps.ts';
 import { infrastructureRoutes } from './routes/infrastructure.ts';
 import { uptimeRoutes } from './routes/uptime.ts';
 import { alertRoutes } from './routes/alerts.ts';
+import { performanceRoutes } from './routes/performance.ts';
 import { adminRoutes } from './routes/admin.ts';
 
 export interface BuildOptions {
@@ -122,6 +123,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       await infrastructureRoutes(a, s);
       await uptimeRoutes(a, s);
       await alertRoutes(a, s);
+      await performanceRoutes(a, s);
       await adminRoutes(a, s);
     },
     { prefix: '/api/v1' },

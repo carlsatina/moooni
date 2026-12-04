@@ -10,11 +10,13 @@ import { expressErrorHandler, expressRequestHandler } from './integrations/expre
 import { fastifyIntegration } from './integrations/fastify.ts';
 import { pinoStream } from './integrations/pino.ts';
 import type { Level, NodeMonitorConfig, Severity } from './types.ts';
-import type { Scope } from './context.ts';
+import { currentScope, type Scope } from './context.ts';
+import { instrumentPg, traceparent, withSpan } from './tracing.ts';
 
 export type { NodeMonitorConfig, OutgoingEvent, Severity, Level } from './types.ts';
 export type { CaptureOptions } from './client.ts';
 export { NodeClient } from './client.ts';
+export { Transaction } from './tracing.ts';
 
 let client: NodeClient | null = null;
 const get = () => client;
@@ -53,6 +55,22 @@ export const Monitor = {
   addBreadcrumb: safe((c, category: string, message?: string, data?: Record<string, unknown>) => c.addBreadcrumb(category, message, data), undefined),
   setTag: safe((c, key: string, value: unknown) => c.setTag(key, value), undefined),
   setUser: safe((c, id: string | null) => c.setUser(id), undefined),
+  /** Run a background job as a transaction (performance monitoring); pass a traceparent to continue a trace. */
+  startTransaction<T>(name: string, op: string, fn: () => T, traceparent?: string): T {
+    return client ? client.runTransaction(name, op, fn, traceparent) : fn();
+  },
+  /** Time a piece of work as a span of the current transaction. */
+  startSpan<T>(op: string, description: string | undefined, fn: () => T): T {
+    return withSpan(op, description, fn);
+  },
+  /** Record pg queries as spans: `Monitor.instrumentPg(pg)` with the `pg` module. */
+  instrumentPg: (pg: Parameters<typeof instrumentPg>[0]) => instrumentPg(pg),
+  /** W3C traceparent of the current request, to hand to a queue message or another service. */
+  traceparent(): string | null {
+    const s = currentScope();
+    if (!s?.traceId) return null;
+    return traceparent(s.traceId, s.activeSpanId ?? s.transaction?.spanId ?? s.spanId ?? '0000000000000001', s.transaction?.sampled ?? false);
+  },
   /** Run a background job / script step with its own context (request id, breadcrumbs, tags). */
   withScope<T>(fn: () => T, scope?: Partial<Scope>): T {
     return client ? client.withScope(fn, scope) : fn();

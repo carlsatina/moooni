@@ -16,8 +16,11 @@ interface FInstance {
 export function fastifyIntegration(get: () => NodeClient | null) {
   const plugin = (app: FInstance, _opts: unknown, done: () => void) => {
     app.addHook('onRequest', (req, reply, next) => {
-      const scope = scopeFromHeaders(req.headers, req.method, req.url.split('?')[0]);
+      const { incoming, ...scope } = scopeFromHeaders(req.headers, req.method, req.url.split('?')[0]);
       if (req.routeOptions?.url) scope.request = { ...scope.request, route: req.routeOptions.url };
+      const client = get();
+      const tx = client?.tracingEnabled ? client.createTransaction(`${req.method} ${req.routeOptions?.url ?? '<unmatched>'}`, 'http.server', incoming) : undefined;
+      if (tx) Object.assign(scope, { transaction: tx, spanId: tx.spanId });
       reply.header('x-request-id', scope.requestId!);
       storage.enterWith(scope);
       next();
@@ -28,6 +31,12 @@ export function fastifyIntegration(get: () => NodeClient | null) {
     });
     app.addHook('onResponse', (req, reply, next) => {
       get()?.addBreadcrumb('http.server', `${req.method} ${req.routeOptions?.url ?? req.url.split('?')[0]} → ${reply.statusCode}`);
+      const tx = storage.getStore()?.transaction;
+      if (tx) {
+        tx.http = { method: req.method, status_code: reply.statusCode };
+        tx.status = reply.statusCode >= 500 ? 'error' : 'ok';
+        get()?.finishTransaction(tx);
+      }
       next();
     });
     done();

@@ -323,4 +323,79 @@ CREATE TABLE telemetry.uptime_state_changes (
 CREATE INDEX uptime_state_changes_monitor_ts_idx ON telemetry.uptime_state_changes (monitor_id, ts);
 `,
   },
+  {
+    name: '0007_traces',
+    sql: `
+-- One row per transaction (trace segment), ADR 0016. Spans are stored separately for the waterfall.
+CREATE TABLE telemetry.transactions (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  application_id  uuid,
+  event_id        uuid        NOT NULL,
+  trace_id        text        NOT NULL,
+  span_id         text        NOT NULL,
+  parent_span_id  text,
+  ts              timestamptz NOT NULL,
+  duration_ms     real        NOT NULL,
+  name            text        NOT NULL,
+  op              text        NOT NULL,
+  status          text        NOT NULL DEFAULT 'ok',
+  is_error        boolean     NOT NULL DEFAULT false,
+  http_method     text,
+  http_status     smallint,
+  environment     text        NOT NULL DEFAULT '',
+  release         text,
+  service         text,
+  session_id      text,
+  sample_weight   real        NOT NULL DEFAULT 1,
+  span_count      integer     NOT NULL DEFAULT 0,
+  lcp real, fcp real, ttfb real, inp real, cls real
+) PARTITION BY RANGE (ts);
+CREATE UNIQUE INDEX transactions_dedup_idx ON telemetry.transactions (project_id, event_id, ts);
+CREATE INDEX transactions_project_ts_idx ON telemetry.transactions (project_id, ts DESC);
+CREATE INDEX transactions_project_name_ts_idx ON telemetry.transactions (project_id, name, ts DESC);
+CREATE INDEX transactions_trace_idx ON telemetry.transactions (trace_id);
+
+CREATE TABLE telemetry.spans (
+  organization_id     uuid        NOT NULL,
+  project_id          uuid        NOT NULL,
+  trace_id            text        NOT NULL,
+  transaction_span_id text        NOT NULL,
+  span_id             text        NOT NULL,
+  parent_span_id      text        NOT NULL,
+  ts                  timestamptz NOT NULL,
+  duration_ms         real        NOT NULL,
+  op                  text        NOT NULL,
+  description         text,
+  status              text,
+  data                jsonb
+) PARTITION BY RANGE (ts);
+CREATE INDEX spans_trace_idx ON telemetry.spans (trace_id);
+
+-- Distinct transaction names per project (cardinality cap; names past the cap become '<other>').
+CREATE TABLE telemetry.transaction_names (
+  organization_id uuid   NOT NULL,
+  project_id uuid        NOT NULL,
+  name       text        NOT NULL,
+  first_seen timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (project_id, name)
+);
+
+-- Hourly rollup: one row per latency bucket (log scale, factor 1.1 → about 5 % relative error) for long ranges.
+CREATE TABLE telemetry.transactions_1h (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  environment     text        NOT NULL,
+  name            text        NOT NULL,
+  op              text        NOT NULL,
+  hour            timestamptz NOT NULL,
+  bucket          smallint    NOT NULL,
+  count           real        NOT NULL,
+  errors          real        NOT NULL,
+  duration_sum    double precision NOT NULL,
+  PRIMARY KEY (project_id, hour, environment, name, op, bucket)
+);
+CREATE INDEX transactions_1h_project_name_idx ON telemetry.transactions_1h (project_id, name, hour);
+`,
+  },
 ];

@@ -48,6 +48,18 @@ export interface MonitorConfig {
   excludePaths?: (string | RegExp)[];
   /** Use location.hash as the route (hash-based routers). Default false. */
   hashRouting?: boolean;
+  /**
+   * Share of page loads / navigations recorded as performance transactions (0–1). Default 0: off.
+   * Includes Web Vitals, resource timings and request spans.
+   */
+  tracesSampleRate?: number;
+  /**
+   * Backends that receive a W3C traceparent header so their traces join the page's trace (string prefixes or
+   * regular expressions). Same-origin requests always do. Cross-origin backends must allow the header in CORS.
+   */
+  tracePropagationTargets?: (string | RegExp)[];
+  /** Transaction name for a path, e.g. (p) => p.replace(/\/\d+/g, '/:id'). The server also folds ids. */
+  routeName?: (path: string) => string;
   /** Last chance to modify or drop (return null) an event. */
   beforeSend?: (event: OutgoingEvent) => OutgoingEvent | null;
   /** Log SDK problems to the console. Default false. */
@@ -58,7 +70,9 @@ export interface MonitorConfig {
 export interface OutgoingEvent {
   schema_version: 1;
   event_id: string;
-  event_type: 'PAGE_VIEW' | 'CUSTOM_EVENT' | 'LOG' | 'ERROR';
+  event_type: 'PAGE_VIEW' | 'CUSTOM_EVENT' | 'LOG' | 'ERROR' | 'TRANSACTION';
+  trace_id?: string;
+  span_id?: string;
   timestamp: string;
   severity?: Severity;
   application_id?: string;

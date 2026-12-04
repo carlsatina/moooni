@@ -31,3 +31,5 @@ export * from './metric-types.ts';
 export { PgMetricStore } from './pg/metric-store.ts';
 export * from './uptime-types.ts';
 export { PgUptimeStore, subtractIntervals } from './pg/uptime-store.ts';
+export * from './trace-types.ts';
+export { PgTraceStore, histogramPercentiles, OTHER_NAME } from './pg/trace-store.ts';

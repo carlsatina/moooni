@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { Level, NodeMonitorConfig, OutgoingEvent, Severity } from './types.ts';
 import { Transport } from './transport.ts';
 import { toExceptions } from './stack.ts';
-import { addCrumb, currentScope, storage, type Breadcrumb, type Scope } from './context.ts';
+import { addCrumb, currentScope, storage, type Breadcrumb, type IncomingTrace, type Scope } from './context.ts';
+import { Transaction, instrumentOutgoing, newTraceId } from './tracing.ts';
 
 const SEVERITY_RANK: Record<Severity, number> = { TRACE: 1, DEBUG: 2, INFO: 3, WARN: 4, ERROR: 5, FATAL: 6 };
 const SENSITIVE = /pass(word|wd)?|secret|token|api[-_]?key|auth|cookie|session[-_]?id|card|cvv|ssn/i;
@@ -13,6 +14,11 @@ export interface CaptureOptions {
   level?: Level;
   tags?: Record<string, unknown>;
   fingerprint?: string[];
+}
+
+function parseIncoming(h: string): IncomingTrace {
+  const m = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/.exec(h.trim().toLowerCase());
+  return m ? { traceId: m[1]!, parentSpanId: m[2]!, sampled: (parseInt(m[3]!, 16) & 1) === 1 } : { traceId: newTraceId() };
 }
 
 function scrub(obj: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
@@ -39,6 +45,7 @@ export class NodeClient {
       debug: !!cfg.debug,
     });
     if (cfg.captureUnhandled !== false) this.#installProcessHandlers();
+    if (cfg.tracePropagation !== false) this.#cleanup.push(instrumentOutgoing(cfg.endpoint.replace(/\/$/, '')));
     const beforeExit = () => void this.transport.flush();
     process.on('beforeExit', beforeExit);
     this.#cleanup.push(() => process.off('beforeExit', beforeExit));
@@ -76,6 +83,55 @@ export class NodeClient {
       if (id) scope.userId = id;
       else delete scope.userId;
     } else this.#userId = id;
+  }
+
+  get tracingEnabled(): boolean {
+    return (this.cfg.tracesSampleRate ?? 0) > 0;
+  }
+
+  /** Creates a transaction for an incoming request / job (sampling decided here). */
+  createTransaction(name: string, op: string, incoming: IncomingTrace): Transaction {
+    const rate = Math.min(1, Math.max(0, this.cfg.tracesSampleRate ?? 0));
+    const sampled = rate > 0 && (incoming.sampled ?? Math.random() < rate);
+    return new Transaction({ name, op, traceId: incoming.traceId, ...(incoming.parentSpanId ? { parentSpanId: incoming.parentSpanId } : {}), sampled, sampleRate: rate || 1 });
+  }
+
+  /** Sends a finished transaction (nothing when it was not sampled). */
+  finishTransaction(tx: Transaction): void {
+    const payload = tx.finish();
+    if (payload) this.#emit('TRANSACTION', payload, undefined, undefined, { timestamp: new Date(tx.startEpoch).toISOString(), traceId: tx.traceId, spanId: tx.spanId });
+  }
+
+  /**
+   * Runs a background job as a transaction (its own trace unless `traceparent` continues one). Errors mark it as
+   * failed and are rethrown.
+   */
+  runTransaction<T>(name: string, op: string, fn: () => T, traceparent?: string): T {
+    const incoming = traceparent ? parseIncoming(traceparent) : { traceId: newTraceId() };
+    const tx = this.createTransaction(name, op, incoming);
+    const scope: Scope = { tags: {}, breadcrumbs: [], requestId: randomUUID(), traceId: tx.traceId, spanId: tx.spanId, transaction: tx };
+    let result: T;
+    try {
+      result = storage.run(scope, fn);
+    } catch (err) {
+      tx.status = 'error';
+      this.finishTransaction(tx);
+      throw err;
+    }
+    if (result && typeof (result as { then?: unknown }).then === 'function')
+      return (result as unknown as Promise<unknown>).then(
+        (v) => {
+          this.finishTransaction(tx);
+          return v;
+        },
+        (err) => {
+          tx.status = 'error';
+          this.finishTransaction(tx);
+          throw err;
+        },
+      ) as T;
+    this.finishTransaction(tx);
+    return result;
   }
 
   /** Runs `fn` in a fresh scope (for jobs, queue consumers, scripts). */
@@ -129,13 +185,19 @@ export class NodeClient {
     return id;
   }
 
-  #emit(type: OutgoingEvent['event_type'], data: Record<string, unknown>, severity?: Severity, attributes?: Record<string, unknown>): string | null {
+  #emit(
+    type: OutgoingEvent['event_type'],
+    data: Record<string, unknown>,
+    severity?: Severity,
+    attributes?: Record<string, unknown>,
+    ids?: { timestamp: string; traceId: string; spanId: string },
+  ): string | null {
     const scope = currentScope();
     let event: OutgoingEvent | null = {
       schema_version: 1,
       event_id: randomUUID(),
       event_type: type,
-      timestamp: new Date().toISOString(),
+      timestamp: ids?.timestamp ?? new Date().toISOString(),
       ...(severity ? { severity } : {}),
       ...(this.cfg.applicationId ? { application_id: this.cfg.applicationId } : {}),
       ...(this.cfg.service ? { service: this.cfg.service } : {}),
@@ -143,8 +205,7 @@ export class NodeClient {
       ...(this.cfg.release ? { release: this.cfg.release } : {}),
       host_id: this.cfg.hostId ?? hostname(),
       ...(scope?.requestId ? { request_id: scope.requestId } : {}),
-      ...(scope?.traceId ? { trace_id: scope.traceId } : {}),
-      ...(scope?.spanId ? { span_id: scope.spanId } : {}),
+      ...(ids ? { trace_id: ids.traceId, span_id: ids.spanId } : scope?.traceId ? { trace_id: scope.traceId, ...(scope.spanId ? { span_id: scope.spanId } : {}) } : {}),
       ...(attributes && Object.keys(attributes).length ? { attributes: scrub(attributes)! } : {}),
       data,
     };
