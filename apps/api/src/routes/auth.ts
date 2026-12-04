@@ -5,6 +5,7 @@ import type { App, Services } from '../types.ts';
 import { Me, errorResponses } from '../schemas.ts';
 import { burnPasswordCheck, hashPassword, passwordProblem, verifyPassword } from '../services/passwords.ts';
 import { SESSION_COOKIE, createSession } from '../services/sessions.ts';
+import { createChallenge } from '../services/mfa.ts';
 import { requireUser } from '../plugins/auth.ts';
 import { audit } from '../services/audit.ts';
 
@@ -22,7 +23,7 @@ export async function buildMe(s: Services, userId: string, csrfToken: string) {
     ? await s.prisma.organization.findMany({ orderBy: { name: 'asc' }, take: 500 })
     : memberships.map((m) => m.organization).sort((a, b) => a.name.localeCompare(b.name));
   return {
-    user: { id: user.id, email: user.email, name: user.name, isSuperAdmin: user.isSuperAdmin, hasPassword: user.passwordHash !== null },
+    user: { id: user.id, email: user.email, name: user.name, isSuperAdmin: user.isSuperAdmin, hasPassword: user.passwordHash !== null, mfaEnabled: user.totpEnabledAt !== null },
     csrfToken,
     organizations: orgs.map((o) => ({
       id: o.id,
@@ -112,8 +113,13 @@ export async function authRoutes(app: App, s: Services): Promise<void> {
       config: { public: true },
       schema: {
         tags: ['auth'],
+        description: 'Password sign-in. With two-factor sign-in enabled the answer is `{ mfaRequired, mfaToken }`: send the token and a code to /auth/mfa/verify.',
         body: Type.Object({ email: Email, password: Password }),
-        response: { 200: Me, ...errorResponses, 429: errorResponses[400] },
+        response: {
+          200: Type.Union([Me, Type.Object({ mfaRequired: Type.Literal(true), mfaToken: Type.String() })]),
+          ...errorResponses,
+          429: errorResponses[400],
+        },
       },
     },
     async (req: FastifyRequest<{ Body: { email: string; password: string } }>, reply) => {
@@ -141,6 +147,8 @@ export async function authRoutes(app: App, s: Services): Promise<void> {
       // Only someone who knows the password learns that password sign-in is off for them.
       if (!s.config.auth.passwordLogin && !user.isSuperAdmin)
         throw new AppError('FORBIDDEN', 'Password sign-in is disabled; use single sign-on');
+      // Second factor (ADR 0029): no session yet, only a short-lived challenge for /auth/mfa/verify.
+      if (user.totpEnabledAt) return { mfaRequired: true as const, mfaToken: await createChallenge(s.prisma, user.id) };
       const session = await createSession(s.prisma, user.id, s.config.sessionTtlHours, {
         ip: req.ip,
         userAgent: req.headers['user-agent'],

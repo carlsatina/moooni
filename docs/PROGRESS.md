@@ -39,7 +39,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [x] Login/logout, Argon2id hashing, PG-backed sessions, CSRF — 2026-12-03: login rate limiting, timing-equalized unknown-user path, change-password revokes other sessions
 - [x] RBAC enforcement + tests — 2026-12-03
 - [x] Audit logging of config mutations — 2026-12-03
-- [ ] Optional TOTP MFA *(may slip to Phase 8 — note if so)*
+- [x] Optional TOTP MFA — 2026-12-04: slipped to Phase 8, done there (ADR 0029)
 
 **Management API (`apps/api`)**
 - [x] Fastify app, structured logging, request IDs, consistent error format — 2026-12-03
@@ -159,12 +159,12 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 ## Phase 8 — Commercial readiness
 - [x] Multi-tenant administration, usage metering, quotas — 2026-12-04 (ADR 0026): accepted events metered at ingestion per org/project/UTC day/event type into `telemetry.usage_daily` (buffered, 5 s flush); org `monthlyEventQuota` (soft, 429 `QUOTA_EXCEEDED`) and suspension (403 `ORG_SUSPENDED`) on native and OTLP ingestion; `GET /admin/organizations`, `PATCH /admin/organizations/:orgId` (audit-logged), `GET /organizations/:orgId/usage`; Admin page organizations table + limits dialog, Settings usage panel; usage purged with the org, kept for deleted projects. JSON bodies no longer type-coerced (null → 0 bug). Tests: `tests/integration/usage-quotas.int.test.ts`
 - [x] Per-org/project retention — 2026-12-04 (ADR 0027): overrides per raw-data category (logs, errors, traces, metrics, analytics, uptime) on organizations and projects (project wins), only shorter than the platform `RETENTION_*` (API refuses longer); hourly worker job deletes older rows per project (PG batches of 5 000, ClickHouse lightweight deletes; errors also drop dedup ids and stale issues); `GET/PUT /organizations/:orgId/retention`, `/projects/:projectId/retention` (audit-logged); retention editor in Settings and project settings with a confirmation before data is deleted. Tests: `tenant-retention.int.test.ts` (PG and ClickHouse), `packages/shared/test/retention.test.ts`
-- [~] Advanced access control, OIDC SSO — 2026-12-04: **OIDC SSO done** (ADR 0028): authorization code + PKCE via `openid-client`, server-side single-use state bound to the browser by a callback-scoped cookie, identity linking by verified e-mail, optional auto-creation into a default organization/role, allowed e-mail domains, `PASSWORD_LOGIN=false` with super-admin break-glass, password-less members with SSO, login page SSO button and error messages; tested against a real provider (`oidc-provider`) in `sso.int.test.ts`. **Still to do:** TOTP MFA, project-scoped access (ProjectMember)
+- [~] Advanced access control, OIDC SSO — 2026-12-04: **OIDC SSO done** (ADR 0028): authorization code + PKCE via `openid-client`, server-side single-use state bound to the browser by a callback-scoped cookie, identity linking by verified e-mail, optional auto-creation into a default organization/role, allowed e-mail domains, `PASSWORD_LOGIN=false` with super-admin break-glass, password-less members with SSO, login page SSO button and error messages; tested against a real provider (`oidc-provider`) in `sso.int.test.ts`. **TOTP MFA done** (ADR 0029): RFC 6238 (own implementation, RFC vectors), encrypted secrets, one-time codes (last-step check), 10 hashed recovery codes, sign-in challenge (5 min, 5 attempts, single use, per-IP and per-account limits), super-admin reset, Settings panel and login code step; `mfa.int.test.ts` incl. a race test. **Still to do:** project-scoped access (ProjectMember)
 - [ ] White-label
 - [ ] Usage reports, optional billing hook
 - [ ] npm publishing for SDKs, signed agent releases + install script
 
-**Phase 8 known limitations (so far):** quotas are soft (a request under the quota when it starts is admitted whole; overshoot ≤ replicas × requests per 15 s cache window); limit changes reach ingestion within the key cache TTL (30 s); a crashed ingestion replica loses ≤ 5 s of usage counts (under-count only); month boundaries are UTC; no per-project quotas. Retention overrides can only shorten the platform retention; deletion happens up to an hour late; rollups follow platform retention only; the retention job scans all projects hourly. SSO: one platform-wide provider, roles managed in Moooni (no group mapping / SCIM), no single logout.
+**Phase 8 known limitations (so far):** quotas are soft (a request under the quota when it starts is admitted whole; overshoot ≤ replicas × requests per 15 s cache window); limit changes reach ingestion within the key cache TTL (30 s); a crashed ingestion replica loses ≤ 5 s of usage counts (under-count only); month boundaries are UTC; no per-project quotas. Retention overrides can only shorten the platform retention; deletion happens up to an hour late; rollups follow platform retention only; the retention job scans all projects hourly. SSO: one platform-wide provider, roles managed in Moooni (no group mapping / SCIM), no single logout. MFA: no QR code (key + otpauth link), no WebAuthn, no org-enforced MFA policy.
 
 ## Deliverables (master prompt §28)
 | # | Deliverable | Status | Location |
@@ -264,3 +264,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 8: usage metering, organization quotas and suspension, admin organizations UI (ADR 0026); JSON bodies no longer type-coerced |
 | 2026-12-04 | Phase 8: per-organization and per-project retention (ADR 0027) |
 | 2026-12-04 | Phase 8: OpenID Connect single sign-on (ADR 0028) |
+| 2026-12-04 | Phase 8: TOTP two-factor sign-in (ADR 0029) |

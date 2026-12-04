@@ -51,8 +51,40 @@ model User {
   sessions     Session[]
   savedQueries SavedQuery[]
   identities   UserIdentity[]
+  /// TOTP secret, AES-256-GCM encrypted (ADR 0029); set during setup, active once totpEnabledAt is set.
+  totpSecret    String?           @map("totp_secret")
+  totpEnabledAt DateTime?         @map("totp_enabled_at") @db.Timestamptz(3)
+  /// Last accepted TOTP step: a code works once.
+  totpLastStep  Int?              @map("totp_last_step")
+  recoveryCodes MfaRecoveryCode[]
+  mfaChallenges MfaChallenge[]
 
   @@map("users")
+}
+
+/// Single-use MFA recovery code, stored as sha256 (ADR 0029).
+model MfaRecoveryCode {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  codeHash  String    @unique @map("code_hash")
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("mfa_recovery_codes")
+}
+
+/// A password sign-in waiting for its second factor; the id is sha256(token). 5 minutes, 5 attempts.
+model MfaChallenge {
+  id        String   @id
+  userId    String   @map("user_id") @db.Uuid
+  attempts  Int      @default(0)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("mfa_challenges")
 }
 
 /// An external identity linked to a user: OIDC issuer + subject (ADR 0028).

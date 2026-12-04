@@ -14,6 +14,7 @@ import type { App, Services } from './types.ts';
 import { registerAuth } from './plugins/auth.ts';
 import { authRoutes } from './routes/auth.ts';
 import { ssoRoutes } from './routes/sso.ts';
+import { mfaRoutes } from './routes/mfa.ts';
 import { organizationRoutes } from './routes/organizations.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { apiKeyRoutes } from './routes/api-keys.ts';
@@ -158,6 +159,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       registerAuth(a, s);
       await authRoutes(a, s);
       await ssoRoutes(a, s);
+      await mfaRoutes(a, s);
       await organizationRoutes(a, s);
       await projectRoutes(a, s);
       await apiKeyRoutes(a, s);

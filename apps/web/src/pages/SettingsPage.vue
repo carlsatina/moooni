@@ -10,6 +10,7 @@ import ConfirmDialog from '@/components/app/ConfirmDialog.vue';
 import CreateKeyDialog from '@/components/app/CreateKeyDialog.vue';
 import ApiKeyTable from '@/components/app/ApiKeyTable.vue';
 import UsagePanel from '@/components/app/UsagePanel.vue';
+import MfaPanel from '@/components/app/MfaPanel.vue';
 import RetentionEditor from '@/components/app/RetentionEditor.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -64,6 +65,8 @@ const mgmtKeys = useQuery({
         <Button type="submit" :disabled="changePw.isPending.value">Change password</Button>
       </form>
     </section>
+
+    <MfaPanel />
 
     <section v-if="auth.can('org:update')" class="rounded-xl border bg-card p-5">
       <h2 class="font-semibold">Organization</h2>

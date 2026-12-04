@@ -46,8 +46,15 @@ export const useAuth = defineStore('auth', () => {
     loaded.value = true;
   }
 
-  async function login(email: string, password: string) {
-    apply(await unwrap(api.POST('/api/v1/auth/login', { body: { email, password } })));
+  /** Password sign-in; returns the second-step token when two-factor sign-in is enabled (then call `verifyMfa`). */
+  async function login(email: string, password: string): Promise<{ mfaToken: string } | null> {
+    const r = await unwrap(api.POST('/api/v1/auth/login', { body: { email, password } }));
+    if ('mfaRequired' in r) return { mfaToken: r.mfaToken };
+    apply(r);
+    return null;
+  }
+  async function verifyMfa(mfaToken: string, code: string) {
+    apply(await unwrap(api.POST('/api/v1/auth/mfa/verify', { body: { mfaToken, code } })));
   }
 
   async function setup(body: { name: string; email: string; password: string; organizationName: string }) {
@@ -61,5 +68,5 @@ export const useAuth = defineStore('auth', () => {
     queryClient.clear();
   }
 
-  return { me, loaded, needsSetup, currentOrgId, currentOrg, role, can, load, login, setup, logout, selectOrg, refresh: () => load(true) };
+  return { me, loaded, needsSetup, currentOrgId, currentOrg, role, can, load, login, verifyMfa, setup, logout, selectOrg, refresh: () => load(true) };
 });

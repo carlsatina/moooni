@@ -110,6 +110,12 @@ confidential web client with redirect URI `<PUBLIC_URL>/api/v1/auth/oidc/callbac
 - Organization roles stay managed in Moooni (no group-to-role mapping yet). Signing out of Moooni does not sign you out
   of the provider.
 
+## Two-factor sign-in
+Users with a password can turn on an authenticator app in Settings → Two-factor sign-in (needs
+`MOOONI_ENCRYPTION_KEY`). They get 10 single-use recovery codes. If someone loses both their device and their codes, a
+super administrator resets it with `DELETE /api/v1/admin/users/<userId>/mfa`. SSO sign-ins rely on the identity
+provider's own second factor.
+
 ## Retention
 `RETENTION_LOGS_DAYS` (default 14), `RETENTION_ERRORS_DAYS` (30), `RETENTION_METRICS_DAYS` (raw infrastructure
 samples, 7) and `RETENTION_METRICS_ROLLUP_DAYS` (hourly metric rollups, 90). An hourly job drops whole daily partitions older than this, so retention never

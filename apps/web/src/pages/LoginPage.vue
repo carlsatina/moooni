@@ -36,11 +36,22 @@ const SSO_ERRORS: Record<string, string> = {
 };
 const ssoError = computed(() => (typeof route.query.error === 'string' ? (SSO_ERRORS[route.query.error] ?? SSO_ERRORS.sso_failed) : null));
 
+/** Second step of a password sign-in with two-factor sign-in enabled. */
+const mfaToken = ref<string | null>(null);
+const code = ref('');
+
 async function submit() {
   busy.value = true;
   error.value = null;
   try {
-    await auth.login(email.value, password.value);
+    if (mfaToken.value) await auth.verifyMfa(mfaToken.value, code.value.trim());
+    else {
+      const second = await auth.login(email.value, password.value);
+      if (second) {
+        mfaToken.value = second.mfaToken;
+        return;
+      }
+    }
     router.replace(next.value);
   } catch (e) {
     error.value = e;
@@ -64,7 +75,17 @@ async function submit() {
         Administrator sign-in with password
       </button>
     </template>
-    <form v-if="passwordForm" class="space-y-4" @submit.prevent="submit">
+    <form v-if="mfaToken" class="space-y-4" @submit.prevent="submit">
+      <div class="space-y-1.5">
+        <Label for="code">Authentication code</Label>
+        <Input id="code" v-model="code" inputmode="numeric" autocomplete="one-time-code" required autofocus maxlength="32" />
+        <p class="text-xs text-muted-foreground">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+      </div>
+      <ErrorState v-if="error" :error="error" />
+      <Button type="submit" class="w-full" :disabled="busy">{{ busy ? 'Verifying…' : 'Verify' }}</Button>
+      <button type="button" class="w-full text-center text-xs text-muted-foreground underline-offset-4 hover:underline" @click="mfaToken = null; code = ''; error = null">Back</button>
+    </form>
+    <form v-else-if="passwordForm" class="space-y-4" @submit.prevent="submit">
       <div class="space-y-1.5">
         <Label for="email">Email</Label>
         <Input id="email" v-model="email" type="email" autocomplete="username" required :autofocus="!sso" />

@@ -18,7 +18,7 @@ let projA: string;
 let routes: { method: string; path: string }[];
 
 /** Routes reachable without a caller (docs/security.md). */
-const PUBLIC = new Set(['GET /api/v1/auth/setup-status', 'GET /api/v1/auth/providers', 'POST /api/v1/auth/setup', 'POST /api/v1/auth/login', 'POST /api/v1/auth/logout']);
+const PUBLIC = new Set(['GET /api/v1/auth/setup-status', 'GET /api/v1/auth/providers', 'POST /api/v1/auth/setup', 'POST /api/v1/auth/login', 'POST /api/v1/auth/logout', 'POST /api/v1/auth/mfa/verify']);
 /** Streams that hold the connection open (checked separately). */
 const STREAMING = new Set(['GET /api/v1/projects/{projectId}/logs/stream']);
 

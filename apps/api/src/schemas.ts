@@ -83,7 +83,7 @@ export const Member = Type.Object({
 });
 
 export const Me = Type.Object({
-  user: Type.Object({ id: Uuid, email: Type.String(), name: Type.String(), isSuperAdmin: Type.Boolean(), hasPassword: Type.Boolean() }),
+  user: Type.Object({ id: Uuid, email: Type.String(), name: Type.String(), isSuperAdmin: Type.Boolean(), hasPassword: Type.Boolean(), mfaEnabled: Type.Boolean() }),
   csrfToken: Type.String(),
   organizations: Type.Array(Organization),
 });

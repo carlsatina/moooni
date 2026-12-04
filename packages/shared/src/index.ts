@@ -9,3 +9,4 @@ export * from './rate-limit.ts';
 export * from './sql-migrate.ts';
 export * from './user-agent.ts';
 export * from './retention.ts';
+export * from './totp.ts';
