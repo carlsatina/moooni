@@ -198,7 +198,9 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
         `Invalid batch: ${first ? `${first.instancePath || '/'} ${first.message}` : ''}`,
       );
     }
+    const tLimit = performance.now();
     const wait = await limiter.take(key.id, body.events.length, key.rateLimitPerSec);
+    metrics.observe('ingest.ratelimit_ms', performance.now() - tLimit);
     if (wait > 0) {
       metrics.inc('ingest.events.rate_limited', body.events.length);
       return sendError(reply, 429, 'RATE_LIMITED', 'Ingestion quota exceeded for this key', wait);
@@ -241,8 +243,10 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
     for (const lane of [...lanes.keys()].sort()) {
       const l = lanes.get(lane)!;
       let res;
+      const tEnqueue = performance.now();
       try {
         res = await deps.queue.enqueue('telemetry', lane, l.events);
+        metrics.observe('ingest.enqueue_ms', performance.now() - tEnqueue);
       } catch (err) {
         deps.logger.error({ err }, 'enqueue failed');
         res = { ok: false, retryAfterSec: 10 };

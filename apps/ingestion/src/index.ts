@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import type { Config, Logger } from '@moooni/shared';
 import type { PrismaClient } from '@moooni/database';
@@ -31,6 +32,18 @@ export async function createIngestion(
   const salt = new DailySalt(prisma);
   const metrics = new MetricsBuffer(new PgPlatformMetricsStore(pool));
   metrics.start();
+  // Event-loop delay per 10 s (p99 and max): separates "the process is short of CPU" from "a dependency is slow"
+  // when ingest.latency_ms rises (ingest.ratelimit_ms and ingest.enqueue_ms time the Redis/PG calls).
+  const loop = monitorEventLoopDelay({ resolution: 10 });
+  loop.enable();
+  const loopTimer = setInterval(() => {
+    if (loop.count > 0) {
+      metrics.observe('ingest.event_loop_p99_ms', loop.percentile(99) / 1e6);
+      metrics.observe('ingest.event_loop_max_ms', loop.max / 1e6);
+    }
+    loop.reset();
+  }, 10_000);
+  loopTimer.unref();
   const queue = createQueue({ ...config.queue, maxPendingEvents: config.ingest.maxQueueEvents }, pool);
   return {
     async register(app) {
@@ -47,6 +60,8 @@ export async function createIngestion(
       });
     },
     async stop() {
+      clearInterval(loopTimer);
+      loop.disable();
       await metrics.stop();
       await queue.close();
     },
