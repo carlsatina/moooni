@@ -24,3 +24,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0017 | Application process metrics from the Node SDK | Accepted |
 | 0018 | Redis queue: sorted sets and Lua, same contract as the PostgreSQL queue | Accepted |
 | 0019 | ClickHouse telemetry stores | Accepted |
+| 0020 | Incident correlation timeline (rule-based, correlated not causal) | Accepted |

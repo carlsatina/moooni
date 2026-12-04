@@ -6,6 +6,7 @@ import { api, unwrap } from '@/lib/api';
 import { useAuth } from '@/stores/auth';
 import { formatDateTime, formatDuration, timeAgo } from '@/lib/format';
 import PageHeader from '@/components/app/PageHeader.vue';
+import CorrelationTimeline from '@/components/app/CorrelationTimeline.vue';
 import ErrorState from '@/components/app/ErrorState.vue';
 import AlertSeverityBadge from '@/components/app/AlertSeverityBadge.vue';
 import IncidentStatusBadge from '@/components/app/IncidentStatusBadge.vue';
@@ -114,6 +115,8 @@ const shownAlerts = ref(50);
           </div>
           <button v-if="alertCount > shownAlerts" class="w-full px-4 py-2 text-sm text-muted-foreground hover:text-foreground" @click="shownAlerts += 200">Show more ({{ alertCount - shownAlerts }})</button>
         </div>
+
+        <CorrelationTimeline :org-id="orgId" :incident-id="i.id" :project-id="i.projectId" :live="i.status !== 'RESOLVED'" />
 
         <div class="rounded-xl border bg-card">
           <h2 class="border-b px-4 py-3 font-medium">Timeline</h2>

@@ -7,6 +7,7 @@ import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
 import { orgAccess, projectAccess, requireUser } from '../plugins/auth.ts';
 import { audit } from '../services/audit.ts';
+import { correlate } from '../services/correlation.ts';
 
 const RULE_KINDS = ['uptime_down', 'server_offline', 'host_metric', 'container_down', 'error_new_issue', 'error_spike', 'log_match'] as const;
 const Severity = Type.Enum(['critical', 'warning', 'info']);
@@ -422,6 +423,57 @@ export async function alertRoutes(app: App, s: Services): Promise<void> {
           deliveries: deliveries.map((d) => ({ channel: d.channel.name, kind: d.kind, status: d.status, attempts: d.attempts, error: d.lastError, at: (d.sentAt ?? d.createdAt).toISOString() })),
         },
       };
+    },
+  );
+  const N = Nullable;
+  const CorrelationSchema = Type.Object({
+    window: Type.Object({ from: DateTime, to: DateTime, baselineFrom: DateTime }),
+    scope: Type.Object({ hostIds: Type.Array(Type.String()), monitorIds: Type.Array(Type.String()), issueIds: Type.Array(Type.String()) }),
+    items: Type.Array(
+      Type.Object({
+        ts: DateTime,
+        kind: Type.Union([Type.Literal('incident'), Type.Literal('uptime'), Type.Literal('error'), Type.Literal('log'), Type.Literal('performance'), Type.Literal('infrastructure')]),
+        title: Type.String(),
+        detail: N(Type.String()),
+        reason: Type.String(),
+        inScope: Type.Boolean(),
+        ref: N(Type.Object({ type: Type.Union([Type.Literal('monitor'), Type.Literal('issue'), Type.Literal('host'), Type.Literal('trace'), Type.Literal('log'), Type.Literal('transaction')]), id: Type.String() })),
+      }),
+    ),
+    signals: Type.Object({
+      logs: Type.Object({
+        errors: Type.Integer(),
+        baselineErrors: Type.Integer(),
+        bucketSeconds: Type.Integer(),
+        series: Type.Array(Type.Object({ ts: DateTime, count: Type.Integer() })),
+        samples: Type.Array(Type.Object({ eventId: Type.String(), ts: DateTime, service: N(Type.String()), hostId: N(Type.String()), message: Type.String(), traceId: N(Type.String()) })),
+      }),
+      errors: Type.Object({
+        newIssues: Type.Integer(),
+        activeIssues: Type.Array(Type.Object({ id: Uuid, title: Type.String(), level: Type.String(), firstSeen: DateTime, lastSeen: DateTime, isNew: Type.Boolean() })),
+      }),
+      performance: Type.Object({ count: Type.Number(), p95: N(Type.Number()), baselineP95: N(Type.Number()), errorRate: Type.Number(), baselineErrorRate: Type.Number() }),
+      uptime: Type.Array(Type.Object({ monitorId: Uuid, name: Type.String(), from: DateTime, to: N(DateTime), durationSec: Type.Number(), error: N(Type.String()) })),
+      infrastructure: Type.Array(Type.Object({ hostId: Type.String(), hostname: Type.String(), cpuMax: N(Type.Number()), memMax: N(Type.Number()), diskMax: N(Type.Number()) })),
+    }),
+  });
+  app.get(
+    '/organizations/:orgId/incidents/:incidentId/correlation',
+    {
+      schema: {
+        tags: ['alerts'],
+        summary: 'Signals around an incident (correlated, not causal)',
+        params: Type.Object({ orgId: Uuid, incidentId: Uuid }),
+        querystring: Type.Object({
+          beforeMin: Type.Optional(Type.Integer({ minimum: 0, maximum: 240, default: 30 })),
+          afterMin: Type.Optional(Type.Integer({ minimum: 0, maximum: 240, default: 15 })),
+        }),
+        response: { 200: Type.Object({ data: CorrelationSchema }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const inc = await loadIncident(req, req.params.orgId, req.params.incidentId, 'telemetry:read');
+      return { data: await correlate(s, inc, req.query) };
     },
   );
   app.post(

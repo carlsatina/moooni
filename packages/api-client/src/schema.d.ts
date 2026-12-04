@@ -10489,6 +10489,200 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{orgId}/incidents/{incidentId}/correlation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Signals around an incident (correlated, not causal) */
+        get: {
+            parameters: {
+                query?: {
+                    beforeMin?: number;
+                    afterMin?: number;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    incidentId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                window: {
+                                    /** Format: date-time */
+                                    from: string;
+                                    /** Format: date-time */
+                                    to: string;
+                                    /** Format: date-time */
+                                    baselineFrom: string;
+                                };
+                                scope: {
+                                    hostIds: string[];
+                                    monitorIds: string[];
+                                    issueIds: string[];
+                                };
+                                items: {
+                                    /** Format: date-time */
+                                    ts: string;
+                                    kind: "incident" | "uptime" | "error" | "log" | "performance" | "infrastructure";
+                                    title: string;
+                                    detail: string | null;
+                                    reason: string;
+                                    inScope: boolean;
+                                    ref: {
+                                        type: "monitor" | "issue" | "host" | "trace" | "log" | "transaction";
+                                        id: string;
+                                    } | null;
+                                }[];
+                                signals: {
+                                    logs: {
+                                        errors: number;
+                                        baselineErrors: number;
+                                        bucketSeconds: number;
+                                        series: {
+                                            /** Format: date-time */
+                                            ts: string;
+                                            count: number;
+                                        }[];
+                                        samples: {
+                                            eventId: string;
+                                            /** Format: date-time */
+                                            ts: string;
+                                            service: string | null;
+                                            hostId: string | null;
+                                            message: string;
+                                            traceId: string | null;
+                                        }[];
+                                    };
+                                    errors: {
+                                        newIssues: number;
+                                        activeIssues: {
+                                            /** Format: uuid */
+                                            id: string;
+                                            title: string;
+                                            level: string;
+                                            /** Format: date-time */
+                                            firstSeen: string;
+                                            /** Format: date-time */
+                                            lastSeen: string;
+                                            isNew: boolean;
+                                        }[];
+                                    };
+                                    performance: {
+                                        count: number;
+                                        p95: number | null;
+                                        baselineP95: number | null;
+                                        errorRate: number;
+                                        baselineErrorRate: number;
+                                    };
+                                    uptime: {
+                                        /** Format: uuid */
+                                        monitorId: string;
+                                        name: string;
+                                        /** Format: date-time */
+                                        from: string;
+                                        to: string | null;
+                                        durationSec: number;
+                                        error: string | null;
+                                    }[];
+                                    infrastructure: {
+                                        hostId: string;
+                                        hostname: string;
+                                        cpuMax: number | null;
+                                        memMax: number | null;
+                                        diskMax: number | null;
+                                    }[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{orgId}/incidents/{incidentId}/status": {
         parameters: {
             query?: never;
