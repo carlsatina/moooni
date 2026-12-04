@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { PASSWORD, call, createCtx, createKey, createProject, drain, ingest, login, setupAdmin, type Ctx, type Session } from './helpers.ts';
+import { PASSWORD, call, createCtx, createKey, createProject, drain, ingest, login, setupAdmin, telemetryRows, type Ctx, type Session } from './helpers.ts';
 
 let ctx: Ctx;
 let s: Session;
@@ -118,8 +118,7 @@ describe('infrastructure ingestion and registry', () => {
     const [srv] = (await call(ctx, s, 'GET', `/api/v1/projects/${project}/servers`)).json().data;
     expect(srv.agentVersion).toBe('0.2.0');
     expect(srv.firstSeenAt).toBe(new Date(now - 3_600_000).toISOString());
-    const { rows } = await ctx.s.pool.query('SELECT count(*)::int n FROM telemetry.metrics_host');
-    expect(rows[0].n).toBe(1);
+    expect(await telemetryRows(ctx, 'metrics_host')).toHaveLength(1);
   });
 
   it('validates infrastructure events and key permissions', async () => {
@@ -144,8 +143,7 @@ describe('infrastructure ingestion and registry', () => {
     await ingest(ctx, agentKey, events.filter((e) => Date.parse(e.timestamp) < Date.now()), { path: 'metrics' });
     await drain(ctx);
     await ctx.maintenance.metricRollups();
-    const { rows } = await ctx.s.pool.query('SELECT count(*)::int n FROM telemetry.metrics_host_1h');
-    expect(rows[0].n).toBeGreaterThanOrEqual(4);
+    expect((await telemetryRows(ctx, 'metrics_host_1h')).length).toBeGreaterThanOrEqual(4);
     const [srv] = (await call(ctx, s, 'GET', `/api/v1/projects/${project}/servers`)).json().data;
     const from = new Date(h0 - 6 * hour).toISOString();
     const series = (await call(ctx, s, 'GET', `/api/v1/projects/${project}/servers/${srv.id}/metrics?from=${from}&to=${new Date().toISOString()}`)).json().data;

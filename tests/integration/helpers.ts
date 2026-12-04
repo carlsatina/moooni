@@ -19,6 +19,7 @@ import {
   FsArtifactStore,
   ChLogStore,
   ChAnalyticsStore,
+  ChMetricStore,
   CH_TENANT_TABLES,
   createClickHouse,
 } from '@moooni/telemetry-storage';
@@ -66,7 +67,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     issues: new PgIssueStore(pool),
     artifacts: new FsArtifactStore(config.artifacts.dir),
     platformMetrics: new PgPlatformMetricsStore(pool),
-    infraMetrics: new PgMetricStore(pool),
+    infraMetrics: clickhouse ? new ChMetricStore(clickhouse) : new PgMetricStore(pool),
     uptime: new PgUptimeStore(pool), traces: new PgTraceStore(pool),
     queue,
   };

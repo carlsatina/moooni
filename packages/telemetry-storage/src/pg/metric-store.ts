@@ -5,11 +5,11 @@ import type { ContainerLatest, ContainerPoint, HostLatest, HostPoint, MetricStor
 
 const HOUR = 3_600_000;
 const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
-const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
-const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+export const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const g = (r: Record<string, unknown>, k: string) => (r[k] as number | null | undefined) ?? null;
 
-function pickStep(from: Date, to: Date, maxPoints: number): number {
+export function pickStep(from: Date, to: Date, maxPoints: number): number {
   const span = (to.getTime() - from.getTime()) / 1000;
   return STEPS.find((s) => span / s <= maxPoints) ?? 86_400;
 }
@@ -18,7 +18,7 @@ function pickStep(from: Date, to: Date, maxPoints: number): number {
  * Raw samples for the recent past, hourly rollups for older hours (ADR 0013). Hours that ended less than an hour
  * ago may not be rolled up yet, so they are always read raw.
  */
-function plan(from: Date, to: Date, step: number): { rollup: [Date, Date] | null; raw: [Date, Date] | null } {
+export function plan(from: Date, to: Date, step: number): { rollup: [Date, Date] | null; raw: [Date, Date] | null } {
   if (step < 3600) return { rollup: null, raw: [from, to] };
   const rolledUntil = Math.floor(Date.now() / HOUR) * HOUR - HOUR;
   const a = Math.ceil(from.getTime() / HOUR) * HOUR;
@@ -391,7 +391,7 @@ export class PgMetricStore implements MetricStore {
 }
 
 /** Combines rows for the same bucket coming from rollups and raw samples (weighted averages, max of maxima). */
-function mergeBuckets(rows: Record<string, unknown>[], avgCols: string[], maxCols: string[]) {
+export function mergeBuckets(rows: Record<string, unknown>[], avgCols: string[], maxCols: string[]) {
   const by = new Map<string, { n: number; v: Record<string, number | null> }>();
   for (const r of rows) {
     const ts = (r.b as Date).toISOString();

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -217,12 +218,15 @@ describe('alerting', () => {
       ],
     });
     const now = Date.now();
-    for (const i of [0, 1, 2])
-      await ctx.s.pool.query(
-        `INSERT INTO telemetry.metrics_host (organization_id, project_id, host_id, event_id, ts, cpu_pct, mem_pct, disk_used_pct, load1)
-         VALUES ($1, $2, 'web-1', gen_random_uuid(), to_timestamp($3 / 1000.0), 97, 40, 50, 1)`,
-        [org, project, now - i * 30_000],
-      );
+    // Samples straight into the configured MetricStore (PostgreSQL or ClickHouse).
+    await ctx.s.infraMetrics.insert(
+      [0, 1, 2].map((i) => ({
+        eventId: randomUUID(), eventType: 'METRIC', organizationId: org, projectId: project, applicationId: null, ts: now - i * 30_000,
+        receivedAt: now, severity: null, service: null, environment: null, release: null, hostId: 'web-1', containerId: null, sessionId: null,
+        requestId: null, traceId: null, spanId: null, attributes: {},
+        data: { kind: 'host', cpu: { usage_pct: 97 }, mem: { used_pct: 40 }, load: { l1: 1 }, disks: [{ used_pct: 50 }], disk_io: [], net: [], processes: 0, uptime_sec: 0 },
+      })) as never,
+    );
     await call(ctx, s, 'POST', `/api/v1/projects/${project}/alert-rules`, { name: 'Server offline', kind: 'server_offline' });
     await call(ctx, s, 'POST', `/api/v1/projects/${project}/alert-rules`, { name: 'High CPU', kind: 'host_metric', severity: 'warning', config: { metric: 'cpu', threshold: 90, minutes: 5 } });
     await runner.evaluateAll();

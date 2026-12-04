@@ -67,6 +67,59 @@ export const CH_MIGRATIONS: ChMigration[] = [
       ORDER BY (organization_id, project_id, day, application_id, dimension, value)`,
     ],
   },
+  {
+    name: '0003_metrics',
+    statements: [
+      // Agent host samples (ADR 0013): typed columns for charts, per-device detail as JSON.
+      `CREATE TABLE IF NOT EXISTS metrics_host (
+        organization_id UUID, project_id UUID, host_id LowCardinality(String), event_id UUID, ts DateTime64(3, 'UTC') CODEC(Delta, ZSTD),
+        cpu_pct Nullable(Float32), cpu_user Nullable(Float32), cpu_system Nullable(Float32), cpu_iowait Nullable(Float32), cpu_steal Nullable(Float32), cores Nullable(UInt16),
+        load1 Nullable(Float32), load5 Nullable(Float32), load15 Nullable(Float32), mem_total Nullable(UInt64), mem_used Nullable(UInt64), mem_pct Nullable(Float32),
+        swap_total Nullable(UInt64), swap_used Nullable(UInt64), disk_used_pct Nullable(Float32), disk_read_bps Nullable(Float32), disk_write_bps Nullable(Float32),
+        net_rx_bps Nullable(Float32), net_tx_bps Nullable(Float32), processes Nullable(UInt32), uptime_sec Nullable(UInt64), details String CODEC(ZSTD(3)),
+        INDEX idx_event event_id TYPE bloom_filter(0.001) GRANULARITY 1
+      ) ENGINE = ReplacingMergeTree
+      PARTITION BY toDate(ts)
+      ORDER BY (organization_id, project_id, host_id, ts, event_id)
+      SETTINGS non_replicated_deduplication_window = 1000`,
+      `CREATE TABLE IF NOT EXISTS metrics_container (
+        organization_id UUID, project_id UUID, host_id LowCardinality(String), container_id String, event_id UUID,
+        ts DateTime64(3, 'UTC') CODEC(Delta, ZSTD), name String, state LowCardinality(String), cpu_pct Nullable(Float32), mem_used Nullable(UInt64),
+        mem_limit Nullable(UInt64), mem_pct Nullable(Float32), net_rx_bps Nullable(Float32), net_tx_bps Nullable(Float32), blk_read_bps Nullable(Float32), blk_write_bps Nullable(Float32),
+        INDEX idx_event event_id TYPE bloom_filter(0.001) GRANULARITY 1
+      ) ENGINE = ReplacingMergeTree
+      PARTITION BY toDate(ts)
+      ORDER BY (organization_id, project_id, host_id, container_id, ts, event_id)
+      SETTINGS non_replicated_deduplication_window = 1000`,
+      `CREATE TABLE IF NOT EXISTS metrics_process (
+        organization_id UUID, project_id UUID, application_id Nullable(UUID), environment LowCardinality(String),
+        service LowCardinality(String), host_id LowCardinality(String), pid UInt32, event_id UUID, ts DateTime64(3, 'UTC') CODEC(Delta, ZSTD),
+        runtime LowCardinality(String), runtime_version LowCardinality(String), release LowCardinality(String), uptime_sec Nullable(UInt64),
+        cpu_pct Nullable(Float32), rss Nullable(UInt64), heap_used Nullable(UInt64), heap_total Nullable(UInt64), external Nullable(UInt64),
+        el_p50 Nullable(Float32), el_p99 Nullable(Float32), el_max Nullable(Float32), el_util Nullable(Float32), gc_count Nullable(UInt32), gc_pause_ms Nullable(Float32), handles Nullable(UInt32),
+        INDEX idx_event event_id TYPE bloom_filter(0.001) GRANULARITY 1
+      ) ENGINE = ReplacingMergeTree
+      PARTITION BY toDate(ts)
+      ORDER BY (organization_id, project_id, service, ts, event_id)
+      SETTINGS non_replicated_deduplication_window = 1000`,
+      // Hourly rollups, recomputed for recent hours (higher version replaces). Read with FINAL.
+      `CREATE TABLE IF NOT EXISTS metrics_host_1h (
+        organization_id UUID, project_id UUID, host_id LowCardinality(String), hour DateTime('UTC'), samples UInt32,
+        cpu_avg Nullable(Float64), cpu_max Nullable(Float32), mem_pct_avg Nullable(Float64), mem_pct_max Nullable(Float32), load1_avg Nullable(Float64), load1_max Nullable(Float32),
+        disk_used_pct_max Nullable(Float32), disk_read_avg Nullable(Float64), disk_write_avg Nullable(Float64), net_rx_avg Nullable(Float64),
+        net_tx_avg Nullable(Float64), version UInt64
+      ) ENGINE = ReplacingMergeTree(version)
+      PARTITION BY toYYYYMM(hour)
+      ORDER BY (organization_id, project_id, host_id, hour)`,
+      `CREATE TABLE IF NOT EXISTS metrics_container_1h (
+        organization_id UUID, project_id UUID, host_id LowCardinality(String), container_id String, hour DateTime('UTC'), samples UInt32,
+        cpu_avg Nullable(Float64), cpu_max Nullable(Float32), mem_used_avg Nullable(Float64), mem_used_max Nullable(UInt64), mem_pct_avg Nullable(Float64),
+        net_rx_avg Nullable(Float64), net_tx_avg Nullable(Float64), blk_read_avg Nullable(Float64), blk_write_avg Nullable(Float64), version UInt64
+      ) ENGINE = ReplacingMergeTree(version)
+      PARTITION BY toYYYYMM(hour)
+      ORDER BY (organization_id, project_id, host_id, container_id, hour)`,
+    ],
+  },
 ];
 
 /** Applies pending migrations in order; records them in schema_migrations. */
