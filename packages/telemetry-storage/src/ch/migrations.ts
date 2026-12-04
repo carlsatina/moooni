@@ -120,6 +120,40 @@ export const CH_MIGRATIONS: ChMigration[] = [
       ORDER BY (organization_id, project_id, host_id, container_id, hour)`,
     ],
   },
+  {
+    name: '0004_traces',
+    statements: [
+      // One row per transaction (trace segment), ADR 0016; spans separately for the waterfall.
+      `CREATE TABLE IF NOT EXISTS transactions (
+        organization_id UUID, project_id UUID, application_id Nullable(UUID), event_id UUID, trace_id String, span_id String,
+        parent_span_id String, ts DateTime64(3, 'UTC') CODEC(Delta, ZSTD), duration_ms Float32, name String, op LowCardinality(String),
+        status LowCardinality(String), is_error Bool, http_method LowCardinality(String), http_status Nullable(UInt16),
+        environment LowCardinality(String), release LowCardinality(String), service LowCardinality(String), session_id String,
+        sample_weight Float32, span_count UInt32, lcp Nullable(Float32), fcp Nullable(Float32), ttfb Nullable(Float32),
+        inp Nullable(Float32), cls Nullable(Float32),
+        INDEX idx_event event_id TYPE bloom_filter(0.001) GRANULARITY 1,
+        INDEX idx_trace trace_id TYPE bloom_filter(0.001) GRANULARITY 1
+      ) ENGINE = ReplacingMergeTree
+      PARTITION BY toDate(ts)
+      ORDER BY (organization_id, project_id, ts, event_id)
+      SETTINGS non_replicated_deduplication_window = 1000`,
+      `CREATE TABLE IF NOT EXISTS spans (
+        organization_id UUID, project_id UUID, trace_id String, transaction_span_id String, span_id String, parent_span_id String,
+        ts DateTime64(3, 'UTC') CODEC(Delta, ZSTD), duration_ms Float32, op LowCardinality(String), description String CODEC(ZSTD(3)),
+        status LowCardinality(String), data String CODEC(ZSTD(3)),
+        INDEX idx_trace trace_id TYPE bloom_filter(0.001) GRANULARITY 1
+      ) ENGINE = ReplacingMergeTree
+      PARTITION BY toDate(ts)
+      ORDER BY (organization_id, project_id, trace_id, transaction_span_id, span_id)`,
+      // Hourly latency histograms (log buckets, factor 1.1), recomputed per hour; read with FINAL.
+      `CREATE TABLE IF NOT EXISTS transactions_1h (
+        organization_id UUID, project_id UUID, environment LowCardinality(String), name String, op LowCardinality(String),
+        hour DateTime('UTC'), bucket Int16, count Float64, errors Float64, duration_sum Float64, version UInt64
+      ) ENGINE = ReplacingMergeTree(version)
+      PARTITION BY toYYYYMM(hour)
+      ORDER BY (organization_id, project_id, hour, environment, name, op, bucket)`,
+    ],
+  },
 ];
 
 /** Applies pending migrations in order; records them in schema_migrations. */

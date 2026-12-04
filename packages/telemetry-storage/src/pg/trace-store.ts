@@ -5,16 +5,16 @@ import type { PerfPoint, PerfQuery, PerfStats, TraceSpan, TraceStore, TraceTrans
 
 const HOUR = 3_600_000;
 /** Requests per minute with 4 significant digits (low rates must not round to 0). */
-const rate = (x: number) => Number(x.toPrecision(4));
-const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
+export const rate = (x: number) => Number(x.toPrecision(4));
+export const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
 /** Latency histogram: bucket b holds durations in [1.1^b − 1, 1.1^(b+1) − 1) ms. */
 const BUCKET_SQL = `LEAST(250, floor(ln(duration_ms + 1) / ln(1.1)))::smallint`;
 const bucketValue = (b: number) => Math.pow(1.1, b + 0.5) - 1;
 const PCTS = [0.5, 0.75, 0.95, 0.99] as const;
 
 export const OTHER_NAME = '<other>';
-const r1 = (v: unknown) => (v === null || v === undefined ? null : Math.round(Number(v) * 10) / 10);
-const isError = (d: TransactionData) => d.status === 'error' || (d.http?.status_code ?? 0) >= 500;
+export const r1 = (v: unknown) => (v === null || v === undefined ? null : Math.round(Number(v) * 10) / 10);
+export const isError = (d: TransactionData) => d.status === 'error' || (d.http?.status_code ?? 0) >= 500;
 
 /** Percentiles from a weighted histogram (bucket → count). */
 export function histogramPercentiles(hist: Map<number, number>, ps: readonly number[] = PCTS): (number | null)[] {
@@ -354,7 +354,7 @@ export class PgTraceStore implements TraceStore {
 }
 
 /** Every bucket of the range, in order: empty ones have count 0 and no percentiles (charts show gaps, not lines). */
-function fillBuckets(q: PerfQuery, step: number, points: PerfPoint[]): PerfPoint[] {
+export function fillBuckets(q: PerfQuery, step: number, points: PerfPoint[]): PerfPoint[] {
   const byTs = new Map(points.map((p) => [Date.parse(p.ts), p]));
   const ms = step * 1000;
   const out: PerfPoint[] = [];

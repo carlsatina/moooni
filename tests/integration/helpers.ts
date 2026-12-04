@@ -20,6 +20,7 @@ import {
   ChLogStore,
   ChAnalyticsStore,
   ChMetricStore,
+  ChTraceStore,
   CH_TENANT_TABLES,
   createClickHouse,
 } from '@moooni/telemetry-storage';
@@ -68,7 +69,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     artifacts: new FsArtifactStore(config.artifacts.dir),
     platformMetrics: new PgPlatformMetricsStore(pool),
     infraMetrics: clickhouse ? new ChMetricStore(clickhouse) : new PgMetricStore(pool),
-    uptime: new PgUptimeStore(pool), traces: new PgTraceStore(pool),
+    uptime: new PgUptimeStore(pool), traces: clickhouse ? new ChTraceStore(clickhouse, new PgTraceStore(pool)) : new PgTraceStore(pool),
     queue,
   };
   const ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);

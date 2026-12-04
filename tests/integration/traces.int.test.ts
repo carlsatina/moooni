@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { call, createCtx, createKey, createProject, drain, ingest, setupAdmin, type Ctx, type Session } from './helpers.ts';
+import { call, createCtx, createKey, createProject, drain, ingest, setupAdmin, type Ctx, type Session, telemetryRows } from './helpers.ts';
 
 let ctx: Ctx;
 let s: Session;
@@ -142,7 +142,6 @@ describe('transactions and traces', () => {
     const ev = tx('GET /x', 1, { spans: [{ span_id: hex(8), parent_span_id: hex(8), op: 'db', start_offset_ms: 0, duration_ms: 1 }] });
     await send([ev]);
     await send([ev]);
-    const { rows } = await ctx.s.pool.query('SELECT (SELECT count(*) FROM telemetry.transactions)::int t, (SELECT count(*) FROM telemetry.spans)::int s');
-    expect(rows[0]).toEqual({ t: 1, s: 1 });
+    expect({ t: (await telemetryRows(ctx, 'transactions')).length, s: (await telemetryRows(ctx, 'spans')).length }).toEqual({ t: 1, s: 1 });
   });
 });

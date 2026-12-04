@@ -39,3 +39,4 @@ export { ChLogStore } from './ch/log-store.ts';
 export { ChTelemetryPurge, applyClickHouseRetention, CH_TENANT_TABLES } from './ch/maintenance.ts';
 export { ChAnalyticsStore } from './ch/analytics-store.ts';
 export { ChMetricStore } from './ch/metric-store.ts';
+export { ChTraceStore } from './ch/trace-store.ts';

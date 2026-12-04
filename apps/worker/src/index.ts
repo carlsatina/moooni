@@ -11,7 +11,7 @@ import {
   PgPlatformMetricsStore,
   PgRetentionManager,
   FsArtifactStore,
-  type Pool, ChLogStore, ChAnalyticsStore, ChMetricStore, createClickHouse, applyClickHouseRetention } from '@moooni/telemetry-storage';
+  type Pool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, createClickHouse, applyClickHouseRetention } from '@moooni/telemetry-storage';
 import type { PrismaClient } from '@moooni/database';
 import { TelemetryWorker } from './telemetry-worker.ts';
 import { Maintenance } from './maintenance.ts';
@@ -50,13 +50,15 @@ export async function startWorker(
   metrics.start();
   const retention = new PgRetentionManager(pool, config.retention);
   const uptimeStore = new PgUptimeStore(pool);
-  const traceStore = new PgTraceStore(pool, { rawRetentionDays: config.retention.tracesDays });
   const issueStore = new PgIssueStore(pool);
   const clickhouse = config.storage.driver === 'clickhouse' ? createClickHouse(config.storage.clickhouseUrl!) : undefined;
   if (clickhouse) await applyClickHouseRetention(clickhouse, config.retention);
   const logStore = clickhouse ? new ChLogStore(clickhouse) : new PgLogStore(pool);
   const analytics = clickhouse ? new ChAnalyticsStore(clickhouse) : new PgAnalyticsStore(pool);
   const metricStore = clickhouse ? new ChMetricStore(clickhouse) : new PgMetricStore(pool);
+  const traceStore = clickhouse
+    ? new ChTraceStore(clickhouse, new PgTraceStore(pool), { rawRetentionDays: config.retention.tracesDays })
+    : new PgTraceStore(pool, { rawRetentionDays: config.retention.tracesDays });
   const guard = new SsrfGuard({ allowCidrs: config.uptime.allowCidrs });
   const alerts = new AlertRunner(
     prisma,
