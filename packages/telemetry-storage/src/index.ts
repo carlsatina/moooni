@@ -33,3 +33,7 @@ export * from './uptime-types.ts';
 export { PgUptimeStore, subtractIntervals } from './pg/uptime-store.ts';
 export * from './trace-types.ts';
 export { PgTraceStore, histogramPercentiles, OTHER_NAME } from './pg/trace-store.ts';
+export { createClickHouse, type ClickHouseClient } from './ch/client.ts';
+export { CH_MIGRATIONS, runClickHouseMigrations } from './ch/migrations.ts';
+export { ChLogStore } from './ch/log-store.ts';
+export { ChTelemetryPurge, applyClickHouseRetention, CH_TENANT_TABLES } from './ch/maintenance.ts';

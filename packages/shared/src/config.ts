@@ -21,6 +21,8 @@ export interface Config {
   };
   /** Ingestion queue backend (ADR 0003 / 0018): PostgreSQL table, or Redis for the production profile. */
   queue: { driver: 'pg' | 'redis'; redisUrl: string | undefined; prefix: string };
+  /** Telemetry storage engine (ADR 0002 / 0019). Metadata always stays in PostgreSQL. */
+  storage: { driver: 'pg' | 'clickhouse'; clickhouseUrl: string | undefined };
   worker: {
     batchJobs: number;
     pollIntervalMs: number;
@@ -96,6 +98,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       keyCacheTtlMs: int(env, 'INGEST_KEY_CACHE_TTL_MS', 30_000),
     },
     queue: queueConfig(env),
+    storage: storageConfig(env),
     worker: {
       batchJobs: int(env, 'WORKER_BATCH_JOBS', 20),
       pollIntervalMs: int(env, 'WORKER_POLL_INTERVAL_MS', 250),
@@ -137,4 +140,12 @@ function queueConfig(env: Record<string, string | undefined>): Config['queue'] {
   const redisUrl = env.REDIS_URL || undefined;
   if (driver === 'redis' && !redisUrl) throw new Error('REDIS_URL is required when QUEUE_DRIVER=redis');
   return { driver, redisUrl, prefix: env.QUEUE_PREFIX || 'moooni:q:' };
+}
+
+function storageConfig(env: Record<string, string | undefined>): Config['storage'] {
+  const driver = (env.STORAGE_DRIVER || 'pg').toLowerCase();
+  if (driver !== 'pg' && driver !== 'clickhouse') throw new Error(`STORAGE_DRIVER must be pg or clickhouse, got ${driver}`);
+  const clickhouseUrl = env.CLICKHOUSE_URL || undefined;
+  if (driver === 'clickhouse' && !clickhouseUrl) throw new Error('CLICKHOUSE_URL is required when STORAGE_DRIVER=clickhouse');
+  return { driver, clickhouseUrl };
 }

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runSqlMigrations } from '@moooni/shared';
 import { QUEUE_MIGRATIONS } from '@moooni/queue';
-import { TELEMETRY_MIGRATIONS, createPgPool } from '@moooni/telemetry-storage';
+import { TELEMETRY_MIGRATIONS, createPgPool, createClickHouse, runClickHouseMigrations } from '@moooni/telemetry-storage';
 
 const databaseDir = fileURLToPath(new URL('../../../packages/database', import.meta.url));
 
@@ -26,7 +26,7 @@ function prismaDeploy(url: string): Promise<void> {
 /** Applies Prisma migrations then the SQL migrations for the ingest and telemetry schemas. */
 export async function runAllMigrations(
   url: string,
-  opts: { prisma?: boolean; log?: (msg: string) => void } = {},
+  opts: { prisma?: boolean; log?: (msg: string) => void; clickhouseUrl?: string | undefined } = {},
 ): Promise<void> {
   const log = opts.log ?? (() => {});
   if (opts.prisma !== false) {
@@ -40,5 +40,14 @@ export async function runAllMigrations(
     log(`sql migrations applied: ${[...q, ...t].join(', ') || 'none pending'}`);
   } finally {
     await pool.end();
+  }
+  if (opts.clickhouseUrl) {
+    const ch = createClickHouse(opts.clickhouseUrl);
+    try {
+      const c = await runClickHouseMigrations(ch);
+      log(`clickhouse migrations applied: ${c.join(', ') || 'none pending'}`);
+    } finally {
+      await ch.close();
+    }
   }
 }

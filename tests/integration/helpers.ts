@@ -17,6 +17,9 @@ import {
   PgRetentionManager,
   createPgPool,
   FsArtifactStore,
+  ChLogStore,
+  CH_TENANT_TABLES,
+  createClickHouse,
 } from '@moooni/telemetry-storage';
 import { ErrorProcessor, InfraProcessor, TraceProcessor, Maintenance, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaSourceMapLookup } from '@moooni/worker';
 import { createIngestion } from '@moooni/ingestion';
@@ -41,6 +44,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     ARTIFACTS_DIR: mkdtempSync(join(tmpdir(), 'moooni-artifacts-')),
     LOG_LEVEL: 'silent',
     // TEST_QUEUE_DRIVER=redis runs the whole suite on the Redis queue (TEST_REDIS_URL), isolated by key prefix.
+    ...(process.env.TEST_STORAGE_DRIVER === 'clickhouse' ? { STORAGE_DRIVER: 'clickhouse', CLICKHOUSE_URL: process.env.TEST_CLICKHOUSE_URL } : {}),
     ...(process.env.TEST_QUEUE_DRIVER === 'redis' ? { QUEUE_DRIVER: 'redis', REDIS_URL: process.env.TEST_REDIS_URL, QUEUE_PREFIX: `test:${randomBytes(6).toString('hex')}:` } : {}),
     ...overrides,
   });
@@ -49,12 +53,14 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
   const prisma = createPrisma({ url: config.databaseUrl, maxConnections: 5 });
   const redisQueue = config.queue.driver === 'redis' ? new RedisQueue(config.queue.redisUrl!, { maxPendingEvents: config.ingest.maxQueueEvents, prefix: config.queue.prefix }) : null;
   const queue: TelemetryQueue = redisQueue ?? new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents, depthRefreshMs: 0 });
+  const clickhouse = config.storage.driver === 'clickhouse' ? createClickHouse(config.storage.clickhouseUrl!) : undefined;
   const s: Services = {
+    clickhouse,
     config,
     prisma,
     pool,
     logger,
-    logs: new PgLogStore(pool),
+    logs: clickhouse ? new ChLogStore(clickhouse) : new PgLogStore(pool),
     analytics: new PgAnalyticsStore(pool),
     issues: new PgIssueStore(pool),
     artifacts: new FsArtifactStore(config.artifacts.dir),
@@ -96,12 +102,14 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
         'TRUNCATE telemetry.logs, telemetry.log_volume, telemetry.error_events, telemetry.issues, telemetry.metrics_host, telemetry.metrics_container, telemetry.metrics_process, telemetry.metrics_host_1h, telemetry.metrics_container_1h, telemetry.uptime_results, telemetry.uptime_daily, telemetry.uptime_state_changes, telemetry.transactions, telemetry.spans, telemetry.transaction_names, telemetry.transactions_1h CASCADE; TRUNCATE public.servers, public.containers CASCADE; TRUNCATE telemetry.analytics_events, telemetry.analytics_daily, telemetry.platform_metrics, ingest.queue, ingest.dead_letter',
       );
       if (redisQueue) await redisQueue.purge();
+      if (clickhouse) for (const t of CH_TENANT_TABLES) await clickhouse.command({ query: `TRUNCATE TABLE ${t}` });
     },
     async close() {
       await app.close();
       await ingestion.stop();
       await metrics.stop();
       await queue.close();
+      await clickhouse?.close();
       await prisma.$disconnect();
       await pool.end();
     },

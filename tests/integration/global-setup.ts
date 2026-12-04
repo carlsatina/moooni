@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { createClickHouse, runClickHouseMigrations } from '@moooni/telemetry-storage';
 import { runAllMigrations } from '../../apps/worker/src/migrate.ts';
 
 /** Recreates the test database schemas and applies all migrations once per run. */
@@ -21,4 +22,13 @@ export default async function setup(): Promise<void> {
   );
   await c.end();
   await runAllMigrations(url);
+  // TEST_STORAGE_DRIVER=clickhouse runs the suite on the ClickHouse stores (TEST_CLICKHOUSE_URL, a database of its own).
+  if (process.env.TEST_STORAGE_DRIVER === 'clickhouse') {
+    const ch = createClickHouse(process.env.TEST_CLICKHOUSE_URL!);
+    const db = new URL(process.env.TEST_CLICKHOUSE_URL!).pathname.slice(1);
+    const tables = await (await ch.query({ query: 'SELECT name FROM system.tables WHERE database = currentDatabase()', format: 'JSONEachRow' })).json<{ name: string }>();
+    for (const t of tables) await ch.command({ query: `DROP TABLE IF EXISTS \`${db}\`.\`${t.name}\`` });
+    await runClickHouseMigrations(ch);
+    await ch.close();
+  }
 }

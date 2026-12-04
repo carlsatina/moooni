@@ -6,7 +6,7 @@
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { createQueue } from '@moooni/queue';
-import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool } from '@moooni/telemetry-storage';
+import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool, ChLogStore, createClickHouse } from '@moooni/telemetry-storage';
 import { SUPPORTED_EVENT_TYPES, runAllMigrations, startWorker, type WorkerRuntime } from '@moooni/worker';
 import { buildIngestionServer, createIngestion, type IngestionRuntime } from '@moooni/ingestion';
 import { buildApp, bootstrapFirstAdmin } from './index.ts';
@@ -15,7 +15,7 @@ import { passwordProblem } from './services/passwords.ts';
 const config = loadConfig();
 const logger = createLogger('moooni', config.logLevel);
 
-if (config.migrateOnStart) await runAllMigrations(config.databaseUrl, { log: (m) => logger.info(m) });
+if (config.migrateOnStart) await runAllMigrations(config.databaseUrl, { log: (m) => logger.info(m), clickhouseUrl: config.storage.clickhouseUrl });
 
 const pool = createPgPool(config.databaseUrl, config.dbPoolMax);
 const prisma = createPrisma({ url: config.databaseUrl, maxConnections: config.dbPoolMax });
@@ -25,12 +25,14 @@ if (config.roles.has('api')) {
   let ingestion: IngestionRuntime | null = null;
   if (config.roles.has('ingestion'))
     ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
+  const clickhouse = config.storage.driver === 'clickhouse' ? createClickHouse(config.storage.clickhouseUrl!) : undefined;
   const services = {
     config,
     prisma,
     pool,
     logger,
-    logs: new PgLogStore(pool),
+    logs: clickhouse ? new ChLogStore(clickhouse) : new PgLogStore(pool),
+    clickhouse,
     analytics: new PgAnalyticsStore(pool),
     issues: new PgIssueStore(pool),
     artifacts: new FsArtifactStore(config.artifacts.dir),
@@ -59,6 +61,7 @@ if (config.roles.has('api')) {
     await app.close();
     await ingestion?.stop();
     await services.queue.close();
+    await clickhouse?.close();
   });
 } else if (config.roles.has('ingestion')) {
   const { app, runtime } = await buildIngestionServer(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);

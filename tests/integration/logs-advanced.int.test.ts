@@ -133,15 +133,17 @@ describe('full-text search plans', () => {
     const fast = (await createKey(ctx, s, { type: 'SERVER_INGEST', projectId: project, rateLimitPerSec: 10_000 })).token;
     for (let i = 0; i < N; i += 1000) expect((await ingest(ctx, fast, events.slice(i, i + 1000))).statusCode).toBe(202);
     await drain(ctx);
-    await ctx.s.pool.query('ANALYZE telemetry.logs');
-    // Precondition for the two plans: "handled" is a common lexeme (walk), "zebra" (4 in 2 400) is not (GIN).
-    const { rows } = await ctx.s.pool.query(
-      `SELECT u.e, u.f FROM pg_stats, unnest(most_common_elems::text::text[], most_common_elem_freqs) u(e, f)
-       WHERE schemaname = 'telemetry' AND tablename LIKE 'logs%to_tsvector_idx' AND u.e IN ('handled', 'zebra')`,
-    );
-    const freq = Object.fromEntries(rows.map((r) => [r.e, Number(r.f)]));
-    expect(freq.handled).toBeGreaterThanOrEqual(0.002);
-    expect(freq.zebra ?? 0).toBeLessThan(0.002);
+    if (!ctx.s.clickhouse) {
+      // PostgreSQL precondition for the two plans: "handled" is a common lexeme (walk), "zebra" (4 in 2 400) is not (GIN).
+      await ctx.s.pool.query('ANALYZE telemetry.logs');
+      const { rows } = await ctx.s.pool.query(
+        `SELECT u.e, u.f FROM pg_stats, unnest(most_common_elems::text::text[], most_common_elem_freqs) u(e, f)
+         WHERE schemaname = 'telemetry' AND tablename LIKE 'logs%to_tsvector_idx' AND u.e IN ('handled', 'zebra')`,
+      );
+      const freq = Object.fromEntries(rows.map((r) => [r.e, Number(r.f)]));
+      expect(freq.handled).toBeGreaterThanOrEqual(0.002);
+      expect(freq.zebra ?? 0).toBeLessThan(0.002);
+    }
 
     const page = async (q: string, limit: number, cursor?: string) =>
       (await call(ctx, s, 'GET', `/api/v1/projects/${project}/logs?q=${q}&limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)).json();
@@ -174,8 +176,10 @@ describe('log volume rollup', () => {
     expect((await ingest(ctx, fast, events)).statusCode).toBe(202);
     expect((await ingest(ctx, fast, events.slice(0, 100))).statusCode).toBe(202); // retried duplicates: not counted
     await drain(ctx);
-    const { rows } = await ctx.s.pool.query('SELECT sum(n)::int n FROM telemetry.log_volume');
-    expect(rows[0].n).toBe(900);
+    const volume = ctx.s.clickhouse
+      ? Number((await (await ctx.s.clickhouse.query({ query: 'SELECT sum(n) n FROM log_volume', format: 'JSONEachRow' })).json<{ n: number }>())[0]!.n)
+      : (await ctx.s.pool.query('SELECT sum(n)::int n FROM telemetry.log_volume')).rows[0].n;
+    expect(volume).toBe(900);
 
     const from = new Date(now - 24 * 3_600_000 + 123_456).toISOString(); // edges not on slot boundaries
     const to = new Date(now).toISOString();

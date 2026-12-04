@@ -8,7 +8,7 @@ import type {
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import type { PrismaClient, OrgRole } from '@moooni/database';
 import type { Config, Logger } from '@moooni/shared';
-import type { AnalyticsStore, ArtifactStore, IssueStore, LogStore, PlatformMetricsStore, Pool, MetricStore, UptimeStore, TraceStore } from '@moooni/telemetry-storage';
+import type { ClickHouseClient, AnalyticsStore, ArtifactStore, IssueStore, LogStore, PlatformMetricsStore, Pool, MetricStore, UptimeStore, TraceStore } from '@moooni/telemetry-storage';
 import type { TelemetryQueue } from '@moooni/queue';
 
 export type App = FastifyInstance<
@@ -33,6 +33,8 @@ export interface Services {
   uptime: UptimeStore;
   traces: TraceStore;
   queue: TelemetryQueue;
+  /** Set when STORAGE_DRIVER=clickhouse (deletions must purge it too). */
+  clickhouse?: ClickHouseClient | undefined;
 }
 
 export type Principal =

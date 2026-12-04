@@ -9,4 +9,4 @@ if (!url) {
   console.error('DATABASE_URL is required');
   process.exit(1);
 }
-await runAllMigrations(url, { prisma: true, log: console.log });
+await runAllMigrations(url, { prisma: true, log: console.log, clickhouseUrl: process.env.CLICKHOUSE_URL || undefined });

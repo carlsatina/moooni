@@ -10,7 +10,7 @@ const SLOT_SQL = (col: string) => `to_timestamp(floor(extract(epoch FROM ${col})
 type VolumeFilter = Pick<LogQuery, 'organizationId' | 'projectId' | 'minSeverity' | 'severities' | 'services' | 'environment'>;
 
 /** True when only filters log_volume can answer are set. */
-function volumeOnly(q: Omit<LogQuery, 'cursor' | 'limit'>): boolean {
+export function volumeOnly(q: Omit<LogQuery, 'cursor' | 'limit'>): boolean {
   return !q.search?.trim() && !q.applicationId && !q.hostId && !q.containerId && !q.traceId && !q.requestId &&
     !(q.attributes && Object.keys(q.attributes).length);
 }
@@ -19,7 +19,7 @@ function volumeOnly(q: Omit<LogQuery, 'cursor' | 'limit'>): boolean {
  * Splits [from, to) into whole 5-minute slots (read from log_volume) and the partial edges (read raw), so results
  * stay exact. Returns null for the rollup part when the range holds no whole slot.
  */
-function splitSlots(from: Date, to: Date): { slots: [Date, Date] | null; edges: [Date, Date][] } {
+export function splitSlots(from: Date, to: Date): { slots: [Date, Date] | null; edges: [Date, Date][] } {
   const a = Math.ceil(from.getTime() / SLOT_MS) * SLOT_MS;
   const b = Math.floor(to.getTime() / SLOT_MS) * SLOT_MS;
   if (a >= b) return { slots: null, edges: [[from, to]] };

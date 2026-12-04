@@ -1,6 +1,6 @@
 import { Type } from '@fastify/type-provider-typebox';
 import { AppError, notFound, slugify } from '@moooni/shared';
-import { PgTelemetryPurge } from '@moooni/telemetry-storage';
+import { ChTelemetryPurge, PgTelemetryPurge } from '@moooni/telemetry-storage';
 import type { App, Services } from '../types.ts';
 import {
   Application,
@@ -136,6 +136,7 @@ export async function projectRoutes(app: App, s: Services): Promise<void> {
       const { project } = await projectAccess(req, s, req.params.projectId, 'project:manage');
       await s.prisma.project.delete({ where: { id: project.id } });
       await new PgTelemetryPurge(s.pool).project(project.organizationId, project.id);
+      if (s.clickhouse) await new ChTelemetryPurge(s.clickhouse).project(project.organizationId, project.id);
       await s.artifacts.deletePrefix(`${project.organizationId}/${project.id}`);
       await audit(s.prisma, req, {
         organizationId: project.organizationId,

@@ -1,0 +1,38 @@
+import type { ClickHouseClient } from '@clickhouse/client';
+
+/** Tenant-scoped ClickHouse tables (keep in step with CH_MIGRATIONS so deletions never leave data behind). */
+export const CH_TENANT_TABLES = ['logs', 'log_volume'] as const;
+
+/** Removes all ClickHouse telemetry of a deleted project or organization (lightweight deletes, applied at once). */
+export class ChTelemetryPurge {
+  readonly #ch: ClickHouseClient;
+  constructor(ch: ClickHouseClient) {
+    this.#ch = ch;
+  }
+  async project(organizationId: string, projectId: string): Promise<void> {
+    for (const t of CH_TENANT_TABLES)
+      await this.#ch.command({ query: `DELETE FROM ${t} WHERE organization_id = {o:UUID} AND project_id = {p:UUID}`, query_params: { o: organizationId, p: projectId } });
+  }
+  async organization(organizationId: string): Promise<void> {
+    for (const t of CH_TENANT_TABLES)
+      await this.#ch.command({ query: `DELETE FROM ${t} WHERE organization_id = {o:UUID}`, query_params: { o: organizationId } });
+  }
+}
+
+export interface ChRetentionOptions {
+  logsDays: number;
+}
+
+/**
+ * Retention as table TTLs, set from the RETENTION_* settings at worker start (whole expired parts are dropped by
+ * ClickHouse, the equivalent of dropping a daily PostgreSQL partition). Existing parts are not rewritten when a TTL
+ * changes (materialize_ttl_after_modify = 0); expired data then goes at the next merge.
+ */
+export async function applyClickHouseRetention(ch: ClickHouseClient, o: ChRetentionOptions): Promise<void> {
+  const ttl: [string, string][] = [
+    ['logs', `toDate(ts) + INTERVAL ${Math.max(1, Math.round(o.logsDays))} DAY`],
+    ['log_volume', `toDate(slot) + INTERVAL ${Math.max(1, Math.round(o.logsDays))} DAY`],
+  ];
+  for (const [table, expr] of ttl)
+    await ch.command({ query: `ALTER TABLE ${table} MODIFY TTL ${expr}`, clickhouse_settings: { materialize_ttl_after_modify: 0 } });
+}

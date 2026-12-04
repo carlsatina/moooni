@@ -5,7 +5,7 @@ import { runAllMigrations, startWorker } from './index.ts';
 
 const config = loadConfig();
 const logger = createLogger('moooni-worker', config.logLevel);
-if (config.migrateOnStart) await runAllMigrations(config.databaseUrl, { log: (m) => logger.info(m) });
+if (config.migrateOnStart) await runAllMigrations(config.databaseUrl, { log: (m) => logger.info(m), clickhouseUrl: config.storage.clickhouseUrl });
 const pool = createPgPool(config.databaseUrl, config.dbPoolMax);
 const prisma = createPrisma({ url: config.databaseUrl, maxConnections: 2 });
 const runtime = await startWorker(config, pool, prisma, logger);
