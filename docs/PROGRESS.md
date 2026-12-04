@@ -5,7 +5,7 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 **Legend:** `[ ]` not started · `[~]` in progress · `[x]` done (implemented **and** tested) · `[!]` blocked
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
-**Current phase:** Phase 6 complete (transactions, percentiles, Web Vitals, tracing in both SDKs, performance UI and trace waterfall). Phase 5 complete (uptime, alerting, incidents, notifications, UI). Phase 4 complete (agent benchmark PASS, container logs; real-systemd verification open). Phases 1 and 2 complete; Phase 3 complete except the 50 M-row log benchmark (needs ~30 GB disk).
+**Current phase:** Phase 7 in progress (Redis queue done). Phase 6 complete (transactions, percentiles, Web Vitals, tracing in both SDKs, performance UI and trace waterfall). Phase 5 complete (uptime, alerting, incidents, notifications, UI). Phase 4 complete (agent benchmark PASS, container logs; real-systemd verification open). Phases 1 and 2 complete; Phase 3 complete except the 50 M-row log benchmark (needs ~30 GB disk).
 **Next up:** Phase 7 — scalability & correlation (ClickHouse stores, Redis queue, production compose, correlation timeline). Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; verify the systemd unit on a real systemd host.
 
 ---
@@ -137,7 +137,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 
 ## Phase 7 — Scalability & correlation
 - [ ] ClickHouse implementations of all stores (shared contract tests pass on PG + CH)
-- [ ] Redis queue implementation
+- [x] Redis queue implementation — 2026-12-04: `RedisQueue` (ADR 0018: sorted sets + Lua, lanes, visibility timeout, backoff, dead letter, bounded depth, cluster-safe hash tag), `QUEUE_DRIVER=redis` / `REDIS_URL`, used by API, ingestion and worker; contract suite on PG + Redis (`queue.contract.int.test.ts`), full integration suite passes on Redis (222 tests), CI runs it on both
 - [ ] `docker-compose.production.yml` (separate ingestion/worker, Traefik)
 - [ ] Materialized-view rollups, TTL retention
 - [ ] Incident correlation timeline
@@ -225,3 +225,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Node SDK process metrics (ADR 0017): METRIC kind `process`, `telemetry.metrics_process` (migration 0008), runtime API, Node.js runtime tab |
 | 2026-12-04 | Phase 4 agent benchmark (2 h, Docker on) PASS: 0.1 % CPU, ≤ 8 MB RAM, full backfill after 60 min outage |
 | 2026-12-04 | Agent: optional Docker container log collection (`MOOONI_DOCKER_LOGS`) |
+| 2026-12-04 | Phase 7: Redis queue (ADR 0018), `QUEUE_DRIVER`, queue contract tests on both drivers, CI Redis service |

@@ -19,6 +19,8 @@ export interface Config {
     maxQueueEvents: number;
     keyCacheTtlMs: number;
   };
+  /** Ingestion queue backend (ADR 0003 / 0018): PostgreSQL table, or Redis for the production profile. */
+  queue: { driver: 'pg' | 'redis'; redisUrl: string | undefined; prefix: string };
   worker: {
     batchJobs: number;
     pollIntervalMs: number;
@@ -93,6 +95,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       maxQueueEvents: int(env, 'INGEST_MAX_QUEUE_EVENTS', 500_000),
       keyCacheTtlMs: int(env, 'INGEST_KEY_CACHE_TTL_MS', 30_000),
     },
+    queue: queueConfig(env),
     worker: {
       batchJobs: int(env, 'WORKER_BATCH_JOBS', 20),
       pollIntervalMs: int(env, 'WORKER_POLL_INTERVAL_MS', 250),
@@ -126,4 +129,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       perOrgConcurrency: int(env, 'UPTIME_ORG_CONCURRENCY', 10),
     },
   };
+}
+
+function queueConfig(env: Record<string, string | undefined>): Config['queue'] {
+  const driver = (env.QUEUE_DRIVER || 'pg').toLowerCase();
+  if (driver !== 'pg' && driver !== 'redis') throw new Error(`QUEUE_DRIVER must be pg or redis, got ${driver}`);
+  const redisUrl = env.REDIS_URL || undefined;
+  if (driver === 'redis' && !redisUrl) throw new Error('REDIS_URL is required when QUEUE_DRIVER=redis');
+  return { driver, redisUrl, prefix: env.QUEUE_PREFIX || 'moooni:q:' };
 }

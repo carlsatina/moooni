@@ -10,9 +10,10 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "pg": "^8.23.1",
+    "@clickhouse/client": "^1.25.0",
     "@moooni/shared": "workspace:*",
-    "@moooni/telemetry-schema": "workspace:*"
+    "@moooni/telemetry-schema": "workspace:*",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/pg": "^8.15.0"

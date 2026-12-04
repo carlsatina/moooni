@@ -5,7 +5,7 @@
  */
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
-import { PgQueue } from '@moooni/queue';
+import { createQueue } from '@moooni/queue';
 import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool } from '@moooni/telemetry-storage';
 import { SUPPORTED_EVENT_TYPES, runAllMigrations, startWorker, type WorkerRuntime } from '@moooni/worker';
 import { buildIngestionServer, createIngestion, type IngestionRuntime } from '@moooni/ingestion';
@@ -37,7 +37,7 @@ if (config.roles.has('api')) {
     platformMetrics: new PgPlatformMetricsStore(pool),
     infraMetrics: new PgMetricStore(pool),
     uptime: new PgUptimeStore(pool), traces: new PgTraceStore(pool, { rawRetentionDays: config.retention.tracesDays }),
-    queue: new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents }),
+    queue: createQueue({ ...config.queue, maxPendingEvents: config.ingest.maxQueueEvents }, pool),
   };
   if (config.bootstrapAdmin) {
     const b = config.bootstrapAdmin;
@@ -58,6 +58,7 @@ if (config.roles.has('api')) {
   closers.push(async () => {
     await app.close();
     await ingestion?.stop();
+    await services.queue.close();
   });
 } else if (config.roles.has('ingestion')) {
   const { app, runtime } = await buildIngestionServer(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);

@@ -1,5 +1,5 @@
 import { SecretBox, type Config, type Logger } from '@moooni/shared';
-import { PgQueue } from '@moooni/queue';
+import { createQueue } from '@moooni/queue';
 import {
   MetricsBuffer,
   PgAnalyticsStore,
@@ -70,8 +70,9 @@ export async function startWorker(
   void maintenance.rollups().catch((err) => logger.error({ err }, 'initial analytics rollup failed'));
   void maintenance.metricRollups().catch((err) => logger.error({ err }, 'initial metric rollup failed'));
   maintenance.start();
+  const queue = createQueue({ ...config.queue, maxPendingEvents: config.ingest.maxQueueEvents }, pool);
   const worker = new TelemetryWorker({
-    queue: new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents }),
+    queue,
     logs: logStore,
     analytics,
     errors: new ErrorProcessor(
@@ -102,6 +103,7 @@ export async function startWorker(
       await uptime.stop();
       await worker.stop();
       await metrics.stop();
+      await queue.close();
     },
   };
 }

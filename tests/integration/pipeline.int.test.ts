@@ -111,29 +111,19 @@ describe('ingest → queue → worker → storage', () => {
   });
 
   it('retries failing jobs and dead-letters them after max attempts', async () => {
-    // A job whose event references a nonexistent partition window cannot be written (simulated poison job).
-    await ctx.s.pool.query(
-      `INSERT INTO ingest.queue (kind, lane, event_count, payload) VALUES ('telemetry', 1, 1, $1)`,
-      [
-        JSON.stringify([
-          {
-            eventId: 'not-a-uuid',
-            eventType: 'LOG',
-            organizationId: s.orgId,
-            projectId: project,
-            ts: Date.now(),
-            receivedAt: Date.now(),
-            data: { message: 'x' },
-            attributes: {},
-          },
-        ]),
-      ],
-    );
+    // A job whose event cannot be written (invalid uuid): a poison job. Enqueued through the queue interface so the
+    // test holds for every queue driver.
+    await ctx.s.queue.enqueue('telemetry', 1, [
+      { eventId: 'not-a-uuid', eventType: 'LOG', organizationId: s.orgId, projectId: project, ts: Date.now(), receivedAt: Date.now(), data: { message: 'x' }, attributes: {} } as never,
+    ]);
     await ingest(ctx, token, [{ event_type: 'LOG', data: { message: 'healthy' } }]);
     await ctx.worker.runOnce(); // bulk fails → isolates → healthy job written, poison job retried
     expect((await logs()).data.map((l: any) => l.message)).toEqual(['healthy']);
-    await ctx.s.pool.query('UPDATE ingest.queue SET available_at = now()');
-    await ctx.worker.runOnce(); // second attempt → dead letter (maxAttempts=2)
+    // Second attempt after the backoff (≤ 1 s for attempt 1) → dead letter (maxAttempts=2).
+    for (let i = 0; i < 30 && (await ctx.s.queue.stats()).deadLetterJobs === 0; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      await ctx.worker.runOnce();
+    }
     const stats = await ctx.s.queue.stats();
     expect(stats.pendingJobs).toBe(0);
     expect(stats.deadLetterJobs).toBe(1);

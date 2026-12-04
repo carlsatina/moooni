@@ -1,7 +1,7 @@
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import type { Config, Logger } from '@moooni/shared';
 import type { PrismaClient } from '@moooni/database';
-import { PgQueue } from '@moooni/queue';
+import { createQueue } from '@moooni/queue';
 import { MetricsBuffer, PgPlatformMetricsStore, type Pool } from '@moooni/telemetry-storage';
 import type { EventType } from '@moooni/telemetry-schema';
 import { ingestionPlugin } from './plugin.ts';
@@ -31,7 +31,7 @@ export async function createIngestion(
   const salt = new DailySalt(prisma);
   const metrics = new MetricsBuffer(new PgPlatformMetricsStore(pool));
   metrics.start();
-  const queue = new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents });
+  const queue = createQueue({ ...config.queue, maxPendingEvents: config.ingest.maxQueueEvents }, pool);
   return {
     async register(app) {
       await app.register(ingestionPlugin, {
@@ -47,6 +47,7 @@ export async function createIngestion(
     },
     async stop() {
       await metrics.stop();
+      await queue.close();
     },
   };
 }
