@@ -35,7 +35,8 @@ export async function freshEvents(ch: ClickHouseClient, table: string, events: N
        AND event_id IN (${ids.map((id) => `'${id}'`).join(',')})`,
     format: 'JSONEachRow',
     query_params: p.values,
-    clickhouse_settings: { max_query_size: String(64 * 1024 + ids.length * 48) },
+    // The id list makes the text large: keep system.query_log from storing it in full for every write.
+    clickhouse_settings: { max_query_size: String(64 * 1024 + ids.length * 48), log_queries_cut_to_length: '512' },
   });
   const existing = await rs.json<{ p: string; e: string }>();
   if (!existing.length) return fresh;

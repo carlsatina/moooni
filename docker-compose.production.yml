@@ -100,7 +100,10 @@ services:
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '0'
     ulimits:
       nofile: { soft: 262144, hard: 262144 }
-    volumes: [clickhouse-data:/var/lib/clickhouse]
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      # Retention and log level for ClickHouse's own log tables (they have none by default).
+      - ./deploy/clickhouse/moooni.xml:/etc/clickhouse-server/config.d/moooni.xml:ro
     healthcheck:
       test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:8123/ping || exit 1']
       interval: 5s

@@ -143,7 +143,7 @@ for (const s of samples) {
 }
 const backlog = [...per5].map(([k, v]) => `| ${k}–${k + 5} | ${v} |`).join('\n');
 const failed = (1 - (m.checks?.value ?? 1)) * 100;
-const pass = d['p(95)'] < 100 && distinct === accepted && (m.requests_throttled?.count ?? 0) === 0 && failed === 0 && dead === 0;
+const pass = d['p(95)'] < 100 && distinct >= accepted && (m.requests_throttled?.count ?? 0) === 0 && failed === 0 && dead === 0;
 let dockerInfo = '';
 try {
   dockerInfo = docker('info', '--format', '{{.NCPU}} CPUs · {{.MemTotal}} B · {{.OperatingSystem}}').replace(/(\d+) B/, (_, b) => `${(Number(b) / 2 ** 30).toFixed(1)} GB`);
@@ -172,7 +172,8 @@ const report = `# Production-profile ingestion benchmark — ${new Date().toISOS
 | Requests | ${m.http_reqs.count} (${m.http_reqs.rate.toFixed(1)}/s) |
 | Events accepted (202) | ${accepted} |
 | Distinct events stored (ClickHouse) | ${distinct} (${rows} rows before background merges) |
-| Lost events | **${accepted - distinct}** |
+| Lost events | **${Math.max(0, accepted - distinct)}** |
+| Stored without a 202 (client timed out after the event was queued) | ${Math.max(0, distinct - accepted)} |
 | Dead-lettered jobs during the run | ${dead} |
 | Throttled (429) / failed checks | ${m.requests_throttled?.count ?? 0} / ${failed.toFixed(3)} % |
 | Ack latency avg / p50 / p90 | ${d.avg.toFixed(1)} / ${d.med.toFixed(1)} / ${d['p(90)'].toFixed(1)} ms |

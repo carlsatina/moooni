@@ -149,7 +149,9 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
   4. chunked parallel lookups contended for the table parts lock (inserts 75 s > 60 s visibility timeout) — fixed (one lookup per write);
   5. single-lookup: throughput sustained (17.5 M accepted, 0 lost), P95 3.3 s from Redis forking 462× (RDB snapshots + AOF rewrites) and 4 MB lease calls;
   6. redis-tuned (no RDB, AOF rewrite ≥ 1 GB, leases of ≤ 25 jobs): 17.5 M accepted, **0 lost**, p50 9.7 ms, **P95 1.8 s**; worker capacity ≈ arrival rate, so after the worker kill the backlog never drained (hit the 1 M cap, 792 × 429).
-  Every run: zero loss, zero dead letters, distinct stored = accepted. Remaining: the P95 < 100 ms target needs CPU headroom (more vCPUs or a dedicated Linux host) — to re-run on documented hardware.
+  7. 6 vCPU / 10 GB, 3 workers: stopped at minute 5 — ClickHouse's own log tables (text_log at trace level, query_log with the full id-list lookups) had grown ~10 GB and the host disk was nearly full. Fixed: `deploy/clickhouse/moooni.xml` (server log level warning, 3–7 day TTL on system log tables), lookup queries logged only up to 512 characters.
+  8. 6 vCPU / 10 GB, 3 workers (`…-30m-6cpu-3workers.md`): healthy for 15 min (backlog ≈ 3 000, inserts ≈ 20 ms), then after the worker kill ClickHouse was CPU-starved (inserts 5 s, lookups 6 s over wider time ranges) and the backlog never drained; P95 13.9 s, 17 % of requests timed out at 60 s (their events were still stored: 0 lost). Ingestion logged no errors.
+  Every run: zero loss, zero dead letters. **Conclusion:** this laptop (M1, 4 performance + 4 efficiency cores shared by Docker and k6) cannot hold 10 000 events/s with headroom for a worker crash. Next: run on a dedicated Linux host with the client on a separate machine, and profile ingestion latency under load (event loop / Traefik) — not done.
 - [ ] Security hardening pass
 
 ## Phase 8 — Commercial readiness
@@ -247,3 +249,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 7: incident correlation timeline (ADR 0020) |
 | 2026-12-04 | Phase 7: ingestion quotas shared across replicas in Redis (ADR 0021); production benchmark runner; disk-full / AOF repair notes |
 | 2026-12-04 | Phase 7: production benchmark runs 1–6; worker linger + chunked leases, single id lookup (fixes large-batch failure), Redis persistence tuning (ADR 0022) |
+| 2026-12-04 | Phase 7: ClickHouse system-log retention (deploy/clickhouse/moooni.xml), short query-log entries for lookups; benchmark runs 7–8 on 6 vCPU (not passing) |

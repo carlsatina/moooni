@@ -74,6 +74,7 @@ docker compose -f docker-compose.production.yml start redis
 
 ## Notes
 
+- ClickHouse keeps its own log tables 3–7 days at warning level (`deploy/clickhouse/moooni.xml`); without it they grow by GBs per hour under load.
 - Traefik reads the Docker socket (read-only). For stricter setups put a socket proxy in front of it.
 - Source maps are stored on the shared `artifacts` volume (api writes, workers read): one host only. Multi-host
   deployments need an S3 artifact store (not implemented yet).
