@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
 import { decodeCursor, encodeCursor } from '@moooni/shared';
 import type { NormalizedEvent } from '@moooni/telemetry-schema';
 import type { HistogramBucket, LogQuery, LogRecord, LogStore, Page, TailQuery, TenantScope } from '../types.ts';
 import { splitSlots, volumeOnly } from '../pg/log-store.ts';
 import { type ClickHouseClient, Params, chTime, iso, nz, rows } from './client.ts';
+import { dedupToken, freshEvents } from './dedup.ts';
 
 const MAX_LIMIT = 500;
 const NICE = [1, 5, 10, 30, 60, 300, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400];
@@ -99,24 +99,7 @@ export class ChLogStore implements LogStore {
 
   async insert(events: NormalizedEvent[]): Promise<number> {
     if (events.length === 0) return 0;
-    const unique = new Map<string, NormalizedEvent>();
-    for (const e of events) if (!unique.has(`${e.projectId}/${e.eventId}`)) unique.set(`${e.projectId}/${e.eventId}`, e);
-    let fresh = [...unique.values()];
-    const ts = fresh.map((e) => e.ts);
-    const p = new Params();
-    const existing = await rows<{ p: string; e: string }>(
-      this.#ch,
-      `SELECT toString(project_id) p, toString(event_id) e FROM logs
-       WHERE organization_id IN ${p.add([...new Set(fresh.map((e) => e.organizationId))], 'Array(UUID)')}
-         AND project_id IN ${p.add([...new Set(fresh.map((e) => e.projectId))], 'Array(UUID)')}
-         AND ts >= ${p.time(Math.min(...ts))} AND ts <= ${p.time(Math.max(...ts))}
-         AND event_id IN ${p.add(fresh.map((e) => e.eventId), 'Array(UUID)')}`,
-      p,
-    );
-    if (existing.length) {
-      const seen = new Set(existing.map((r) => `${r.p}/${r.e}`));
-      fresh = fresh.filter((e) => !seen.has(`${e.projectId}/${e.eventId}`));
-    }
+    const fresh = await freshEvents(this.#ch, 'logs', events);
     if (fresh.length === 0) return 0;
     const values = fresh.map((e) => {
       const data = e.data as { message?: unknown; logger?: unknown };
@@ -129,8 +112,7 @@ export class ChLogStore implements LogStore {
         message: String(data.message ?? ''), attributes: JSON.stringify(attrs ?? {}),
       };
     });
-    const token = createHash('sha256').update(fresh.map((e) => `${e.projectId}/${e.eventId}`).sort().join(',')).digest('hex');
-    await this.#ch.insert({ table: 'logs', values, format: 'JSONEachRow', clickhouse_settings: { insert_deduplication_token: token } });
+    await this.#ch.insert({ table: 'logs', values, format: 'JSONEachRow', clickhouse_settings: { insert_deduplication_token: dedupToken(fresh) } });
     return fresh.length;
   }
 

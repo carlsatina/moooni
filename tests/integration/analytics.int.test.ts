@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { call, createCtx, createKey, createProject, drain, ingest, setupAdmin, type Ctx, type Session } from './helpers.ts';
+import { call, createCtx, createKey, createProject, drain, ingest, setupAdmin, telemetryRows, type Ctx, type Session } from './helpers.ts';
 
 let ctx: Ctx;
 let s: Session;
@@ -72,12 +72,12 @@ describe('website analytics', () => {
     expect(internal.rejected[0]?.reason).toBe('excluded_internal_traffic');
     await drain(ctx);
 
-    const { rows } = await ctx.s.pool.query('SELECT * FROM telemetry.analytics_events ORDER BY ts');
+    const rows = await telemetryRows(ctx, 'analytics_events', { orderBy: 'ts' });
     expect(rows).toHaveLength(5);
     const raw = JSON.stringify(rows);
     expect(raw).not.toContain('203.0.113.7');
     expect(raw).not.toContain('198.51.100.4');
-    const first = rows[0];
+    const first = rows[0]!;
     expect(first).toMatchObject({ path: '/', referrer_domain: 'google.com', utm_source: 'newsletter', utm_campaign: 'winter', browser: 'Chrome', os: 'Windows', device: 'desktop', screen: '1920x1080' });
     expect(first.visitor_hash).toMatch(/^[0-9a-f]{32}$/);
     expect(rows.find((r) => r.session_id === 'sb')).toMatchObject({ referrer_domain: null, os: 'iOS', device: 'mobile' });
@@ -176,10 +176,8 @@ describe('website analytics', () => {
     await drain(ctx);
     await ctx.s.analytics.rollupDay(new Date());
     const count = async () =>
-      (await ctx.s.pool.query(
-        `SELECT (SELECT count(*) FROM telemetry.analytics_events WHERE project_id = $1) + (SELECT count(*) FROM telemetry.analytics_daily WHERE project_id = $1) AS n`,
-        [project],
-      )).rows[0].n;
+      (await telemetryRows(ctx, 'analytics_events', { projectId: project })).length +
+      (await telemetryRows(ctx, 'analytics_daily', { projectId: project })).length;
     expect(Number(await count())).toBeGreaterThan(0);
     expect((await call(ctx, s, 'DELETE', `/api/v1/projects/${project}`)).statusCode).toBe(204);
     expect(Number(await count())).toBe(0);

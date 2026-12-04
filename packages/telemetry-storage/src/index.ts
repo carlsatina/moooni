@@ -37,3 +37,4 @@ export { createClickHouse, type ClickHouseClient } from './ch/client.ts';
 export { CH_MIGRATIONS, runClickHouseMigrations } from './ch/migrations.ts';
 export { ChLogStore } from './ch/log-store.ts';
 export { ChTelemetryPurge, applyClickHouseRetention, CH_TENANT_TABLES } from './ch/maintenance.ts';
+export { ChAnalyticsStore } from './ch/analytics-store.ts';

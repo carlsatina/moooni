@@ -40,6 +40,33 @@ export const CH_MIGRATIONS: ChMigration[] = [
        FROM logs GROUP BY organization_id, project_id, slot, service, environment, severity`,
     ],
   },
+  {
+    name: '0002_analytics',
+    statements: [
+      // Raw page views (event_type 1) and custom events (2). IP addresses are never stored (ADR 0006).
+      `CREATE TABLE IF NOT EXISTS analytics_events (
+        organization_id UUID, project_id UUID, application_id Nullable(UUID), event_id UUID,
+        ts DateTime64(3, 'UTC') CODEC(Delta, ZSTD), received_at DateTime64(3, 'UTC') CODEC(Delta, ZSTD), event_type UInt8,
+        session_id String, visitor_hash String, environment LowCardinality(String), path String, title String,
+        event_name LowCardinality(String), referrer_domain LowCardinality(String), utm_source LowCardinality(String),
+        utm_medium LowCardinality(String), utm_campaign LowCardinality(String), utm_term String, utm_content String,
+        country LowCardinality(String), browser LowCardinality(String), os LowCardinality(String), device LowCardinality(String),
+        screen LowCardinality(String), language LowCardinality(String), properties String CODEC(ZSTD(3)),
+        INDEX idx_event event_id TYPE bloom_filter(0.001) GRANULARITY 1,
+        INDEX idx_session session_id TYPE bloom_filter(0.01) GRANULARITY 1
+      ) ENGINE = ReplacingMergeTree
+      PARTITION BY toDate(ts)
+      ORDER BY (organization_id, project_id, ts, event_id)
+      SETTINGS non_replicated_deduplication_window = 1000`,
+      // Daily rollups (ADR 0009); a recomputed day replaces its rows (higher version). Read with FINAL.
+      `CREATE TABLE IF NOT EXISTS analytics_daily (
+        organization_id UUID, project_id UUID, application_id UUID, day Date, dimension LowCardinality(String), value String,
+        pageviews UInt64, events UInt64, visitors UInt64, sessions UInt64, bounces UInt64, duration_sec UInt64, version UInt64
+      ) ENGINE = ReplacingMergeTree(version)
+      PARTITION BY toYYYYMM(day)
+      ORDER BY (organization_id, project_id, day, application_id, dimension, value)`,
+    ],
+  },
 ];
 
 /** Applies pending migrations in order; records them in schema_migrations. */

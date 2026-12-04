@@ -1,7 +1,7 @@
 import type { ClickHouseClient } from '@clickhouse/client';
 
 /** Tenant-scoped ClickHouse tables (keep in step with CH_MIGRATIONS so deletions never leave data behind). */
-export const CH_TENANT_TABLES = ['logs', 'log_volume'] as const;
+export const CH_TENANT_TABLES = ['logs', 'log_volume', 'analytics_events', 'analytics_daily'] as const;
 
 /** Removes all ClickHouse telemetry of a deleted project or organization (lightweight deletes, applied at once). */
 export class ChTelemetryPurge {
@@ -21,6 +21,8 @@ export class ChTelemetryPurge {
 
 export interface ChRetentionOptions {
   logsDays: number;
+  analyticsDays: number;
+  analyticsRollupDays: number;
 }
 
 /**
@@ -32,6 +34,8 @@ export async function applyClickHouseRetention(ch: ClickHouseClient, o: ChRetent
   const ttl: [string, string][] = [
     ['logs', `toDate(ts) + INTERVAL ${Math.max(1, Math.round(o.logsDays))} DAY`],
     ['log_volume', `toDate(slot) + INTERVAL ${Math.max(1, Math.round(o.logsDays))} DAY`],
+    ['analytics_events', `toDate(ts) + INTERVAL ${Math.max(1, Math.round(o.analyticsDays))} DAY`],
+    ['analytics_daily', `day + INTERVAL ${Math.max(1, Math.round(o.analyticsRollupDays))} DAY`],
   ];
   for (const [table, expr] of ttl)
     await ch.command({ query: `ALTER TABLE ${table} MODIFY TTL ${expr}`, clickhouse_settings: { materialize_ttl_after_modify: 0 } });

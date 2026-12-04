@@ -6,7 +6,7 @@
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { createQueue } from '@moooni/queue';
-import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool, ChLogStore, createClickHouse } from '@moooni/telemetry-storage';
+import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool, ChLogStore, ChAnalyticsStore, createClickHouse } from '@moooni/telemetry-storage';
 import { SUPPORTED_EVENT_TYPES, runAllMigrations, startWorker, type WorkerRuntime } from '@moooni/worker';
 import { buildIngestionServer, createIngestion, type IngestionRuntime } from '@moooni/ingestion';
 import { buildApp, bootstrapFirstAdmin } from './index.ts';
@@ -33,7 +33,7 @@ if (config.roles.has('api')) {
     logger,
     logs: clickhouse ? new ChLogStore(clickhouse) : new PgLogStore(pool),
     clickhouse,
-    analytics: new PgAnalyticsStore(pool),
+    analytics: clickhouse ? new ChAnalyticsStore(clickhouse) : new PgAnalyticsStore(pool),
     issues: new PgIssueStore(pool),
     artifacts: new FsArtifactStore(config.artifacts.dir),
     platformMetrics: new PgPlatformMetricsStore(pool),

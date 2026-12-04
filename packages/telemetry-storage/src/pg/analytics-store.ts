@@ -16,7 +16,7 @@ const NIL = '00000000-0000-0000-0000-000000000000';
 const DAY = 86_400_000;
 
 /** Column for each filterable / groupable dimension. */
-const COL: Record<Exclude<AnalyticsDimension, 'entry' | 'exit' | 'event'>, string> = {
+export const COL: Record<Exclude<AnalyticsDimension, 'entry' | 'exit' | 'event'>, string> = {
   path: 'path',
   title: 'title',
   referrer: 'referrer_domain',
@@ -32,7 +32,7 @@ const COL: Record<Exclude<AnalyticsDimension, 'entry' | 'exit' | 'event'>, strin
   screen: 'screen',
   language: 'language',
 };
-const FILTER_COL: [keyof AnalyticsFilter, string][] = [
+export const FILTER_COL: [keyof AnalyticsFilter, string][] = [
   ['environment', 'environment'],
   ['path', 'path'],
   ['referrer', 'referrer_domain'],
@@ -71,7 +71,7 @@ function where(f: AnalyticsFilter, p: Params, alias = ''): string {
 }
 
 /** Rollups answer only unfiltered (or application-filtered) day-granular questions spanning ≥ 2 days. */
-function canUseRollup(f: AnalyticsFilter): boolean {
+export function canUseRollup(f: AnalyticsFilter): boolean {
   const filtered = FILTER_COL.some(([k]) => !!f[k]) || !!f.event;
   return !filtered && f.to.getTime() - f.from.getTime() >= 2 * DAY;
 }

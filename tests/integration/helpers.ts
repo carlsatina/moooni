@@ -18,6 +18,7 @@ import {
   createPgPool,
   FsArtifactStore,
   ChLogStore,
+  ChAnalyticsStore,
   CH_TENANT_TABLES,
   createClickHouse,
 } from '@moooni/telemetry-storage';
@@ -61,7 +62,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     pool,
     logger,
     logs: clickhouse ? new ChLogStore(clickhouse) : new PgLogStore(pool),
-    analytics: new PgAnalyticsStore(pool),
+    analytics: clickhouse ? new ChAnalyticsStore(clickhouse) : new PgAnalyticsStore(pool),
     issues: new PgIssueStore(pool),
     artifacts: new FsArtifactStore(config.artifacts.dir),
     platformMetrics: new PgPlatformMetricsStore(pool),
@@ -212,4 +213,32 @@ export async function drain(ctx: Ctx): Promise<void> {
   while ((await ctx.worker.runOnce()) > 0) {
     /* keep draining */
   }
+}
+
+/**
+ * Raw rows of a telemetry table from whichever engine the context runs on (storage contract tests that inspect what
+ * was stored). ClickHouse output is normalized to PostgreSQL's shape: '' → null, JSON text columns parsed.
+ */
+export async function telemetryRows(ctx: Ctx, table: string, opts: { projectId?: string; orderBy?: string } = {}): Promise<Record<string, any>[]> {
+  if (!ctx.s.clickhouse) {
+    const { rows } = await ctx.s.pool.query(
+      `SELECT * FROM telemetry.${table}${opts.projectId ? ' WHERE project_id = $1' : ''}${opts.orderBy ? ` ORDER BY ${opts.orderBy}` : ''}`,
+      opts.projectId ? [opts.projectId] : [],
+    );
+    return rows;
+  }
+  const rs = await ctx.s.clickhouse.query({
+    query: `SELECT * FROM ${table} FINAL${opts.projectId ? ' WHERE project_id = {p:UUID}' : ''}${opts.orderBy ? ` ORDER BY ${opts.orderBy}` : ''}`,
+    query_params: opts.projectId ? { p: opts.projectId } : {},
+    format: 'JSONEachRow',
+  });
+  return (await rs.json<Record<string, unknown>>()).map((r) =>
+    Object.fromEntries(
+      Object.entries(r).map(([k, v]) => {
+        if (v === '') return [k, null];
+        if (typeof v === 'string' && (k === 'properties' || k === 'attributes') && v.startsWith('{')) return [k, JSON.parse(v)];
+        return [k, v];
+      }),
+    ),
+  );
 }
