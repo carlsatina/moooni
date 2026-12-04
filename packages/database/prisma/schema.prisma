@@ -37,20 +37,20 @@ enum ApiKeyType {
 }
 
 model User {
-  id           String       @id @default(uuid(7)) @db.Uuid
-  email        String       @unique
-  name         String
+  id            String            @id @default(uuid(7)) @db.Uuid
+  email         String            @unique
+  name          String
   /// Null for accounts that only sign in with SSO (ADR 0028).
-  passwordHash String?      @map("password_hash")
-  isSuperAdmin Boolean      @default(false) @map("is_super_admin")
-  disabledAt   DateTime?    @map("disabled_at") @db.Timestamptz(3)
-  lastLoginAt  DateTime?    @map("last_login_at") @db.Timestamptz(3)
-  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
-  memberships  Membership[]
-  sessions     Session[]
-  savedQueries SavedQuery[]
-  identities   UserIdentity[]
+  passwordHash  String?           @map("password_hash")
+  isSuperAdmin  Boolean           @default(false) @map("is_super_admin")
+  disabledAt    DateTime?         @map("disabled_at") @db.Timestamptz(3)
+  lastLoginAt   DateTime?         @map("last_login_at") @db.Timestamptz(3)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  memberships   Membership[]
+  sessions      Session[]
+  savedQueries  SavedQuery[]
+  identities    UserIdentity[]
   /// TOTP secret, AES-256-GCM encrypted (ADR 0029); set during setup, active once totpEnabledAt is set.
   totpSecret    String?           @map("totp_secret")
   totpEnabledAt DateTime?         @map("totp_enabled_at") @db.Timestamptz(3)
@@ -131,31 +131,32 @@ model Session {
 }
 
 model Organization {
-  id           String        @id @default(uuid(7)) @db.Uuid
-  name         String
-  slug         String        @unique
+  id                String        @id @default(uuid(7)) @db.Uuid
+  name              String
+  slug              String        @unique
   /// Accepted events per calendar month (UTC); null = unlimited (ADR 0026).
-  monthlyEventQuota BigInt?  @map("monthly_event_quota")
+  monthlyEventQuota BigInt?       @map("monthly_event_quota")
   /// Set by a platform administrator: ingestion is refused while suspended.
-  suspendedAt     DateTime?  @map("suspended_at") @db.Timestamptz(3)
-  suspendedReason String?    @map("suspended_reason")
+  suspendedAt       DateTime?     @map("suspended_at") @db.Timestamptz(3)
+  suspendedReason   String?       @map("suspended_reason")
   /// Retention overrides in days per data category (ADR 0027), e.g. {"logs": 7}; capped by the platform settings.
-  retentionDays   Json       @default("{}") @map("retention_days")
-  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
-  memberships  Membership[]
-  projects     Project[]
-  applications Application[]
-  apiKeys      ApiKey[]
+  retentionDays     Json          @default("{}") @map("retention_days")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  memberships       Membership[]
+  projects          Project[]
+  applications      Application[]
+  apiKeys           ApiKey[]
 
   notificationChannels NotificationChannel[]
+  billingReports       BillingReport[]
 
   @@map("organizations")
 }
 
 model Membership {
-  organizationId String       @map("organization_id") @db.Uuid
-  userId         String       @map("user_id") @db.Uuid
+  organizationId String          @map("organization_id") @db.Uuid
+  userId         String          @map("user_id") @db.Uuid
   role           OrgRole
   /// false: only the projects in `projects` (ADR 0030). Owners and admins always see every project.
   allProjects    Boolean         @default(true) @map("all_projects")
@@ -184,16 +185,16 @@ model ProjectMember {
 }
 
 model Project {
-  id             String        @id @default(uuid(7)) @db.Uuid
-  organizationId String        @map("organization_id") @db.Uuid
+  id             String              @id @default(uuid(7)) @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
   name           String
   slug           String
   description    String?
-  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   /// Retention overrides per data category (ADR 0027); win over the organization's.
-  retentionDays  Json          @default("{}") @map("retention_days")
-  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
-  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  retentionDays  Json                @default("{}") @map("retention_days")
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   applications   Application[]
   members        ProjectMember[]
   apiKeys        ApiKey[]
@@ -275,6 +276,27 @@ model AuditLog {
   @@map("audit_logs")
 }
 
+/// Billing hook deliveries (ADR 0032): one monthly usage report per organization and period.
+model BillingReport {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  /// YYYY-MM (UTC)
+  period         String
+  payload        Json
+  /// pending | sent | failed
+  status         String       @default("pending")
+  attempts       Int          @default(0)
+  nextAttemptAt  DateTime     @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  lastError      String?      @map("last_error")
+  sentAt         DateTime?    @map("sent_at") @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, period])
+  @@index([status, nextAttemptAt])
+  @@map("billing_reports")
+}
+
 /// White-label images (ADR 0031): `logo` or `favicon`, at most 512 KiB each.
 model BrandingAsset {
   kind        String   @id
@@ -318,17 +340,17 @@ model Goal {
 
 /// A named log search (filters + range) saved by a user; optionally shared with the organization.
 model SavedQuery {
-  id             String       @id @default(uuid(7)) @db.Uuid
-  organizationId String       @map("organization_id") @db.Uuid
-  projectId      String       @map("project_id") @db.Uuid
-  userId         String       @map("user_id") @db.Uuid
+  id             String   @id @default(uuid(7)) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
   name           String
-  kind           String       @default("logs")
+  kind           String   @default("logs")
   query          Json
-  shared         Boolean      @default(false)
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shared         Boolean  @default(false)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([projectId, kind])
   @@map("saved_queries")
@@ -498,23 +520,23 @@ model AlertRule {
 
 /// State of one alert: a rule applied to one target (dedupKey, e.g. "monitor:<id>", "host:<id>").
 model AlertState {
-  id             String    @id @default(uuid(7)) @db.Uuid
-  ruleId         String    @map("rule_id") @db.Uuid
-  dedupKey       String    @map("dedup_key")
+  id           String    @id @default(uuid(7)) @db.Uuid
+  ruleId       String    @map("rule_id") @db.Uuid
+  dedupKey     String    @map("dedup_key")
   /// ok | pending | firing
-  status         String    @default("ok")
+  status       String    @default("ok")
   /// Consecutive evaluations meeting the condition.
-  hits           Int       @default(0)
-  label          String
-  message        String?
-  value          Float?
-  pendingSince   DateTime? @map("pending_since") @db.Timestamptz(3)
-  firedAt        DateTime? @map("fired_at") @db.Timestamptz(3)
-  resolvedAt     DateTime? @map("resolved_at") @db.Timestamptz(3)
-  incidentId     String?   @map("incident_id") @db.Uuid
-  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
-  rule           AlertRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
-  incident       Incident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+  hits         Int       @default(0)
+  label        String
+  message      String?
+  value        Float?
+  pendingSince DateTime? @map("pending_since") @db.Timestamptz(3)
+  firedAt      DateTime? @map("fired_at") @db.Timestamptz(3)
+  resolvedAt   DateTime? @map("resolved_at") @db.Timestamptz(3)
+  incidentId   String?   @map("incident_id") @db.Uuid
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  rule         AlertRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  incident     Incident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
 
   @@unique([ruleId, dedupKey])
   @@index([incidentId])

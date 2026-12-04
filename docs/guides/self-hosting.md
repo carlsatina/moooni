@@ -124,6 +124,27 @@ authenticator apps (new setups), in e-mail and Discord notifications, and in the
 SVG or ICO up to 512 KiB. Other API replicas pick up a change within 10 seconds, the worker within a minute.
 "Powered by Moooni" in the sidebar can be turned off. See ADR 0031.
 
+## Usage reports and the billing hook
+
+Organization members see the monthly report (by project and event type, CSV download) under **Settings → Usage**;
+super administrators see every organization under **Admin → Usage by organization**. Months are UTC.
+
+To feed a billing system, set `BILLING_WEBHOOK_URL` and `BILLING_WEBHOOK_SECRET` (at least 16 characters). One hour
+after each month ends, the worker POSTs one `usage.monthly` JSON report per organization:
+
+```json
+{ "id": "…", "type": "usage.monthly", "version": 1, "createdAt": "2026-12-01T01:00:12.000Z",
+  "period": { "month": "2026-11", "from": "2026-11-01", "to": "2026-11-30" },
+  "organization": { "id": "…", "name": "Acme", "slug": "acme", "monthlyEventQuota": 1000000 },
+  "usage": { "events": 72, "byEventType": { "LOG": 70, "ERROR": 2 },
+             "projects": [{ "projectId": "…", "name": "Shop", "events": 70, "byEventType": { "LOG": 70 } }] } }
+```
+
+Verify `X-Moooni-Signature: t=<unix>,v1=<hex>`: compute HMAC-SHA256 of `<t>.<raw body>` with the secret, compare in
+constant time, and reject old timestamps. `X-Moooni-Delivery` (= `id`) is the same on every retry: store it to ignore
+duplicates. Answer 2xx to accept; anything else is retried (1 minute doubling to 6 hours, 20 attempts), after which the
+delivery shows as failed on the Admin page, where it can be sent again. See ADR 0032.
+
 ## Retention
 `RETENTION_LOGS_DAYS` (default 14), `RETENTION_ERRORS_DAYS` (30), `RETENTION_METRICS_DAYS` (raw infrastructure
 samples, 7) and `RETENTION_METRICS_ROLLUP_DAYS` (hourly metric rollups, 90). An hourly job drops whole daily partitions older than this, so retention never

@@ -38,4 +38,13 @@ export class PgUsageStore implements UsageStore {
     );
     return rows.map((r) => ({ organizationId, projectId: r.project_id, day: r.day, eventType: r.event_type, events: Number(r.events) }));
   }
+
+  async byOrganization(fromDay: string, toDay: string): Promise<{ organizationId: string; eventType: string; events: number }[]> {
+    const { rows } = await this.#pool.query<{ organization_id: string; event_type: string; events: string }>(
+      `SELECT organization_id, event_type, sum(events)::bigint AS events FROM telemetry.usage_daily
+       WHERE day >= $1::date AND day <= $2::date GROUP BY organization_id, event_type ORDER BY organization_id, event_type`,
+      [fromDay, toDay],
+    );
+    return rows.map((r) => ({ organizationId: r.organization_id, eventType: r.event_type, events: Number(r.events) }));
+  }
 }

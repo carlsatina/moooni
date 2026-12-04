@@ -59,3 +59,16 @@ describe('shared', () => {
     expect(loadConfig({ DATABASE_URL: 'x' }).roles.has('worker')).toBe(true);
   });
 });
+
+describe('billing hook config', () => {
+  const base = { DATABASE_URL: 'postgresql://x/y' };
+  it('is off by default and needs a URL and a strong secret together', () => {
+    expect(loadConfig(base).billing).toBeNull();
+    expect(() => loadConfig({ ...base, BILLING_WEBHOOK_URL: 'https://billing.test/hook' })).toThrow(/BILLING_WEBHOOK_SECRET/);
+    expect(() => loadConfig({ ...base, BILLING_WEBHOOK_URL: 'ftp://billing.test', BILLING_WEBHOOK_SECRET: 'x'.repeat(16) })).toThrow(/http/);
+    expect(loadConfig({ ...base, BILLING_WEBHOOK_URL: 'https://billing.test/hook', BILLING_WEBHOOK_SECRET: 'x'.repeat(16) }).billing).toEqual({
+      webhookUrl: 'https://billing.test/hook',
+      webhookSecret: 'x'.repeat(16),
+    });
+  });
+});

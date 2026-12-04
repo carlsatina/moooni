@@ -5,6 +5,7 @@ import { api, unwrap } from '@/lib/api';
 import { formatNumber } from '@/lib/format';
 import ErrorState from '@/components/app/ErrorState.vue';
 import EChart from '@/components/app/EChart.vue';
+import UsageReport from '@/components/app/UsageReport.vue';
 
 /** Accepted events this month against the organization's quota, and per day / event type (ADR 0026). */
 const props = defineProps<{ orgId: string }>();
@@ -59,6 +60,7 @@ const chart = computed(() => {
         <EChart :option="chart" class="h-56" />
       </div>
       <p v-else class="mt-4 text-sm text-muted-foreground">No events accepted in the last 30 days.</p>
+      <UsageReport :org-id="orgId" />
     </template>
     <p v-else class="mt-3 text-sm text-muted-foreground">Loading usage…</p>
   </section>

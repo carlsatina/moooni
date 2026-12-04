@@ -11,3 +11,4 @@ export * from './user-agent.ts';
 export * from './retention.ts';
 export * from './totp.ts';
 export * from './branding.ts';
+export * from './usage-report.ts';

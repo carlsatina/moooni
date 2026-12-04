@@ -9,6 +9,7 @@ import ErrorState from '@/components/app/ErrorState.vue';
 import EChart from '@/components/app/EChart.vue';
 import AdminOrganizations from '@/components/app/AdminOrganizations.vue';
 import AdminBranding from '@/components/app/AdminBranding.vue';
+import AdminUsage from '@/components/app/AdminUsage.vue';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useBranding } from '@/stores/branding';
 
@@ -127,5 +128,6 @@ const latency = computed(() => {
     </div>
   </template>
   <AdminOrganizations />
+  <AdminUsage />
   <AdminBranding />
 </template>

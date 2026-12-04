@@ -22,6 +22,9 @@ class MemoryUsage implements UsageStore {
   async daily() {
     return [];
   }
+  async byOrganization() {
+    return [];
+  }
 }
 const logger = createLogger('test', 'silent');
 const T = Date.UTC(2026, 11, 31, 23, 59, 0); // one minute before 2027

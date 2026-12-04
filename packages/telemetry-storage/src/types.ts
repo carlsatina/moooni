@@ -95,6 +95,8 @@ export interface UsageStore {
   /** Total events per organization over [fromDay, toDay] (inclusive). */
   totals(organizationIds: string[], fromDay: string, toDay: string): Promise<Map<string, number>>;
   daily(organizationId: string, fromDay: string, toDay: string): Promise<UsageRow[]>;
+  /** Events per organization and event type over [fromDay, toDay], for every organization (platform reports). */
+  byOrganization(fromDay: string, toDay: string): Promise<{ organizationId: string; eventType: string; events: number }[]>;
 }
 
 export interface PlatformMetricsStore {

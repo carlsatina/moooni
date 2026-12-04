@@ -49,6 +49,8 @@ export interface Config {
   };
   /** Outgoing e-mail for notification channels (smtp(s)://user:pass@host:port). */
   smtp: { url: string | undefined; from: string };
+  /** Optional billing hook (ADR 0032): monthly usage per organization is POSTed here, signed with the secret. */
+  billing: { webhookUrl: string; webhookSecret: string } | null;
   trustProxy: boolean;
   auth: {
     /** Password sign-in; when false only super administrators may use it (break-glass), everyone else uses SSO. */
@@ -75,6 +77,15 @@ export interface OidcConfig {
   requireVerifiedEmail: boolean;
   /** Allow an http:// issuer (development and tests only). */
   allowInsecureHttp: boolean;
+}
+
+function billingConfig(env: NodeJS.ProcessEnv): { webhookUrl: string; webhookSecret: string } | null {
+  const url = env.BILLING_WEBHOOK_URL;
+  if (!url) return null;
+  if (!/^https?:\/\/[^\s]+$/.test(url)) throw new Error('BILLING_WEBHOOK_URL must be an http(s) URL');
+  const secret = env.BILLING_WEBHOOK_SECRET ?? '';
+  if (secret.length < 16) throw new Error('BILLING_WEBHOOK_SECRET (at least 16 characters) is required when BILLING_WEBHOOK_URL is set');
+  return { webhookUrl: url, webhookSecret: secret };
 }
 
 function oidcConfig(env: NodeJS.ProcessEnv): OidcConfig | null {
@@ -179,6 +190,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxy: bool(env, 'TRUST_PROXY', false),
     traces: { maxNamesPerProject: int(env, 'TRACES_MAX_NAMES_PER_PROJECT', 1000) },
     smtp: { url: env.SMTP_URL || undefined, from: env.SMTP_FROM || 'Moooni <noreply@localhost>' },
+    billing: billingConfig(env),
     auth: { passwordLogin: bool(env, 'PASSWORD_LOGIN', true), oidc: oidcConfig(env) },
     analytics: { geoipDbPath: env.GEOIP_DB_PATH || undefined },
     artifacts: {

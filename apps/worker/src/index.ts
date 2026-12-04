@@ -11,12 +11,14 @@ import {
   PgTraceStore,
   PgPlatformMetricsStore,
   PgRetentionManager,
+  PgUsageStore,
   createArtifactStore,
   type Pool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse, applyClickHouseRetention, TenantRetentionPurge } from '@moooni/telemetry-storage';
 import { TenantRetentionJob } from './tenant-retention.ts';
 import type { PrismaClient } from '@moooni/database';
 import { TelemetryWorker } from './telemetry-worker.ts';
 import { Maintenance, type Exclusive } from './maintenance.ts';
+import { BillingJob } from './billing.ts';
 import { InfraProcessor } from './infra/processor.ts';
 import { TraceProcessor } from './traces/processor.ts';
 import { UptimeScheduler } from './uptime/scheduler.ts';
@@ -29,6 +31,7 @@ import { SourceMapSymbolicator, prismaSourceMapLookup } from './errors/sourcemap
 
 export { TelemetryWorker, SUPPORTED_EVENT_TYPES } from './telemetry-worker.ts';
 export { Maintenance } from './maintenance.ts';
+export { BillingJob, backoffMs } from './billing.ts';
 export { TenantRetentionJob } from './tenant-retention.ts';
 export { InfraProcessor } from './infra/processor.ts';
 export { TraceProcessor } from './traces/processor.ts';
@@ -110,10 +113,14 @@ export async function startWorker(
   });
   uptime.start();
   alerts.start();
+  // Optional billing hook (ADR 0032).
+  const billing = config.billing ? new BillingJob(prisma, new PgUsageStore(pool), logger, config.billing) : null;
+  billing?.start(pgExclusive(pool));
   logger.info({ concurrency: config.worker.concurrency, uptimeConcurrency: config.uptime.concurrency }, 'worker started');
   return {
     async stop() {
       maintenance.stop();
+      billing?.stop();
       alerts.stop();
       await uptime.stop();
       await worker.stop();
