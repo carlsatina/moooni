@@ -52,7 +52,29 @@ export const ContainerMetricDataSchema = Type.Object({
 });
 export type ContainerMetricData = Static<typeof ContainerMetricDataSchema>;
 
-export const MetricDataSchema = Type.Union([HostMetricDataSchema, ContainerMetricDataSchema]);
+/**
+ * Runtime metrics of one application process (Node SDK), ADR 0017. Sent with a SERVER_INGEST key; `host_id` is the
+ * machine and `service` the application. Not part of the server registry.
+ */
+export const ProcessMetricDataSchema = Type.Object({
+  kind: Type.Literal('process'),
+  runtime: Str(32),
+  runtime_version: Str(64),
+  pid: Type.Integer({ minimum: 0, maximum: 2 ** 31 }),
+  uptime_sec: N,
+  /** Share of one core used by the process over the interval (can exceed 100 with worker threads). */
+  cpu_pct: Pct,
+  rss: N,
+  heap_used: N,
+  heap_total: N,
+  external: Type.Optional(N),
+  event_loop: Type.Optional(Type.Object({ p50_ms: N, p99_ms: N, max_ms: N, utilization: Type.Number({ minimum: 0, maximum: 1 }) })),
+  gc: Type.Optional(Type.Object({ count: N, pause_ms: N })),
+  active_handles: Type.Optional(N),
+});
+export type ProcessMetricData = Static<typeof ProcessMetricDataSchema>;
+
+export const MetricDataSchema = Type.Union([HostMetricDataSchema, ContainerMetricDataSchema, ProcessMetricDataSchema]);
 export type MetricData = Static<typeof MetricDataSchema>;
 
 export const HeartbeatDataSchema = Type.Object({

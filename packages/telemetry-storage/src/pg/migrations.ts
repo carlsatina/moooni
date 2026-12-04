@@ -398,4 +398,40 @@ CREATE TABLE telemetry.transactions_1h (
 CREATE INDEX transactions_1h_project_name_idx ON telemetry.transactions_1h (project_id, name, hour);
 `,
   },
+  {
+    name: '0008_process_metrics',
+    sql: `
+-- Runtime metrics of application processes (Node SDK), ADR 0017. Raw samples only (one per process per 30 s):
+-- charts read buckets of these within RETENTION_METRICS_DAYS.
+CREATE TABLE telemetry.metrics_process (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  application_id  uuid,
+  environment     text        NOT NULL DEFAULT '',
+  service         text        NOT NULL DEFAULT '',
+  host_id         text        NOT NULL,
+  pid             integer     NOT NULL,
+  event_id        uuid        NOT NULL,
+  ts              timestamptz NOT NULL,
+  runtime         text        NOT NULL,
+  runtime_version text        NOT NULL,
+  release         text,
+  uptime_sec      bigint,
+  cpu_pct         real,
+  rss             bigint,
+  heap_used       bigint,
+  heap_total      bigint,
+  external        bigint,
+  el_p50          real,
+  el_p99          real,
+  el_max          real,
+  el_util         real,
+  gc_count        integer,
+  gc_pause_ms     real,
+  handles         integer
+) PARTITION BY RANGE (ts);
+CREATE UNIQUE INDEX metrics_process_dedup_idx ON telemetry.metrics_process (project_id, event_id, ts);
+CREATE INDEX metrics_process_service_ts_idx ON telemetry.metrics_process (project_id, service, ts DESC);
+`,
+  },
 ];

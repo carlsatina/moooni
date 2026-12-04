@@ -131,6 +131,12 @@ sample after start has no rates); arrays hold at most 64 entries.
 `health?`, `restarts`, `started_at?`, `compose_project?`, `compose_service?`, `cpu_pct` (100 = one core), `mem_used`,
 `mem_limit`, `mem_pct`, `net_rx_bps`, `net_tx_bps`, `blk_read_bps`, `blk_write_bps`.
 
+`METRIC` with `data.kind = "process"` (Node SDK, `SERVER_INGEST` key; [ADR 0017](../adr/0017-application-process-metrics.md)):
+`runtime`, `runtime_version`, `pid`, `uptime_sec`, `cpu_pct` (share of one core over the interval), `rss`,
+`heap_used`, `heap_total`, `external?` (bytes), `event_loop? { p50_ms, p99_ms, max_ms, utilization (0–1) }`,
+`gc? { count, pause_ms }` (since the previous sample), `active_handles?`. The envelope `service` names the
+application; these samples never register a server.
+
 `HEARTBEAT`: `agent_version`, `interval_sec`, `heartbeat_sec?`, `inventory { hostname, os, platform, platform_version,
 kernel, arch, cpu_model, cores, mem_total, boot_time (epoch s), virtualization? }`, `docker? { enabled, available }`,
 `buffer? { batches, bytes, dropped }`. The newest heartbeat per host updates the server's inventory; an older one

@@ -1,7 +1,7 @@
 import type pg from 'pg';
-import type { ContainerMetricData, HostMetricData, NormalizedEvent } from '@moooni/telemetry-schema';
+import type { ContainerMetricData, HostMetricData, NormalizedEvent, ProcessMetricData } from '@moooni/telemetry-schema';
 import type { TenantScope } from '../types.ts';
-import type { ContainerLatest, ContainerPoint, HostLatest, HostPoint, MetricStore, Series } from '../metric-types.ts';
+import type { ContainerLatest, ContainerPoint, HostLatest, HostPoint, MetricStore, ProcessInstance, ProcessPoint, ProcessQuery, Series } from '../metric-types.ts';
 
 const HOUR = 3_600_000;
 const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
@@ -38,8 +38,9 @@ export class PgMetricStore implements MetricStore {
   async insert(events: NormalizedEvent[]): Promise<number> {
     const host: unknown[][] = Array.from({ length: 27 }, () => []);
     const ctr: unknown[][] = Array.from({ length: 16 }, () => []);
+    const proc: unknown[][] = Array.from({ length: 25 }, () => []);
     for (const e of events) {
-      const d = e.data as unknown as HostMetricData | ContainerMetricData;
+      const d = e.data as unknown as HostMetricData | ContainerMetricData | ProcessMetricData;
       const ts = new Date(e.ts).toISOString();
       if (d.kind === 'host') {
         const row = [
@@ -56,6 +57,15 @@ export class PgMetricStore implements MetricStore {
           JSON.stringify({ disks: d.disks, disk_io: d.disk_io, net: d.net, temps: d.temps ?? [] }),
         ];
         row.forEach((v, i) => host[i]!.push(v));
+      } else if (d.kind === 'process') {
+        const row = [
+          e.organizationId, e.projectId, e.applicationId, e.environment ?? '', e.service ?? '', e.hostId, d.pid, e.eventId, ts,
+          d.runtime, d.runtime_version, e.release, Math.round(d.uptime_sec), d.cpu_pct, Math.round(d.rss), Math.round(d.heap_used),
+          Math.round(d.heap_total), d.external === undefined ? null : Math.round(d.external),
+          d.event_loop?.p50_ms ?? null, d.event_loop?.p99_ms ?? null, d.event_loop?.max_ms ?? null, d.event_loop?.utilization ?? null,
+          d.gc ? Math.round(d.gc.count) : null, d.gc?.pause_ms ?? null, d.active_handles === undefined ? null : Math.round(d.active_handles),
+        ];
+        row.forEach((v, i) => proc[i]!.push(v));
       } else if (d.kind === 'containers') {
         for (const c of d.containers) {
           const row = [
@@ -93,7 +103,111 @@ export class PgMetricStore implements MetricStore {
       );
       rows.forEach((r) => stored.add(r.event_id));
     }
+    if (proc[0]!.length) {
+      const { rows } = await this.#pool.query<{ event_id: string }>(
+        `INSERT INTO telemetry.metrics_process (organization_id, project_id, application_id, environment, service, host_id, pid, event_id, ts,
+           runtime, runtime_version, release, uptime_sec, cpu_pct, rss, heap_used, heap_total, external, el_p50, el_p99, el_max, el_util,
+           gc_count, gc_pause_ms, handles)
+         SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::int[], $8::uuid[], $9::timestamptz[],
+           $10::text[], $11::text[], $12::text[], $13::bigint[], $14::real[], $15::bigint[], $16::bigint[], $17::bigint[], $18::bigint[],
+           $19::real[], $20::real[], $21::real[], $22::real[], $23::int[], $24::real[], $25::int[])
+         ON CONFLICT DO NOTHING RETURNING event_id`,
+        proc,
+      );
+      for (const r of rows) stored.add(r.event_id);
+    }
     return stored.size;
+  }
+
+  // ---------- application processes (ADR 0017) ----------
+  #processWhere(q: ProcessQuery, params: unknown[]): string {
+    params.push(q.organizationId, q.projectId, q.from, q.to);
+    let w = `organization_id = $1 AND project_id = $2 AND ts >= $3 AND ts < $4`;
+    if (q.service !== undefined) {
+      params.push(q.service);
+      w += ` AND service = $${params.length}`;
+    }
+    if (q.environment) {
+      params.push(q.environment);
+      w += ` AND environment = $${params.length}`;
+    }
+    return w;
+  }
+
+  async processInstances(q: ProcessQuery, limit = 200): Promise<ProcessInstance[]> {
+    const params: unknown[] = [];
+    const { rows } = await this.#pool.query(
+      `SELECT DISTINCT ON (service, environment, host_id, pid) *, min(ts) OVER (PARTITION BY service, environment, host_id, pid) first_ts
+       FROM telemetry.metrics_process WHERE ${this.#processWhere(q, params)}
+       ORDER BY service, environment, host_id, pid, ts DESC`,
+      params,
+    );
+    return rows
+      .map((r) => ({
+        service: r.service as string,
+        environment: r.environment as string,
+        hostId: r.host_id as string,
+        pid: r.pid as number,
+        runtime: r.runtime as string,
+        runtimeVersion: r.runtime_version as string,
+        release: (r.release as string | null) ?? null,
+        firstSeen: (r.first_ts as Date).toISOString(),
+        lastSeen: (r.ts as Date).toISOString(),
+        uptimeSec: num(r.uptime_sec),
+        cpuPct: num(r.cpu_pct),
+        rss: num(r.rss),
+        heapUsed: num(r.heap_used),
+        heapTotal: num(r.heap_total),
+        eventLoopP99Ms: num(r.el_p99),
+        eventLoopUtilization: num(r.el_util),
+      }))
+      .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))
+      .slice(0, limit);
+  }
+
+  async processServices(q: ProcessQuery): Promise<{ service: string; instances: number; lastSeen: string }[]> {
+    const params: unknown[] = [];
+    const { rows } = await this.#pool.query(
+      `SELECT service, count(DISTINCT (host_id, pid))::int n, max(ts) last FROM telemetry.metrics_process
+       WHERE ${this.#processWhere({ ...q, service: undefined }, params)} GROUP BY service ORDER BY service`,
+      params,
+    );
+    return rows.map((r) => ({ service: r.service as string, instances: r.n as number, lastSeen: (r.last as Date).toISOString() }));
+  }
+
+  async processSeries(q: ProcessQuery, maxPoints = 300): Promise<{ stepSeconds: number; points: ProcessPoint[] }> {
+    const step = Math.max(60, pickStep(q.from, q.to, maxPoints));
+    const params: unknown[] = [];
+    // gc_pause_ms is the pause time since the previous sample; per minute = sum / (processes x minutes in the bucket).
+    const { rows } = await this.#pool.query(
+      `SELECT to_timestamp(floor(extract(epoch FROM ts) / ${step}) * ${step}) b, count(DISTINCT (host_id, pid))::int n,
+              avg(cpu_pct) cpu, max(cpu_pct) cpu_max, avg(rss) rss, max(rss) rss_max, avg(heap_used) heap, avg(heap_total) heap_total,
+              avg(el_p99) el_p99, max(el_max) el_max, avg(el_util) el_util, sum(gc_pause_ms) gc
+       FROM telemetry.metrics_process WHERE ${this.#processWhere(q, params)} GROUP BY 1 ORDER BY 1`,
+      params,
+    );
+    const by = new Map(rows.map((r) => [(r.b as Date).getTime(), r]));
+    const points: ProcessPoint[] = [];
+    const ms = step * 1000;
+    for (let t = Math.floor(q.from.getTime() / ms) * ms; t < q.to.getTime(); t += ms) {
+      const r = by.get(t);
+      const n = (r?.n as number | undefined) ?? 0;
+      points.push({
+        ts: new Date(t).toISOString(),
+        instances: n,
+        cpu: r ? num(r.cpu) : null,
+        cpuMax: r ? num(r.cpu_max) : null,
+        rss: r ? num(r.rss) : null,
+        rssMax: r ? num(r.rss_max) : null,
+        heapUsed: r ? num(r.heap) : null,
+        heapTotal: r ? num(r.heap_total) : null,
+        eventLoopP99: r ? num(r.el_p99) : null,
+        eventLoopMax: r ? num(r.el_max) : null,
+        eventLoopUtilization: r ? num(r.el_util) : null,
+        gcPauseMsPerMin: r && r.gc !== null && n ? Number(r.gc) / n / (step / 60) : null,
+      });
+    }
+    return { stepSeconds: step, points };
   }
 
   async latestHosts(scope: TenantScope, hostIds?: string[]): Promise<Map<string, HostLatest>> {

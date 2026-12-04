@@ -25,7 +25,9 @@ export class InfraProcessor {
 
   async metrics(events: NormalizedEvent[]): Promise<number> {
     const stored = await this.#store.insert(events);
-    await this.#touchServers(events);
+    // Application process samples (Node SDK) describe a program, not a machine: they never register a server.
+    const machine = events.filter((e) => (e.data as { kind?: string }).kind !== 'process');
+    if (machine.length) await this.#touchServers(machine);
     const containers = events.filter((e) => (e.data as { kind?: string }).kind === 'containers');
     if (containers.length) await this.#upsertContainers(containers);
     return stored;

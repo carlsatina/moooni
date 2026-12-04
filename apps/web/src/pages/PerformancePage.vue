@@ -13,6 +13,7 @@ import ErrorState from '@/components/app/ErrorState.vue';
 import StatCard from '@/components/app/StatCard.vue';
 import PerfChart from '@/components/app/PerfChart.vue';
 import PerfFilters from '@/components/app/PerfFilters.vue';
+import RuntimePanel from '@/components/app/RuntimePanel.vue';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
@@ -92,6 +93,7 @@ const showVital = (k: VitalKey, v: number | null) => (v === null ? '—' : k ===
       <TabsList>
         <TabsTrigger value="transactions">Transactions</TabsTrigger>
         <TabsTrigger value="vitals">Web Vitals</TabsTrigger>
+        <TabsTrigger value="runtime">Node.js runtime</TabsTrigger>
       </TabsList>
 
       <TabsContent value="transactions" class="mt-4">
@@ -163,6 +165,9 @@ const showVital = (k: VitalKey, v: number | null) => (v === null ? '—' : k ===
             </tbody>
           </table>
         </div>
+      </TabsContent>
+      <TabsContent value="runtime" class="mt-4">
+        <RuntimePanel v-if="projectId" :project-id="projectId" :range="range" :environment="environment" />
       </TabsContent>
     </Tabs>
   </template>

@@ -82,4 +82,5 @@ queue.publish({ ...msg, traceparent: Monitor.traceparent() });                 /
 | `minLogSeverity` | `INFO` | |
 | `flushInterval` / `maxBatchSize` / `maxQueueSize` | `2000` ms / `100` / `5000` | batching (gzip, retry with backoff + jitter, `Retry-After`) |
 | `tracesSampleRate` / `tracePropagation` | `0` / `true` | performance monitoring; `traceparent` on outgoing calls |
+| `processMetrics` / `processMetricsInterval` | `true` / `30000` ms | CPU, memory, event-loop delay and utilization, GC pauses of this process (Performance → Node.js runtime) |
 | `ignoreErrors`, `beforeSend`, `debug` | | |

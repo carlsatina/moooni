@@ -5,6 +5,7 @@ import { Transport } from './transport.ts';
 import { toExceptions } from './stack.ts';
 import { addCrumb, currentScope, storage, type Breadcrumb, type IncomingTrace, type Scope } from './context.ts';
 import { Transaction, instrumentOutgoing, newTraceId } from './tracing.ts';
+import { ProcessMetrics } from './process-metrics.ts';
 
 const SEVERITY_RANK: Record<Severity, number> = { TRACE: 1, DEBUG: 2, INFO: 3, WARN: 4, ERROR: 5, FATAL: 6 };
 const SENSITIVE = /pass(word|wd)?|secret|token|api[-_]?key|auth|cookie|session[-_]?id|card|cvv|ssn/i;
@@ -46,6 +47,11 @@ export class NodeClient {
     });
     if (cfg.captureUnhandled !== false) this.#installProcessHandlers();
     if (cfg.tracePropagation !== false) this.#cleanup.push(instrumentOutgoing(cfg.endpoint.replace(/\/$/, '')));
+    if (cfg.processMetrics !== false) {
+      const pm = new ProcessMetrics((data) => this.#emit('METRIC', data), cfg.processMetricsInterval ?? 30_000);
+      pm.start();
+      this.#cleanup.push(() => pm.stop());
+    }
     const beforeExit = () => void this.transport.flush();
     process.on('beforeExit', beforeExit);
     this.#cleanup.push(() => process.off('beforeExit', beforeExit));

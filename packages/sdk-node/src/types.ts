@@ -34,6 +34,10 @@ export interface NodeMonitorConfig {
    * When a caller already decided (traceparent sampled flag), that decision is followed while tracing is on.
    */
   tracesSampleRate?: number;
+  /** Send runtime metrics of this process (CPU, memory, event loop, GC) every `processMetricsInterval`. Default true. */
+  processMetrics?: boolean;
+  /** Milliseconds between process metric samples. Default 30 000. */
+  processMetricsInterval?: number;
   /** Add W3C traceparent to outgoing fetch / http(s) requests made during a request. Default true. */
   tracePropagation?: boolean;
   debug?: boolean;
@@ -42,7 +46,7 @@ export interface NodeMonitorConfig {
 export interface OutgoingEvent {
   schema_version: 1;
   event_id: string;
-  event_type: 'LOG' | 'ERROR' | 'TRANSACTION';
+  event_type: 'LOG' | 'ERROR' | 'TRANSACTION' | 'METRIC';
   timestamp: string;
   severity?: Severity;
   application_id?: string;

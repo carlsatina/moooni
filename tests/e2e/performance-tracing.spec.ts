@@ -48,7 +48,7 @@ test('browser → shop → inventory renders as one trace', async ({ page, baseU
   const bk = await key({ name: 'web', type: 'BROWSER_INGEST', projectId: project.id, applicationId: site.id, allowedOrigins: [SHOP] });
   const sk = await key({ name: 'backend', type: 'SERVER_INGEST', projectId: project.id });
 
-  const common = { endpoint: baseURL!, apiKey: sk.token as string, captureUnhandled: false, flushInterval: 100, tracesSampleRate: 1, environment: 'production' };
+  const common = { endpoint: baseURL!, apiKey: sk.token as string, captureUnhandled: false, flushInterval: 100, tracesSampleRate: 1, environment: 'production', hostId: 'app-host', processMetricsInterval: 1000 };
   const shopClient = new NodeClient({ ...common, service: 'shop-api' });
   const invClient = new NodeClient({ ...common, service: 'inventory' });
   const html = `<!doctype html><html><head><title>Shop</title><script>${SDK}</script></head><body><h1>Checkout</h1><p id="out"></p>
@@ -115,6 +115,17 @@ test('browser → shop → inventory renders as one trace', async ({ page, baseU
   if (process.env.E2E_SHOTS) {
     await page.waitForTimeout(1500); // chart animation
     await page.screenshot({ path: 'test-results/performance-page.png', fullPage: true });
+  }
+  // Process metrics from the same two Node services.
+  await page.getByRole('tab', { name: 'Node.js runtime' }).click();
+  await expect(page.getByRole('cell', { name: /app-host pid/ })).toBeVisible();
+  await page.getByLabel('Service').click();
+  await expect(page.getByRole('option', { name: /inventory/ })).toBeVisible();
+  await expect(page.getByRole('option', { name: /shop-api/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  if (process.env.E2E_SHOTS) {
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: 'test-results/runtime-tab.png', fullPage: true });
   }
   await page.getByRole('tab', { name: 'Transactions' }).click();
   await page.getByRole('link', { name: 'GET /api/checkout' }).click();

@@ -142,6 +142,97 @@ export async function performanceRoutes(app: App, s: Services): Promise<void> {
     },
   );
 
+  // ---------- application runtime (Node SDK process metrics, ADR 0017) ----------
+  const RuntimeFilters = Type.Object({ from: Type.Optional(DateTime), to: Type.Optional(DateTime), environment: Type.Optional(Type.String({ maxLength: 256 })) });
+  const runtimeQuery = async (req: Parameters<typeof projectAccess>[0], projectId: string, q: Static<typeof RuntimeFilters>, service?: string) => {
+    const scope = await scopeOf(req, projectId);
+    const to = q.to ? new Date(q.to) : new Date();
+    const from = q.from ? new Date(q.from) : new Date(to.getTime() - DAY);
+    if (from >= to) throw new AppError('VALIDATION_FAILED', '`from` must be before `to`');
+    if (to.getTime() - from.getTime() > 31 * DAY) throw new AppError('VALIDATION_FAILED', 'Time range is limited to 31 days');
+    return { ...scope, from, to, ...(q.environment ? { environment: q.environment } : {}), ...(service !== undefined ? { service } : {}) };
+  };
+
+  app.get(
+    '/projects/:projectId/runtime',
+    {
+      schema: {
+        tags: ['performance'],
+        params: IdParams('projectId'),
+        querystring: RuntimeFilters,
+        response: {
+          200: Type.Object({
+            data: Type.Object({
+              services: Type.Array(Type.Object({ service: Type.String(), instances: Type.Integer(), lastSeen: DateTime })),
+              instances: Type.Array(
+                Type.Object({
+                  service: Type.String(),
+                  environment: Type.String(),
+                  hostId: Type.String(),
+                  pid: Type.Integer(),
+                  runtime: Type.String(),
+                  runtimeVersion: Type.String(),
+                  release: Nullable(Type.String()),
+                  firstSeen: DateTime,
+                  lastSeen: DateTime,
+                  uptimeSec: Nullable(Type.Number()),
+                  cpuPct: Nullable(Type.Number()),
+                  rss: Nullable(Type.Number()),
+                  heapUsed: Nullable(Type.Number()),
+                  heapTotal: Nullable(Type.Number()),
+                  eventLoopP99Ms: Nullable(Type.Number()),
+                  eventLoopUtilization: Nullable(Type.Number()),
+                }),
+              ),
+            }),
+          }),
+          ...errorResponses,
+        },
+      },
+    },
+    async (req) => {
+      const q = await runtimeQuery(req, req.params.projectId, req.query);
+      const [services, instances] = await Promise.all([s.infraMetrics.processServices(q), s.infraMetrics.processInstances(q)]);
+      return { data: { services, instances } };
+    },
+  );
+
+  app.get(
+    '/projects/:projectId/runtime/series',
+    {
+      schema: {
+        tags: ['performance'],
+        params: IdParams('projectId'),
+        querystring: Type.Object({ ...RuntimeFilters.properties, service: Type.String({ maxLength: 256 }) }),
+        response: {
+          200: Type.Object({
+            data: Type.Object({
+              stepSeconds: Type.Integer(),
+              points: Type.Array(
+                Type.Object({
+                  ts: DateTime,
+                  instances: Type.Integer(),
+                  cpu: Nullable(Type.Number()),
+                  cpuMax: Nullable(Type.Number()),
+                  rss: Nullable(Type.Number()),
+                  rssMax: Nullable(Type.Number()),
+                  heapUsed: Nullable(Type.Number()),
+                  heapTotal: Nullable(Type.Number()),
+                  eventLoopP99: Nullable(Type.Number()),
+                  eventLoopMax: Nullable(Type.Number()),
+                  eventLoopUtilization: Nullable(Type.Number()),
+                  gcPauseMsPerMin: Nullable(Type.Number()),
+                }),
+              ),
+            }),
+          }),
+          ...errorResponses,
+        },
+      },
+    },
+    async (req) => ({ data: await s.infraMetrics.processSeries(await runtimeQuery(req, req.params.projectId, req.query, req.query.service)) }),
+  );
+
   app.get(
     '/organizations/:orgId/traces/:traceId',
     {
