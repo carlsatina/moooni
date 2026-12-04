@@ -1,4 +1,5 @@
 import { SecretBox, type Config, type Logger } from '@moooni/shared';
+import { coalesce } from './coalesce.ts';
 import { createQueue } from '@moooni/queue';
 import {
   MetricsBuffer,
@@ -95,11 +96,14 @@ export async function startWorker(
     ...config.worker,
   });
   worker.start();
+  // One evaluation per project at a time; changes arriving meanwhile share a single follow-up (a mass outage would
+  // otherwise evaluate the project once per monitor).
+  const evaluateUptime = coalesce((projectId: string) => alerts.evaluateAll({ kinds: ['uptime_down'], projectId }));
   const uptime = new UptimeScheduler(prisma, uptimeStore, guard, logger, {
     concurrency: config.uptime.concurrency,
     perOrgConcurrency: config.uptime.perOrgConcurrency,
     // A confirmed status change is evaluated at once instead of waiting for the next evaluation round.
-    onStatusChange: (c) => alerts.evaluateAll({ kinds: ['uptime_down'], projectId: c.monitor.projectId }).then(() => undefined),
+    onStatusChange: (c) => evaluateUptime(c.monitor.projectId),
   });
   uptime.start();
   alerts.start();

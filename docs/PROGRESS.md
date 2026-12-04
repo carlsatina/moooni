@@ -252,3 +252,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 7: ClickHouse system-log retention (deploy/clickhouse/moooni.xml), short query-log entries for lookups; benchmark runs 7–8 on 6 vCPU (not passing) |
 | 2026-12-04 | Phase 7 hardening: default-deny auth, security headers + CSP, log redaction, OpenAPI-driven security sweep; dependency upgrades pending |
 | 2026-12-04 | Phase 7 hardening: nodemailer 10.6.3, effect override; pnpm audit clean |
+| 2026-12-04 | Fix: a mass outage evaluated uptime alerts once per monitor (500 monitors → 85 s, beyond the 30 s dispatch target); evaluations now coalesce per project (`apps/worker/src/coalesce.ts`) → 1.9 s; test limit tightened to 30 s |

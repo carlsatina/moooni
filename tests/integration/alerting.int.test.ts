@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { coalesce } from '../../apps/worker/src/coalesce.ts';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -55,7 +56,10 @@ beforeAll(async () => {
   sched = new UptimeScheduler(ctx.s.prisma, ctx.s.uptime, new SsrfGuard({ allowCidrs: allow }), logger, {
     concurrency: 100,
     perOrgConcurrency: 100,
-    onStatusChange: (c) => runner.evaluateAll({ kinds: ['uptime_down'], projectId: c.monitor.projectId }).then(() => undefined),
+    onStatusChange: (() => {
+      const evaluate = coalesce((projectId: string) => runner.evaluateAll({ kinds: ['uptime_down'], projectId }));
+      return (c: { monitor: { projectId: string } }) => evaluate(c.monitor.projectId);
+    })(),
   });
 });
 afterAll(async () => {
@@ -152,7 +156,8 @@ describe('alerting', () => {
     expect(hooks.length).toBeLessThanOrEqual(2);
     expect(hooks[0]!.event).toBe('opened');
     expect(Math.max(...hooks.map((h) => h.totalAlerts))).toBe(500);
-  }, 120_000);
+    // Dispatch must stay within 30 s (Phase 5 acceptance); per-change evaluation without coalescing took ~85 s here.
+  }, 30_000);
 
   it('suppresses notifications during maintenance and sends them when it ends', async () => {
     await setup();
