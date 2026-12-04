@@ -13,7 +13,9 @@ import StatCard from '@/components/app/StatCard.vue';
 import UsageBar from '@/components/app/UsageBar.vue';
 import CopyButton from '@/components/app/CopyButton.vue';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useBranding } from '@/stores/branding';
 
+const brand = useBranding();
 const auth = useAuth();
 const route = useRoute();
 const router = useRouter();
@@ -55,7 +57,7 @@ const install = computed(
 </script>
 
 <template>
-  <PageHeader title="Infrastructure" description="Servers and containers reporting through the Moooni agent." />
+  <PageHeader title="Infrastructure" :description="`Servers and containers reporting through the ${brand.branding.productName} agent.`" />
 
   <EmptyState v-if="projects.data.value && projects.data.value.data.length === 0" :icon="Server" title="No projects" description="Create a project, then install the agent with an Agent key." />
   <template v-else>

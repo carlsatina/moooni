@@ -8,8 +8,11 @@ import StatCard from '@/components/app/StatCard.vue';
 import ErrorState from '@/components/app/ErrorState.vue';
 import EChart from '@/components/app/EChart.vue';
 import AdminOrganizations from '@/components/app/AdminOrganizations.vue';
+import AdminBranding from '@/components/app/AdminBranding.vue';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useBranding } from '@/stores/branding';
 
+const brand = useBranding();
 const minutes = ref('60');
 const q = useQuery({
   queryKey: ['admin-system', minutes],
@@ -76,7 +79,7 @@ const latency = computed(() => {
 </script>
 
 <template>
-  <PageHeader title="System health" description="Self-monitoring of the Moooni platform (refreshes every 15 seconds).">
+  <PageHeader title="System health" :description="`Self-monitoring of the ${brand.branding.productName} platform (refreshes every 15 seconds).`">
     <template #actions>
       <Select v-model="minutes">
         <SelectTrigger class="w-36" aria-label="Window"><SelectValue /></SelectTrigger>
@@ -124,4 +127,5 @@ const latency = computed(() => {
     </div>
   </template>
   <AdminOrganizations />
+  <AdminBranding />
 </template>

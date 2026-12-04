@@ -35,3 +35,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0028 | OpenID Connect single sign-on | Accepted |
 | 0029 | TOTP two-factor sign-in | Accepted |
 | 0030 | Project-scoped access for members | Accepted |
+| 0031 | White-label branding | Accepted |

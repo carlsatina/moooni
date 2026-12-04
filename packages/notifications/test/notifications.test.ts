@@ -104,3 +104,14 @@ describe('sending', () => {
     await expect(new NotificationSender({ guard: new SsrfGuard() }).send({ type: 'email', to: ['a@b.co'] }, msg)).rejects.toThrow('SMTP is not configured');
   });
 });
+
+describe('white-label product name', () => {
+  const m = { kind: 'test' as const, title: 'Hi', severity: 'info' as const, project: 'Shop', alerts: [], totalAlerts: 0 };
+  it('signs e-mails and names the Discord sender', () => {
+    const mail = render({ type: 'email', to: ['a@b.test'] }, { ...m, brand: 'Acme <Watch>' }) as { text: string; html: string };
+    expect(mail.text).toContain('Sent by Acme <Watch>');
+    expect(mail.html).toContain('Sent by Acme &lt;Watch&gt;');
+    expect((render({ type: 'discord', webhookUrl: 'https://d.test' }, { ...m, brand: 'Acme' }) as { body: { username: string } }).body.username).toBe('Acme');
+    expect((render({ type: 'discord', webhookUrl: 'https://d.test' }, m) as { body: { username: string } }).body.username).toBe('Moooni');
+  });
+});

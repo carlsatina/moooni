@@ -8,7 +8,9 @@ import { useTheme } from '@/composables/useTheme';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useBranding } from '@/stores/branding';
 
+const brand = useBranding();
 const auth = useAuth();
 const theme = useTheme();
 const router = useRouter();
@@ -69,8 +71,8 @@ async function logout() {
       :class="mobileOpen ? 'translate-x-0' : '-translate-x-full'"
     >
       <div class="flex h-14 items-center gap-2 px-4">
-        <img src="/favicon.svg" class="size-7" alt="" />
-        <span class="font-semibold tracking-tight">Moooni</span>
+        <img :src="brand.logo" class="h-7 max-w-32 object-contain" alt="" />
+        <span class="truncate font-semibold tracking-tight">{{ brand.branding.productName }}</span>
         <Button variant="ghost" size="icon" class="ml-auto lg:hidden" aria-label="Close menu" @click="mobileOpen = false"><X class="size-4" /></Button>
       </div>
       <div class="px-3 pb-3">
@@ -102,8 +104,12 @@ async function logout() {
           </div>
         </template>
       </nav>
-      <div class="flex items-center gap-1 border-t p-3 text-xs text-muted-foreground">
-        <Activity class="size-3.5" /> Moooni v0.1
+      <div v-if="brand.branding.showPoweredBy || brand.branding.supportUrl || brand.branding.supportEmail" class="flex items-center gap-1 border-t p-3 text-xs text-muted-foreground">
+        <template v-if="brand.branding.supportUrl || brand.branding.supportEmail">
+          <a :href="brand.branding.supportUrl ?? `mailto:${brand.branding.supportEmail}`" target="_blank" rel="noopener" class="hover:text-foreground">Help</a>
+          <span v-if="brand.branding.showPoweredBy" aria-hidden="true">·</span>
+        </template>
+        <template v-if="brand.branding.showPoweredBy"><Activity class="size-3.5" /> Powered by Moooni v0.1</template>
       </div>
     </aside>
     <div v-if="mobileOpen" class="fixed inset-0 z-30 bg-black/40 lg:hidden" @click="mobileOpen = false" />

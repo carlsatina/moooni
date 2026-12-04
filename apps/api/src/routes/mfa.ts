@@ -9,12 +9,13 @@ import { createSession } from '../services/sessions.ts';
 import { CHALLENGE_ATTEMPTS, replaceRecoveryCodes, verifySecondFactor } from '../services/mfa.ts';
 import { buildMe, setSessionCookie } from './auth.ts';
 import { notFound } from '../util.ts';
+import type { BrandingService } from '../services/branding.ts';
 
 const Code = Type.String({ minLength: 6, maxLength: 32, description: '6-digit authenticator code or a recovery code' });
 const RecoveryCodes = Type.Object({ recoveryCodes: Type.Array(Type.String(), { description: 'Shown once; each works once.' }) });
 
 /** TOTP two-factor sign-in (ADR 0029). */
-export async function mfaRoutes(app: App, s: Services): Promise<void> {
+export async function mfaRoutes(app: App, s: Services, brand: BrandingService): Promise<void> {
   const box = s.config.encryptionKey ? new SecretBox(s.config.encryptionKey) : null;
   const needBox = () => {
     if (!box) throw new AppError('BAD_REQUEST', 'Two-factor sign-in needs MOOONI_ENCRYPTION_KEY to be configured');
@@ -57,7 +58,7 @@ export async function mfaRoutes(app: App, s: Services): Promise<void> {
         throw new AppError('BAD_REQUEST', 'Current password is incorrect');
       const secret = newTotpSecret();
       await s.prisma.user.update({ where: { id: user.id }, data: { totpSecret: b.encrypt(secret), totpLastStep: null } });
-      return { secret, otpauthUri: otpauthUri('Moooni', user.email, secret) };
+      return { secret, otpauthUri: otpauthUri((await brand.get()).branding.productName, user.email, secret) };
     },
   );
 

@@ -1,3 +1,4 @@
+import { parseBranding } from '@moooni/shared';
 import type { Logger } from '@moooni/shared';
 import type { AlertRule, AlertState, Incident, Prisma, PrismaClient } from '@moooni/database';
 import type { NotificationMessage } from '@moooni/notifications';
@@ -20,6 +21,8 @@ export interface AlertEngineOptions {
   updateIntervalMs?: number;
   publicUrl: string;
   now?: () => Date;
+  /** Product name for notifications (white-label, ADR 0031); read from the branding setting when omitted. */
+  brand?: () => Promise<string>;
 }
 
 const SEVERITY_RANK: Record<string, number> = { info: 0, warning: 1, critical: 2 };
@@ -44,7 +47,7 @@ export function keyTarget(key: string): { monitorId?: string; hostId?: string } 
 export class AlertEngine {
   readonly #prisma: PrismaClient;
   readonly #logger: Logger;
-  readonly #o: Required<AlertEngineOptions>;
+  readonly #o: Required<Omit<AlertEngineOptions, 'brand'>> & Pick<AlertEngineOptions, 'brand'>;
   constructor(prisma: PrismaClient, logger: Logger, opts: AlertEngineOptions) {
     this.#prisma = prisma;
     this.#logger = logger;
@@ -174,7 +177,19 @@ export class AlertEngine {
     };
   }
 
+  #brandCache: { at: number; name: string } | null = null;
+  /** The installation's product name, cached for a minute. */
+  async #brand(): Promise<string> {
+    if (this.#o.brand) return this.#o.brand();
+    if (!this.#brandCache || Date.now() - this.#brandCache.at > 60_000) {
+      const row = await this.#prisma.systemSetting.findUnique({ where: { key: 'branding' } });
+      this.#brandCache = { at: Date.now(), name: parseBranding(row?.value).productName };
+    }
+    return this.#brandCache.name;
+  }
+
   async #enqueue(incident: Incident, channelIds: string[], message: NotificationMessage, inApp: boolean): Promise<number> {
+    message.brand ??= await this.#brand();
     const channels = await this.#prisma.notificationChannel.findMany({ where: { id: { in: channelIds }, organizationId: incident.organizationId, enabled: true }, select: { id: true } });
     if (channels.length)
       await this.#prisma.notificationDelivery.createMany({

@@ -9,7 +9,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import ErrorState from './ErrorState.vue';
+import { useBranding } from '@/stores/branding';
 
+const brand = useBranding();
 const props = defineProps<{ projectId: string; monitor?: Monitor | null }>();
 const open = defineModel<boolean>('open', { required: true });
 const qc = useQueryClient();
@@ -100,7 +102,7 @@ const test = useMutation({
     <DialogContent class="max-h-[90vh] overflow-y-auto sm:max-w-lg">
       <DialogHeader>
         <DialogTitle>{{ monitor ? 'Edit monitor' : 'New monitor' }}</DialogTitle>
-        <DialogDescription>Checks run from this Moooni server. Private and internal addresses are refused unless allowed with UPTIME_ALLOW_CIDRS.</DialogDescription>
+        <DialogDescription>Checks run from this {{ brand.branding.productName }} server. Private and internal addresses are refused unless allowed with UPTIME_ALLOW_CIDRS.</DialogDescription>
       </DialogHeader>
       <form id="monitor-form" class="grid gap-3" @submit.prevent="save.mutate()">
         <div class="grid grid-cols-[1fr_8rem] gap-3">

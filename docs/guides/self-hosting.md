@@ -116,6 +116,14 @@ Users with a password can turn on an authenticator app in Settings → Two-facto
 super administrator resets it with `DELETE /api/v1/admin/users/<userId>/mfa`. SSO sign-ins rely on the identity
 provider's own second factor.
 
+## Branding (white-label)
+
+Super administrators set the product name, primary color, logo, favicon, support link or e-mail and a login page
+message under **Admin → Branding**. The brand appears on the login page from the first paint, in the app, in
+authenticator apps (new setups), in e-mail and Discord notifications, and in the browser tab. Images: PNG, JPEG, WebP,
+SVG or ICO up to 512 KiB. Other API replicas pick up a change within 10 seconds, the worker within a minute.
+"Powered by Moooni" in the sidebar can be turned off. See ADR 0031.
+
 ## Retention
 `RETENTION_LOGS_DAYS` (default 14), `RETENTION_ERRORS_DAYS` (30), `RETENTION_METRICS_DAYS` (raw infrastructure
 samples, 7) and `RETENTION_METRICS_ROLLUP_DAYS` (hourly metric rollups, 90). An hourly job drops whole daily partitions older than this, so retention never

@@ -3,11 +3,13 @@ import { createPinia } from 'pinia';
 import { VueQueryPlugin } from '@tanstack/vue-query';
 import App from './App.vue';
 import { router } from './router';
+import { useBranding } from './stores/branding';
 import { queryClient, ApiError } from './lib/api';
 import './style.css';
 
 const app = createApp(App);
-app.use(createPinia());
+const pinia = createPinia();
+app.use(pinia);
 app.use(router);
 app.use(VueQueryPlugin, { queryClient });
 
@@ -18,4 +20,5 @@ queryClient.getQueryCache().subscribe((e) => {
   }
 });
 
-app.mount('#app');
+// Branding first (title, colors, logo), but never block the app on it.
+void useBranding(pinia).load().finally(() => app.mount('#app'));

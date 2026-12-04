@@ -4,6 +4,7 @@ import type { paths } from '@moooni/api-client';
 
 let csrf: string | null = null;
 export const setCsrfToken = (t: string | null) => (csrf = t);
+export const csrfToken = () => csrf;
 
 export const api = createClient({ csrfToken: () => csrf });
 export { unwrap, ApiError };

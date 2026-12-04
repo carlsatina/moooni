@@ -275,6 +275,17 @@ model AuditLog {
   @@map("audit_logs")
 }
 
+/// White-label images (ADR 0031): `logo` or `favicon`, at most 512 KiB each.
+model BrandingAsset {
+  kind        String   @id
+  contentType String   @map("content_type")
+  data        Bytes
+  sha256      String
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("branding_assets")
+}
+
 model SystemSetting {
   key       String   @id
   value     Json

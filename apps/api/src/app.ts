@@ -1,7 +1,7 @@
 import AjvCompiler from '@fastify/ajv-compiler';
 
 type AjvPlugins = NonNullable<Parameters<ReturnType<typeof AjvCompiler>>[1]>['plugins'];
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import Fastify, { type FastifyBaseLogger, type FastifyError } from 'fastify';
 import cookie from '@fastify/cookie';
@@ -15,6 +15,8 @@ import { registerAuth } from './plugins/auth.ts';
 import { authRoutes } from './routes/auth.ts';
 import { ssoRoutes } from './routes/sso.ts';
 import { mfaRoutes } from './routes/mfa.ts';
+import { brandingRoutes } from './routes/branding.ts';
+import { BrandingService, brandIndexHtml } from './services/branding.ts';
 import { organizationRoutes } from './routes/organizations.ts';
 import { projectRoutes } from './routes/projects.ts';
 import { apiKeyRoutes } from './routes/api-keys.ts';
@@ -37,6 +39,8 @@ export interface BuildOptions {
   mountExtra?: (app: App) => Promise<void>;
   /** Expose /api/docs (Swagger UI). */
   docs?: boolean;
+  /** How long branding is cached per process (default 10 s; tests use 0). */
+  brandingCacheMs?: number;
 }
 
 const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -60,6 +64,7 @@ export const CSP = [
 ].join('; ');
 
 export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<App> {
+  const brand = new BrandingService(s.prisma, opts.brandingCacheMs);
   const app = Fastify({
     loggerInstance: s.logger as FastifyBaseLogger,
     trustProxy: s.config.trustProxy,
@@ -159,7 +164,8 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       registerAuth(a, s);
       await authRoutes(a, s);
       await ssoRoutes(a, s);
-      await mfaRoutes(a, s);
+      await mfaRoutes(a, s, brand);
+      await brandingRoutes(a, s, brand);
       await organizationRoutes(a, s);
       await projectRoutes(a, s);
       await apiKeyRoutes(a, s);
@@ -171,7 +177,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       await sourceMapRoutes(a, s);
       await infrastructureRoutes(a, s);
       await uptimeRoutes(a, s);
-      await alertRoutes(a, s);
+      await alertRoutes(a, s, brand);
       await performanceRoutes(a, s);
       await adminRoutes(a, s);
       await usageRoutes(a, s);
@@ -184,10 +190,12 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
 
   const webDir = s.config.webDistDir ? resolve(s.config.webDistDir) : null;
   if (webDir && existsSync(resolve(webDir, 'index.html'))) {
-    await app.register(fastifyStatic, { root: webDir, wildcard: false, maxAge: '1h', immutable: false });
-    app.setNotFoundHandler((req, reply) => {
+    // index.html is never served as a static file: it gets the branding injected (ADR 0031).
+    await app.register(fastifyStatic, { root: webDir, wildcard: false, maxAge: '1h', immutable: false, index: false, allowedPath: (p) => p !== '/index.html' });
+    const indexHtml = readFileSync(resolve(webDir, 'index.html'), 'utf8');
+    app.setNotFoundHandler(async (req, reply) => {
       if (req.method === 'GET' && !req.url.startsWith('/api/'))
-        return reply.header('cache-control', 'no-cache').sendFile('index.html');
+        return reply.header('cache-control', 'no-cache').type('text/html; charset=utf-8').send(brandIndexHtml(indexHtml, await brand.get()));
       return reply
         .code(404)
         .send({ error: { code: 'NOT_FOUND', message: 'Route not found', requestId: req.id } });

@@ -23,6 +23,8 @@ export interface NotificationMessage {
   totalAlerts: number;
   openedAt?: string;
   resolvedAt?: string;
+  /** Product name of the installation (white-label, ADR 0031); defaults to Moooni. */
+  brand?: string;
 }
 
 export class ChannelConfigError extends Error {}
@@ -110,7 +112,7 @@ export function render(c: ChannelConfig, m: NotificationMessage): { url: string;
       return {
         url: c.webhookUrl,
         body: {
-          username: 'Moooni',
+          username: (m.brand ?? 'Moooni').slice(0, 80),
           embeds: [{ title: heading(m).slice(0, 256), description: lines(m).join('\n').slice(0, 4000) || undefined, color: color(m), url: m.incidentUrl, fields: [{ name: 'Project', value: m.project, inline: true }] }],
           allowed_mentions: { parse: [] },
         },
@@ -152,8 +154,9 @@ export function render(c: ChannelConfig, m: NotificationMessage): { url: string;
       return { url: c.url, body: payload, headers: c.headers };
     }
     case 'email': {
-      const text = plainText(m);
-      const html = `<div style="font-family:system-ui,sans-serif"><h2 style="color:#${color(m).toString(16).padStart(6, '0')};margin:0 0 8px">${escapeHtml(heading(m))}</h2><p style="color:#666;margin:0 0 12px">Project: ${escapeHtml(m.project)}</p><ul>${lines(m).map((l) => `<li>${escapeHtml(l.replace(/^• /, ''))}</li>`).join('')}</ul>${m.incidentUrl ? `<p><a href="${escapeHtml(m.incidentUrl)}">Open incident</a></p>` : ''}</div>`;
+      const sentBy = `Sent by ${m.brand ?? 'Moooni'}`;
+      const text = `${plainText(m)}\n\n— ${sentBy}`;
+      const html = `<div style="font-family:system-ui,sans-serif"><h2 style="color:#${color(m).toString(16).padStart(6, '0')};margin:0 0 8px">${escapeHtml(heading(m))}</h2><p style="color:#666;margin:0 0 12px">Project: ${escapeHtml(m.project)}</p><ul>${lines(m).map((l) => `<li>${escapeHtml(l.replace(/^• /, ''))}</li>`).join('')}</ul>${m.incidentUrl ? `<p><a href="${escapeHtml(m.incidentUrl)}">Open incident</a></p>` : ''}<p style="color:#999;font-size:12px">${escapeHtml(sentBy)}</p></div>`;
       return { subject: heading(m).slice(0, 200), text, html };
     }
   }
@@ -195,7 +198,7 @@ export class NotificationSender {
     if ('subject' in r) {
       const t = this.#transport();
       try {
-        await t.sendMail({ from: this.#o.smtpFrom ?? 'Moooni <noreply@localhost>', to: (c as { to: string[] }).to, subject: r.subject, text: r.text, html: r.html });
+        await t.sendMail({ from: this.#o.smtpFrom ?? `${(m.brand ?? 'Moooni').replace(/[<>"\r\n]/g, '')} <noreply@localhost>`, to: (c as { to: string[] }).to, subject: r.subject, text: r.text, html: r.html });
       } catch (err) {
         // No SMTP reply (network) or a 4xx reply is transient; 5xx is permanent.
         const code = (err as { responseCode?: number }).responseCode;

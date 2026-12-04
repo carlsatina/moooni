@@ -6,6 +6,7 @@ import { SsrfGuard } from '@moooni/uptime';
 import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
 import { orgAccess, orgScope, projectAccess, requireUser } from '../plugins/auth.ts';
+import type { BrandingService } from '../services/branding.ts';
 import { audit } from '../services/audit.ts';
 import { correlate } from '../services/correlation.ts';
 
@@ -92,7 +93,7 @@ const presentAlert = (a: { id: string; ruleId: string; dedupKey: string; status:
 });
 
 /** Alert rules, notification channels, incidents, silences and in-app notifications (ADR 0015). */
-export async function alertRoutes(app: App, s: Services): Promise<void> {
+export async function alertRoutes(app: App, s: Services, brand: BrandingService): Promise<void> {
   const box = s.config.encryptionKey ? new SecretBox(s.config.encryptionKey) : null;
   const sender = new NotificationSender({ guard: new SsrfGuard({ allowCidrs: s.config.uptime.allowCidrs }), smtpUrl: s.config.smtp.url, smtpFrom: s.config.smtp.from });
 
@@ -318,7 +319,7 @@ export async function alertRoutes(app: App, s: Services): Promise<void> {
       const config = JSON.parse(requireBox().decrypt(c.configEnc)) as ChannelConfig;
       const org = await s.prisma.organization.findUnique({ where: { id: c.organizationId }, select: { name: true } });
       try {
-        await sender.send(config, { kind: 'test', title: `Test notification for "${c.name}"`, severity: 'info', project: org?.name ?? '', alerts: [{ label: 'This channel works', message: null }], totalAlerts: 1 });
+        await sender.send(config, { kind: 'test', title: `Test notification for "${c.name}"`, severity: 'info', project: org?.name ?? '', alerts: [{ label: 'This channel works', message: null }], totalAlerts: 1, brand: (await brand.get()).branding.productName });
         return { data: { ok: true, error: null } };
       } catch (err) {
         return { data: { ok: false, error: err instanceof DeliveryError ? err.message : 'sending failed' } };

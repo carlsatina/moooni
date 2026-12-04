@@ -13,7 +13,9 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useBranding } from '@/stores/branding';
 
+const brand = useBranding();
 const props = defineProps<{ issueId: string }>();
 const auth = useAuth();
 const qc = useQueryClient();
@@ -192,7 +194,7 @@ const statusLabel: Record<string, string> = { first_seen: 'First seen', regresse
           <h2 class="mb-3 font-medium">Activity</h2>
           <ol class="space-y-3">
             <li v-for="a in activity.data.value?.data ?? []" :key="a.id">
-              <div class="text-xs text-muted-foreground">{{ statusLabel[a.kind] ?? a.kind }} · {{ a.user?.name ?? 'Moooni' }} · {{ timeAgo(a.ts) }}</div>
+              <div class="text-xs text-muted-foreground">{{ statusLabel[a.kind] ?? a.kind }} · {{ a.user?.name ?? brand.branding.productName }} · {{ timeAgo(a.ts) }}</div>
               <p v-if="a.kind === 'comment'" class="mt-0.5 whitespace-pre-wrap break-words">{{ a.data.text }}</p>
               <p v-else-if="a.kind === 'status'" class="mt-0.5">{{ a.data.from }} → {{ a.data.to }}</p>
               <p v-else-if="a.kind === 'regressed' && a.data.release" class="mt-0.5">in {{ a.data.release }}</p>
