@@ -32,7 +32,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 **Database**
 - [x] `packages/database`: Prisma schema (orgs, users, memberships, sessions, projects, applications, environments, API keys, audit log, settings) — 2026-12-03: environments are a free-form string on events (no table) — revisit if per-env settings are needed
 - [x] Migrations run automatically on startup/deploy — 2026-12-03: `MIGRATE_ON_START=true` or `pnpm db:migrate` (Prisma + SQL migrations with advisory lock)
-- [ ] Dev seed script (separate from production) — `pnpm db:seed` is declared but no script exists yet
+- [x] Dev seed script (separate from production) — 2026-12-04: `pnpm db:seed` (`scripts/seed-dev.ts`) fills a running **local** instance through the public API and ingestion (no direct storage writes): admin (created if needed), project, website, keys, 2 000 logs, 160 errors (4 issues), ~370 page views/events from 120 visitors, ~1 400 transactions incl. browser→api→inventory traces and Web Vitals, 2 servers with 24 h of metrics and containers. Refuses non-local URLs unless `SEED_FORCE=1`. Verified against a scratch instance
 
 **Auth & access control**
 - [x] Bootstrap first SUPER_ADMIN — 2026-12-03: `/setup` page / `POST /auth/setup` (once, advisory-locked) or `BOOTSTRAP_ADMIN_*` env
@@ -221,3 +221,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 5 backend: uptime checks + SSRF guard + scheduler + SLA (ADR 0014); alert engine, incidents, notification channels with outbox delivery and storm protection (ADR 0015); `SMTP_URL`/`SMTP_FROM` settings; 198 tests pass |
 | 2026-12-04 | Phase 5 UI: Uptime, monitor detail, Alerts (rules/channels/silences), Incidents, notification bell; e2e uptime→incident flow. Fix: monitor checks query dropped `failures`/`limit` (TypeBox Intersect + ajv removeAdditional) |
 | 2026-12-04 | Phase 6: TRANSACTION protocol + `/ingest/traces`, transactions/spans storage with name cap and hourly histogram rollup (ADR 0016), performance + trace API, tracing in Node SDK (express/fastify, fetch/http, pg, jobs) and browser SDK (page loads, navigations, Web Vitals, request spans), Performance / transaction / trace waterfall pages, browser→node→node e2e |
+| 2026-12-04 | Dev seed script `pnpm db:seed` (demo data via the public API and ingestion) |
