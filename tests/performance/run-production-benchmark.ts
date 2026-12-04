@@ -135,6 +135,13 @@ const statRow = (n: string) => {
   return `| ${n} | ${avg.toFixed(0)} % | ${Math.max(0, ...xs.map((x) => x.cpu)).toFixed(0)} % | ${(Math.max(0, ...xs.map((x) => x.mem)) / 2 ** 20).toFixed(0)} MB |`;
 };
 const maxQueue = Math.max(0, ...samples.map((s) => s.queue));
+const t0 = samples[0]?.t ?? Date.now();
+const per5 = new Map<number, number>();
+for (const s of samples) {
+  const k = Math.floor((s.t - t0) / 300_000) * 5;
+  per5.set(k, Math.max(per5.get(k) ?? 0, s.queue));
+}
+const backlog = [...per5].map(([k, v]) => `| ${k}–${k + 5} | ${v} |`).join('\n');
 const failed = (1 - (m.checks?.value ?? 1)) * 100;
 const pass = d['p(95)'] < 100 && distinct === accepted && (m.requests_throttled?.count ?? 0) === 0 && failed === 0 && dead === 0;
 let dockerInfo = '';
@@ -173,6 +180,11 @@ const report = `# Production-profile ingestion benchmark — ${new Date().toISOS
 | Max queue backlog (events) | ${maxQueue} |
 | Drain time after load | ${(drainMs / 1000).toFixed(1)} s |
 | ClickHouse \`logs\` size on disk | ${chSize} |
+
+### Queue backlog over time (max per 5 min)
+| Minute | Backlog (events) |
+|---|---|
+${backlog}
 
 ### Containers (docker stats every 5 s; 100 % = one core)
 | Container | CPU avg | CPU max | Memory max |

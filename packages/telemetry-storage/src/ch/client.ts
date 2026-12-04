@@ -16,7 +16,9 @@ export function createClickHouse(url: string): ClickHouseClient {
     clickhouse_settings: {
       date_time_input_format: 'best_effort',
       output_format_json_quote_64bit_integers: 0,
-      // Inserts return once the data is written to a part (no async insert buffering, so an ack means stored).
+      // Inserts return once the data is written to a part (no async insert buffering, so an ack means stored). Async
+      // inserts were measured and rejected (ADR 0022): each batch's deduplication token gets its own buffer, so nothing
+      // is combined and every insert waits for its own flush. Workers batch instead (WORKER_LINGER_MS).
       async_insert: 0,
     },
   });

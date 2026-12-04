@@ -16,10 +16,18 @@ export interface TelemetryWorkerDeps {
   metrics: MetricsBuffer;
   logger: Logger;
   batchJobs: number;
+  /**
+   * When a lease returns fewer than `batchJobs` jobs, keep leasing for up to this long before writing (fewer, larger
+   * inserts; ADR 0022). 0 = write what the first lease returned.
+   */
+  lingerMs?: number;
   pollIntervalMs: number;
   maxAttempts: number;
   concurrency: number;
 }
+
+/** Most jobs per lease call (see runOnce). */
+const LEASE_CHUNK = 25;
 
 /** Event types that have a storage sink in the current phase. Ingestion only accepts these. */
 export const SUPPORTED_EVENT_TYPES: ReadonlySet<EventType> = new Set<EventType>(['LOG', 'ERROR', 'PAGE_VIEW', 'CUSTOM_EVENT', 'METRIC', 'HEARTBEAT', 'TRANSACTION']);
@@ -31,6 +39,7 @@ export const SUPPORTED_EVENT_TYPES: ReadonlySet<EventType> = new Set<EventType>(
 export class TelemetryWorker {
   readonly #d: TelemetryWorkerDeps;
   #running = false;
+  #stopping = false;
   #loops: Promise<void>[] = [];
   #wake: (() => void) | null = null;
 
@@ -46,6 +55,7 @@ export class TelemetryWorker {
 
   async stop(): Promise<void> {
     this.#running = false;
+    this.#stopping = true;
     this.#wake?.();
     await Promise.all(this.#loops);
     this.#loops = [];
@@ -80,8 +90,24 @@ export class TelemetryWorker {
 
   /** Lease and process one round of jobs. Returns number of jobs handled. Exposed for tests. */
   async runOnce(): Promise<number> {
-    const jobs = await this.#d.queue.lease(this.#d.batchJobs);
+    // Lease in chunks: one Redis lease call moves the jobs' payloads in a single script run, which blocks Redis for
+    // every client (100 jobs ≈ 4 MB ≈ 30 ms).
+    const lease = (n: number) => this.#d.queue.lease(Math.min(n, LEASE_CHUNK));
+    const jobs = await lease(this.#d.batchJobs);
     if (jobs.length === 0) return 0;
+    while (jobs.length < this.#d.batchJobs && jobs.length % LEASE_CHUNK === 0) {
+      const more = await lease(this.#d.batchJobs - jobs.length);
+      jobs.push(...more);
+      if (more.length === 0) break;
+    }
+    const linger = this.#d.lingerMs ?? 0;
+    if (linger > 0 && jobs.length < this.#d.batchJobs) {
+      const deadline = Date.now() + linger;
+      while (!this.#stopping && jobs.length < this.#d.batchJobs && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, Math.min(50, deadline - Date.now())));
+        jobs.push(...(await lease(this.#d.batchJobs - jobs.length)));
+      }
+    }
     try {
       await this.#write(jobs.flatMap((j) => j.events));
       await this.#d.queue.ack(jobs.map((j) => j.id));

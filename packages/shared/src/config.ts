@@ -27,6 +27,7 @@ export interface Config {
   storage: { driver: 'pg' | 'clickhouse'; clickhouseUrl: string | undefined };
   worker: {
     batchJobs: number;
+    lingerMs: number;
     pollIntervalMs: number;
     maxAttempts: number;
     concurrency: number;
@@ -104,6 +105,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     storage: storageConfig(env),
     worker: {
       batchJobs: int(env, 'WORKER_BATCH_JOBS', 20),
+      lingerMs: int(env, 'WORKER_LINGER_MS', 0),
       pollIntervalMs: int(env, 'WORKER_POLL_INTERVAL_MS', 250),
       maxAttempts: int(env, 'WORKER_MAX_ATTEMPTS', 8),
       concurrency: int(env, 'WORKER_CONCURRENCY', 2),

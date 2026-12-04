@@ -34,6 +34,10 @@ x-moooni-env: &moooni-env
   UPTIME_ALLOW_CIDRS: ${UPTIME_ALLOW_CIDRS:-}
   ARTIFACTS_DIR: /data/artifacts
   MIGRATE_ON_START: 'false'
+  # Fewer, larger ClickHouse inserts (ADR 0022): up to 100 jobs (10 000 events at 100 per request) per write, collected
+  # for up to 500 ms when the queue is short.
+  WORKER_BATCH_JOBS: ${WORKER_BATCH_JOBS:-100}
+  WORKER_LINGER_MS: ${WORKER_LINGER_MS:-500}
 
 x-moooni: &moooni
   image: ${MOOONI_IMAGE:-moooni:latest}
@@ -107,10 +111,14 @@ services:
   redis:
     image: redis:7.4-alpine
     restart: unless-stopped
-    # Queue durability (ADR 0018): AOF fsync every second; never evict queued jobs.
+    # Queue durability (ADR 0018): AOF fsync every second; never evict queued jobs. No RDB snapshots (the AOF is the
+    # persistence) and AOF rewrites only past 1 GB: queue data is written and deleted within seconds, so with the
+    # defaults the file "doubles" every few seconds and every rewrite forks Redis (measured: 365 rewrites + 97 snapshots
+    # in 30 min at 10 000 events/s, each a latency spike).
     command: >-
-      redis-server --appendonly yes --appendfsync everysec --maxmemory ${REDIS_MAXMEMORY:-2gb}
-      --maxmemory-policy noeviction --requirepass ${REDIS_PASSWORD}
+      redis-server --appendonly yes --appendfsync everysec --save ""
+      --auto-aof-rewrite-percentage 100 --auto-aof-rewrite-min-size 1gb
+      --maxmemory ${REDIS_MAXMEMORY:-2gb} --maxmemory-policy noeviction --requirepass ${REDIS_PASSWORD}
     volumes: [redis-data:/data]
     healthcheck:
       test: ['CMD-SHELL', 'redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG']

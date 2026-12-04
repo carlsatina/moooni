@@ -6,7 +6,7 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
 **Current phase:** Phase 7 in progress (Redis queue done). Phase 6 complete (transactions, percentiles, Web Vitals, tracing in both SDKs, performance UI and trace waterfall). Phase 5 complete (uptime, alerting, incidents, notifications, UI). Phase 4 complete (agent benchmark PASS, container logs; real-systemd verification open). Phases 1 and 2 complete; Phase 3 complete except the 50 M-row log benchmark (needs ~30 GB disk).
-**Next up:** Phase 7 — 10k ev/s benchmark (production stack), shared rate limits in Redis, OTLP, hardening. Test env: `TEST_STORAGE_DRIVER=clickhouse TEST_CLICKHOUSE_URL=http://moooni:moooni@127.0.0.1:8124/moooni_test`, `TEST_QUEUE_DRIVER=redis TEST_REDIS_URL=redis://127.0.0.1:6390` (docker containers `moooni-test-ch`, `moooni-test-redis`). Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; verify the systemd unit on a real systemd host.
+**Next up:** Phase 7 — 10k ev/s benchmark on more CPU (see item) (production stack), shared rate limits in Redis, OTLP, hardening. Test env: `TEST_STORAGE_DRIVER=clickhouse TEST_CLICKHOUSE_URL=http://moooni:moooni@127.0.0.1:8124/moooni_test`, `TEST_QUEUE_DRIVER=redis TEST_REDIS_URL=redis://127.0.0.1:6390` (docker containers `moooni-test-ch`, `moooni-test-redis`). Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; verify the systemd unit on a real systemd host.
 
 ---
 
@@ -142,7 +142,14 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [~] Materialized-view rollups, TTL retention — 2026-12-04: TTL retention on every ClickHouse table (verified); `log_volume` is fed by a materialized view; the other rollups are recomputed by the worker into ReplacingMergeTree tables (ADR 0019) rather than MVs, because they need late-data recomputation and percentiles over whole periods.
 - [x] Incident correlation timeline — 2026-12-04 (ADR 0020): `GET /organizations/:orgId/incidents/:id/correlation`; rule-based items from incident history, uptime outages, new issues, error-log bursts, latency/failure rises and host saturation against a same-length baseline, alert targets marked; "Correlated signals" panel on the incident page (labeled correlated, not causal; look-back selector). Acceptance test with a seeded incident shows every signal and leaves quiet ones out, on PG and ClickHouse; org scoping tested. UI is type-checked, not covered by e2e.
 - [ ] Optional OTLP/HTTP ingestion
-- [ ] 10 000 ev/s benchmark report
+- [~] 10 000 ev/s benchmark report — 2026-12-04: runner `tests/performance/run-production-benchmark.ts` (production compose, HTTPS via Traefik, worker SIGKILL mid-run). **Not passing yet** on the dev machine (Apple M1, Docker Desktop VM with 4 vCPU / 8 GB shared by all 9 containers, k6 on the same host). Six 30-min runs, reports in `tests/performance/reports/production-2026-12-04-10000eps-30m-*.md`; each found and fixed a bottleneck:
+  1. sync-inserts: many small ClickHouse inserts → merge storm, CPU starvation (P95 4.4 s);
+  2. async-inserts: rejected, one flush per insert (ADR 0022);
+  3. worker linger (ADR 0022) exposed a bug: the duplicate-check lookup put all ids in an HTTP parameter ("Field value too long" > ~3 000 ids), so large writes fell back to per-job writes — fixed (single lookup, ids as validated literals in the body; contract test with 12 000 events on both engines);
+  4. chunked parallel lookups contended for the table parts lock (inserts 75 s > 60 s visibility timeout) — fixed (one lookup per write);
+  5. single-lookup: throughput sustained (17.5 M accepted, 0 lost), P95 3.3 s from Redis forking 462× (RDB snapshots + AOF rewrites) and 4 MB lease calls;
+  6. redis-tuned (no RDB, AOF rewrite ≥ 1 GB, leases of ≤ 25 jobs): 17.5 M accepted, **0 lost**, p50 9.7 ms, **P95 1.8 s**; worker capacity ≈ arrival rate, so after the worker kill the backlog never drained (hit the 1 M cap, 792 × 429).
+  Every run: zero loss, zero dead letters, distinct stored = accepted. Remaining: the P95 < 100 ms target needs CPU headroom (more vCPUs or a dedicated Linux host) — to re-run on documented hardware.
 - [ ] Security hardening pass
 
 ## Phase 8 — Commercial readiness
@@ -207,6 +214,8 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 
 - Correlation: no deployment/release signal yet (no release store); scoped to the project, not to a service; container metrics not used.
 
+- Queue leases have a fixed 60 s visibility timeout; a write that takes longer is handed to another worker while still running (duplicates are removed by event id, but the work is repeated). Workers should extend leases during long writes.
+
 ## Change log
 | Date | Change |
 |---|---|
@@ -237,3 +246,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 7: production compose (Traefik, split roles, ClickHouse, Redis), worker health endpoint, single-replica periodic jobs, image + metric-insert fixes |
 | 2026-12-04 | Phase 7: incident correlation timeline (ADR 0020) |
 | 2026-12-04 | Phase 7: ingestion quotas shared across replicas in Redis (ADR 0021); production benchmark runner; disk-full / AOF repair notes |
+| 2026-12-04 | Phase 7: production benchmark runs 1–6; worker linger + chunked leases, single id lookup (fixes large-batch failure), Redis persistence tuning (ADR 0022) |
