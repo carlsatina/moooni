@@ -275,3 +275,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 8: full production documentation (configuration, operations, backup/restore with drill, upgrading, checklist, API, agent, SDKs) checked by docs tests; ClickHouse backup disk; SMTP_FROM fix |
 | 2026-12-04 | Project website (`site/`, VitePress, ADR 0034) and web app integration guide, verified in a browser against the local copy; key-location fixes in guides |
 | 2026-12-05 | Security review: 9 findings fixed (ADR 0035): monitor secrets encrypted and write-only, redirect header leak, SSO open redirect, rate limits, DNS internal names, installer downgrade/HTTP, cross-project spans, deleted-project writes, storage query |
+| 2026-12-05 | Root MIT LICENSE added (same text as the SDK packages); repository made public and first pushed to GitHub |
