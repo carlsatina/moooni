@@ -12,8 +12,8 @@ import {
   type Lane,
   type NormalizedEvent,
 } from '@moooni/telemetry-schema';
-import { TokenBuckets, type Logger } from '@moooni/shared';
-import type { TelemetryQueue } from '@moooni/queue';
+import type { Logger } from '@moooni/shared';
+import { LocalRateLimiter, type RateLimiter, type TelemetryQueue } from '@moooni/queue';
 import type { MetricsBuffer } from '@moooni/telemetry-storage';
 import type { PrismaClient, ApiKeyType } from '@moooni/database';
 import { KeyResolver, type ResolvedKey } from './key-resolver.ts';
@@ -34,6 +34,8 @@ export interface IngestionDeps {
   supportedTypes: ReadonlySet<EventType>;
   salt: DailySalt;
   geo: GeoLookup;
+  /** Per-key quotas; process-local when omitted. */
+  rateLimiter?: RateLimiter;
 }
 
 /** Which event types each credential type may send. */
@@ -84,7 +86,7 @@ function extractToken(req: FastifyRequest): { token: string; viaQuery: boolean }
  */
 export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps): Promise<void> {
   const keys = new KeyResolver(deps.prisma, deps.keyCacheTtlMs);
-  const buckets = new TokenBuckets();
+  const limiter = deps.rateLimiter ?? new LocalRateLimiter();
   const { metrics } = deps;
 
   await app.register(cors, {
@@ -196,7 +198,7 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
         `Invalid batch: ${first ? `${first.instancePath || '/'} ${first.message}` : ''}`,
       );
     }
-    const wait = buckets.take(key.id, body.events.length, key.rateLimitPerSec);
+    const wait = await limiter.take(key.id, body.events.length, key.rateLimitPerSec);
     if (wait > 0) {
       metrics.inc('ingest.events.rate_limited', body.events.length);
       return sendError(reply, 429, 'RATE_LIMITED', 'Ingestion quota exceeded for this key', wait);

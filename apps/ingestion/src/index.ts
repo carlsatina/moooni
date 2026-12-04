@@ -1,7 +1,7 @@
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import type { Config, Logger } from '@moooni/shared';
 import type { PrismaClient } from '@moooni/database';
-import { createQueue } from '@moooni/queue';
+import { createQueue, createRateLimiter } from '@moooni/queue';
 import { MetricsBuffer, PgPlatformMetricsStore, type Pool } from '@moooni/telemetry-storage';
 import type { EventType } from '@moooni/telemetry-schema';
 import { ingestionPlugin } from './plugin.ts';
@@ -43,6 +43,7 @@ export async function createIngestion(
         supportedTypes,
         salt,
         geo,
+        rateLimiter: createRateLimiter(queue, logger),
       });
     },
     async stop() {

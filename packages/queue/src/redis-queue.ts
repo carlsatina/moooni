@@ -1,6 +1,8 @@
 import { Redis } from 'ioredis';
 import type { Lane, NormalizedEvent } from '@moooni/telemetry-schema';
 import type { EnqueueResult, JobKind, QueueJob, QueueStats, TelemetryQueue } from './types.ts';
+import { RedisRateLimiter, type RateLimiter } from './rate-limiter.ts';
+import type { Logger } from '@moooni/shared';
 
 export interface RedisQueueOptions {
   /** Maximum events pending before NORMAL/LOW lanes are refused; HIGH lane gets 20 % headroom. */
@@ -106,6 +108,11 @@ export class RedisQueue implements TelemetryQueue {
     this.#r.defineCommand('mqLease', { numberOfKeys: 4, lua: LEASE });
     this.#r.defineCommand('mqAck', { numberOfKeys: 5, lua: ACK });
     this.#r.defineCommand('mqFail', { numberOfKeys: 4, lua: FAIL });
+  }
+
+  /** Ingestion quotas shared by every replica, on this queue's connection. */
+  rateLimiter(logger?: Logger): RateLimiter {
+    return new RedisRateLimiter(this.#r, this.#opts.prefix, logger);
   }
 
   // ioredis adds defined commands at runtime.

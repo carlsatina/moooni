@@ -59,9 +59,22 @@ stopping, and clients retry.
 - Redis holds only in-flight events (AOF on the `redis-data` volume); losing it loses at most the unprocessed backlog.
 - Keep `MOOONI_ENCRYPTION_KEY` with the backups: stored channel secrets cannot be decrypted without it.
 
+## Disk space
+
+Watch free disk space on the host: ClickHouse merges, the Redis append-only file and PostgreSQL WAL all need headroom.
+If the disk fills up, Redis may stop with *Bad file format reading the append only file*: the last write was cut off.
+Repair it (drops only the damaged tail, at most the last second of queued events) and start Redis again:
+
+```sh
+docker compose -f docker-compose.production.yml stop redis
+docker run --rm -v moooni-prod_redis-data:/data redis:7.4-alpine \
+  sh -c 'echo y | redis-check-aof --fix /data/appendonlydir/appendonly.aof.manifest'
+docker compose -f docker-compose.production.yml start redis
+```
+
 ## Notes
 
 - Traefik reads the Docker socket (read-only). For stricter setups put a socket proxy in front of it.
 - Source maps are stored on the shared `artifacts` volume (api writes, workers read): one host only. Multi-host
   deployments need an S3 artifact store (not implemented yet).
-- Per-process ingestion rate limits: with N ingestion replicas the effective per-key limit is N× the configured one.
+- Per-key ingestion quotas are shared by all ingestion replicas (token buckets in Redis, ADR 0021).

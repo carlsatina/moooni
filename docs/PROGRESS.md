@@ -183,7 +183,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - Infrastructure: per-device history (each disk/interface) is not charted, only aggregates; container logs are not collected; heartbeat-missing is shown as offline status but does not alert until the Phase 5 alert engine; a removed server re-registers while its agent runs.
 - Docker Desktop (macOS/Windows) exposes the Docker socket to containers as root-only, so the non-root agent image reports no containers there (Linux hosts: `--group-add <docker gid>` or a socket proxy).
 - Local test runs: if `TEST_DATABASE_URL` / `E2E_DATABASE_URL` have no user name, Prisma's migrate engine may fail with P1010 on some setups; include the user (`postgresql://<user>@localhost:5432/moooni_test`).
-- Rate limits and the queue-depth cache are per process; with several ingestion replicas the effective limit is N× (fixed with Redis in Phase 7).
+- Ingestion quotas are shared across replicas only with `QUEUE_DRIVER=redis` (ADR 0021, 2026-12-04); the queue-depth cache and the API login limiter are per process.
 - Revoking an ingestion key takes effect within `INGEST_KEY_CACHE_TTL_MS` (default 30 s).
 - Log search is token-based (`plainto_tsquery('simple')`): it matches whole words, not substrings. Plan choice: words among the most common lexemes of the two newest partitions (≥ 0.2 % of rows) walk the time index; other words use the GIN index (2026-12-04 fix: a rare word over 14 days took 2.2 s at 1 M rows, now ~40 ms). A query of common words that rarely co-occur falls back to GIN after a 250 ms budget (observed ~400 ms before cancellation).
 - Log attribute filters (`attr=key:value`) are not indexed.
@@ -236,3 +236,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 7: ClickHouse uptime store; all telemetry stores available on ClickHouse |
 | 2026-12-04 | Phase 7: production compose (Traefik, split roles, ClickHouse, Redis), worker health endpoint, single-replica periodic jobs, image + metric-insert fixes |
 | 2026-12-04 | Phase 7: incident correlation timeline (ADR 0020) |
+| 2026-12-04 | Phase 7: ingestion quotas shared across replicas in Redis (ADR 0021); production benchmark runner; disk-full / AOF repair notes |
