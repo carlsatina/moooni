@@ -235,6 +235,18 @@ export class PgMetricStore implements MetricStore {
     };
   }
 
+  async hostAggregates(projectIds: string[], minutes: number) {
+    if (!projectIds.length) return [];
+    const { rows } = await this.#pool.query(
+      `SELECT project_id, host_id, count(*)::int n, avg(cpu_pct) cpu, avg(mem_pct) mem, max(disk_used_pct) disk, avg(load1) load1,
+              avg(CASE WHEN swap_total > 0 THEN swap_used::float8 / swap_total * 100 END) swap
+       FROM telemetry.metrics_host WHERE project_id = ANY($1) AND ts > now() - make_interval(mins => $2) AND ts <= now() + interval '5 minutes'
+       GROUP BY project_id, host_id`,
+      [projectIds, minutes],
+    );
+    return rows.map((r) => ({ projectId: r.project_id, hostId: r.host_id, samples: r.n, cpu: num(r.cpu), memory: num(r.mem), disk: num(r.disk), load1: num(r.load1), swap: num(r.swap) }));
+  }
+
   async rollupHour(hour: Date): Promise<void> {
     const from = new Date(Math.floor(hour.getTime() / HOUR) * HOUR);
     const to = new Date(from.getTime() + HOUR);

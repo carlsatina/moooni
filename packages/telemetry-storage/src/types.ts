@@ -68,6 +68,8 @@ export interface LogStore {
     buckets: number,
   ): Promise<{ bucketSeconds: number; buckets: HistogramBucket[] }>;
   services(scope: TenantScope, from: Date, to: Date): Promise<string[]>;
+  /** Exact number of logs matching the filters (alerting; keep ranges short). */
+  count(q: Omit<LogQuery, 'cursor' | 'limit'>): Promise<number>;
   /** Event counts per severity for an organization (optionally one project). */
   severityCounts(
     organizationId: string,

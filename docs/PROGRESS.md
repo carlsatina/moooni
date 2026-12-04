@@ -6,7 +6,7 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
 **Current phase:** Phase 4 — Infrastructure monitoring (agent, storage, registry, API and dashboards done; 2 h resource/outage benchmark running). Phases 1 and 2 complete; Phase 3 complete except the 50 M-row log benchmark (needs ~30 GB disk).
-**Next up:** (1) record the agent benchmark result (`tests/performance/run-agent-benchmark.ts`); (2) Phase 5 — uptime, alerting, incidents. Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; Node SDK process metrics; Docker container logs in the agent; verify the systemd unit on a real systemd host.
+**Next up:** (1) record the agent benchmark result (`tests/performance/run-agent-benchmark.ts`); (2) Phase 5 UI — Uptime, Alerts, Incidents pages + notification bell, then e2e. Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; Node SDK process metrics; Docker container logs in the agent; verify the systemd unit on a real systemd host.
 
 ---
 
@@ -113,14 +113,14 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [~] Benchmark report (RAM < 30 MB, CPU < 1 %) — 2026-12-04: `tests/performance/run-agent-benchmark.ts` (60 min normal + 60 min outage + recovery, Docker module on). Smoke run (1 + 1 min at 5 s interval): 6.9 MB max, 0.23 % of one core, backfill complete. Full run in progress
 
 ## Phase 5 — Uptime, alerting, incidents
-- [ ] Uptime scheduler + checks (HTTP(S), TCP, DNS, ICMP, JSON, keyword, SSL expiry, redirects)
-- [ ] SSRF guard + test suite
-- [ ] Maintenance windows, availability/SLA/percentile reports
-- [ ] Alert engine (rules, windows, consecutive thresholds, cooldown, dedup, grouping, silences, escalation)
-- [ ] Incidents (states, ack, assign, timeline)
-- [ ] Notification adapters: SMTP, Telegram, Slack, Discord, Teams, webhook, in-app (+ retry, storm protection)
+- [x] Uptime scheduler + checks (HTTP(S), TCP, DNS, JSON, keyword, SSL expiry, redirects) — 2026-12-04: `packages/uptime`, worker `UptimeScheduler` (SKIP LOCKED claiming, retry interval while failing, failure/recovery thresholds); ICMP not implemented (needs raw-socket privileges; TCP covers reachability) — ADR 0014
+- [x] SSRF guard + test suite — 2026-12-04: private/reserved ranges incl. IPv4-mapped/NAT64/6to4/Teredo and decimal/hex IPv4, DNS-rebinding pinning, per-hop redirect checks, `UPTIME_ALLOW_CIDRS`; used for webhooks too
+- [x] Maintenance windows, availability/SLA/percentile reports — 2026-12-04: one-off/daily/weekly windows; time-weighted availability excluding maintenance and paused time; 24h/7d/30d/90d + project report; exact percentiles ≤ 31 days, daily-weighted beyond
+- [x] Alert engine (rules, windows, consecutive thresholds, cooldown, dedup, grouping, silences, escalation) — 2026-12-04: `apps/worker/src/alerts` — 7 rule kinds, per-rule/per-project grouping with advisory locks, batched updates, reminders, escalation, maintenance + silences — ADR 0015
+- [x] Incidents (states, ack, assign, timeline) — 2026-12-04: API `/organizations/:id/incidents…` (status, assign, comments, timeline with deliveries); manual resolve closes firing alerts (re-fire opens a new incident)
+- [x] Notification adapters: SMTP, Telegram, Slack, Discord, Teams, webhook, in-app (+ retry, storm protection) — 2026-12-04: `packages/notifications`; encrypted channel settings; HMAC-signed webhooks; outbox with backoff retries; per-channel rate limit. Slack/Discord/Teams/Telegram/SMTP verified by payload tests only (no real accounts used)
 - [ ] Uptime / Alerts / Incidents UI
-- [ ] Acceptance tests
+- [~] Acceptance tests — 2026-12-04: `tests/integration/alerting.int.test.ts`: dispatch < 30 s after threshold (measured in ms), no alert on a single transient failure (threshold 3), 500 failing monitors → 1 incident and ≤ 2 messages; SSRF suite in `packages/uptime/test`. Missing: UI e2e
 
 ## Phase 6 — Application performance
 - [ ] Transactions from browser + node SDKs, route templates, cardinality cap
@@ -213,4 +213,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 3 log search benchmark (`bench:logs`): adaptive full-text plan (common lexemes walk the time index, rare ones use GIN); 20 M rows PASS (worst p95 18 ms); 50 M run pending (disk) |
 | 2026-12-04 | Log volume rollup `telemetry.log_volume` (ADR 0012, migration 0004): exact, maintained in the insert statement; histogram/services/overview use it; 20 M benchmark re-run PASS |
 | 2026-12-04 | Phase 4: Go agent (collectors, Docker module, buffered transport, image, systemd unit, cross builds), METRIC/HEARTBEAT ingestion, metric storage + hourly rollups (ADR 0013), server/container registry, infrastructure API and dashboards, agent end-to-end and benchmark scripts |
-| 2026-12-04 | Fix: Prisma sessions pinned to UTC — with a non-UTC PostgreSQL `TimeZone` the pg adapter stored every DateTime shifted by the server offset (session expiry, audit times, …); Docker PostgreSQL defaults to UTC, so existing compose deployments were unaffected |
+| 2026-12-04 | Fix: Prisma sessions pinned to UTC — with a non-UTC PostgreSQL `TimeZone` the pg adapter stored every DateTime shifted by the server offset (session expiry, audit times, …); Docker PostgreSQL defaults to UTC, so existing compose deployments were unaffected || 2026-12-04 | Phase 5 backend: uptime checks + SSRF guard + scheduler + SLA (ADR 0014); alert engine, incidents, notification channels with outbox delivery and storm protection (ADR 0015); `SMTP_URL`/`SMTP_FROM` settings; 198 tests pass |

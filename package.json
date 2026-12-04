@@ -30,6 +30,7 @@
     "@moooni/api": "workspace:*",
     "@moooni/database": "workspace:*",
     "@moooni/ingestion": "workspace:*",
+    "@moooni/notifications": "workspace:*",
     "@moooni/queue": "workspace:*",
     "@moooni/shared": "workspace:*",
     "@moooni/telemetry-schema": "workspace:*",

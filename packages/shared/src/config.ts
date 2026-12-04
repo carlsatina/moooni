@@ -34,6 +34,8 @@ export interface Config {
     concurrency: number;
     perOrgConcurrency: number;
   };
+  /** Outgoing e-mail for notification channels (smtp(s)://user:pass@host:port). */
+  smtp: { url: string | undefined; from: string };
   trustProxy: boolean;
 }
 
@@ -108,6 +110,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       platformMetricsDays: int(env, 'RETENTION_PLATFORM_METRICS_DAYS', 7),
     },
     trustProxy: bool(env, 'TRUST_PROXY', false),
+    smtp: { url: env.SMTP_URL || undefined, from: env.SMTP_FROM || 'Moooni <noreply@localhost>' },
     analytics: { geoipDbPath: env.GEOIP_DB_PATH || undefined },
     artifacts: {
       dir: env.ARTIFACTS_DIR || './data/artifacts',

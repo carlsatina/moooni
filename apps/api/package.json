@@ -19,6 +19,7 @@
     "@fastify/type-provider-typebox": "^6.3.0",
     "@moooni/database": "workspace:*",
     "@moooni/ingestion": "workspace:*",
+    "@moooni/notifications": "workspace:*",
     "@moooni/queue": "workspace:*",
     "@moooni/shared": "workspace:*",
     "@moooni/telemetry-schema": "workspace:*",

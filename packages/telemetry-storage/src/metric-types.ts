@@ -79,6 +79,8 @@ export interface MetricStore {
   /** Latest sample per container on a host within the last 15 minutes. */
   latestContainers(scope: TenantScope, hostId: string): Promise<ContainerLatest[]>;
   containerSeries(scope: TenantScope, hostId: string, containerId: string, from: Date, to: Date, maxPoints?: number): Promise<Series<ContainerPoint>>;
+  /** Alerting: per host averages over the last `minutes` (disk = fullest volume, max over the window). */
+  hostAggregates(projectIds: string[], minutes: number): Promise<{ projectId: string; hostId: string; samples: number; cpu: number | null; memory: number | null; disk: number | null; load1: number | null; swap: number | null }[]>;
   /** (Re)computes the hourly rollups for the hour starting at `hour`. */
   rollupHour(hour: Date): Promise<void>;
 }

@@ -1,4 +1,4 @@
-import type { Config, Logger } from '@moooni/shared';
+import { SecretBox, type Config, type Logger } from '@moooni/shared';
 import { PgQueue } from '@moooni/queue';
 import {
   MetricsBuffer,
@@ -17,6 +17,9 @@ import { TelemetryWorker } from './telemetry-worker.ts';
 import { Maintenance } from './maintenance.ts';
 import { InfraProcessor } from './infra/processor.ts';
 import { UptimeScheduler } from './uptime/scheduler.ts';
+import { AlertEngine } from './alerts/engine.ts';
+import { AlertRunner } from './alerts/runner.ts';
+import { NotificationSender } from '@moooni/notifications';
 import { SsrfGuard } from '@moooni/uptime';
 import { ErrorProcessor } from './errors/processor.ts';
 import { SourceMapSymbolicator, prismaSourceMapLookup } from './errors/sourcemaps.ts';
@@ -25,6 +28,9 @@ export { TelemetryWorker, SUPPORTED_EVENT_TYPES } from './telemetry-worker.ts';
 export { Maintenance } from './maintenance.ts';
 export { InfraProcessor } from './infra/processor.ts';
 export { UptimeScheduler, type StatusChange } from './uptime/scheduler.ts';
+export { AlertEngine, keyTarget, type Target } from './alerts/engine.ts';
+export { AlertRunner } from './alerts/runner.ts';
+export { evaluate, RULE_KINDS, type RuleKind, type RuleConfig } from './alerts/evaluators.ts';
 export { runAllMigrations } from './migrate.ts';
 
 export interface WorkerRuntime {
@@ -44,6 +50,17 @@ export async function startWorker(
   const analytics = new PgAnalyticsStore(pool);
   const metricStore = new PgMetricStore(pool);
   const uptimeStore = new PgUptimeStore(pool);
+  const issueStore = new PgIssueStore(pool);
+  const logStore = new PgLogStore(pool);
+  const guard = new SsrfGuard({ allowCidrs: config.uptime.allowCidrs });
+  const alerts = new AlertRunner(
+    prisma,
+    new AlertEngine(prisma, logger, { publicUrl: config.publicUrl }),
+    { prisma, metrics: metricStore, issues: issueStore, logs: logStore, now: () => new Date() },
+    new NotificationSender({ guard, smtpUrl: config.smtp.url, smtpFrom: config.smtp.from }),
+    config.encryptionKey ? new SecretBox(config.encryptionKey) : null,
+    logger,
+  );
   const maintenance = new Maintenance(retention, analytics, prisma, logger, { metrics: metricStore, uptime: uptimeStore });
   await maintenance.runOnce(); // partitions must exist before the first insert
   void maintenance.rollups().catch((err) => logger.error({ err }, 'initial analytics rollup failed'));
@@ -51,10 +68,10 @@ export async function startWorker(
   maintenance.start();
   const worker = new TelemetryWorker({
     queue: new PgQueue(pool, { maxPendingEvents: config.ingest.maxQueueEvents }),
-    logs: new PgLogStore(pool),
+    logs: logStore,
     analytics,
     errors: new ErrorProcessor(
-      new PgIssueStore(pool),
+      issueStore,
       logger,
       new SourceMapSymbolicator(prismaSourceMapLookup(prisma), new FsArtifactStore(config.artifacts.dir)),
     ),
@@ -64,15 +81,19 @@ export async function startWorker(
     ...config.worker,
   });
   worker.start();
-  const uptime = new UptimeScheduler(prisma, uptimeStore, new SsrfGuard({ allowCidrs: config.uptime.allowCidrs }), logger, {
+  const uptime = new UptimeScheduler(prisma, uptimeStore, guard, logger, {
     concurrency: config.uptime.concurrency,
     perOrgConcurrency: config.uptime.perOrgConcurrency,
+    // A confirmed status change is evaluated at once instead of waiting for the next evaluation round.
+    onStatusChange: (c) => alerts.evaluateAll({ kinds: ['uptime_down'], projectId: c.monitor.projectId }).then(() => undefined),
   });
   uptime.start();
+  alerts.start();
   logger.info({ concurrency: config.worker.concurrency, uptimeConcurrency: config.uptime.concurrency }, 'worker started');
   return {
     async stop() {
       maintenance.stop();
+      alerts.stop();
       await uptime.stop();
       await worker.stop();
       await metrics.stop();

@@ -353,6 +353,32 @@ export class PgIssueStore implements IssueStore {
     return rows.map(toActivity);
   }
 
+  async newOrRegressed(projectIds: string[], since: Date, includeRegressions: boolean) {
+    if (!projectIds.length) return [];
+    const { rows } = await this.#pool.query(
+      `SELECT id, project_id, title, level, (first_seen < $2) AS regressed FROM telemetry.issues
+       WHERE project_id = ANY($1) AND status = 'unresolved' AND (first_seen >= $2 OR ($3 AND regressed_at >= $2))
+       ORDER BY last_seen DESC LIMIT 500`,
+      [projectIds, since, includeRegressions],
+    );
+    return rows.map((r) => ({ id: r.id as string, projectId: r.project_id as string, title: r.title as string, level: r.level as string, regressed: r.regressed as boolean }));
+  }
+
+  async statuses(issueIds: string[]) {
+    if (!issueIds.length) return new Map<string, string>();
+    const { rows } = await this.#pool.query(`SELECT id, status FROM telemetry.issues WHERE id = ANY($1::uuid[])`, [issueIds]);
+    return new Map(rows.map((r) => [r.id as string, r.status as string]));
+  }
+
+  async errorCounts(projectIds: string[], from: Date, to: Date) {
+    if (!projectIds.length) return new Map<string, number>();
+    const { rows } = await this.#pool.query(
+      `SELECT project_id, count(*)::bigint n FROM telemetry.error_events WHERE project_id = ANY($1) AND ts >= $2 AND ts < $3 GROUP BY project_id`,
+      [projectIds, from, to],
+    );
+    return new Map(rows.map((r) => [r.project_id as string, Number(r.n)]));
+  }
+
   async countSince(organizationId: string, since: Date) {
     const { rows } = await this.#pool.query(
       `SELECT count(*)::bigint n FROM telemetry.error_events WHERE organization_id = $1 AND ts >= $2`,

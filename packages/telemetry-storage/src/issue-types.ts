@@ -97,4 +97,10 @@ export interface IssueStore {
   activity(scope: TenantScope, issueId: string): Promise<IssueActivity[]>;
   /** Errors in the range for the org overview / correlation (count per project). */
   countSince(organizationId: string, since: Date): Promise<number>;
+  /** Alerting: unresolved issues first seen (or regressed) since `since`, in the given projects. */
+  newOrRegressed(projectIds: string[], since: Date, includeRegressions: boolean): Promise<{ id: string; projectId: string; title: string; level: string; regressed: boolean }[]>;
+  /** Alerting: current status of issues (missing ids were deleted). */
+  statuses(issueIds: string[]): Promise<Map<string, string>>;
+  /** Alerting: error events per project in [from, to). */
+  errorCounts(projectIds: string[], from: Date, to: Date): Promise<Map<string, number>>;
 }

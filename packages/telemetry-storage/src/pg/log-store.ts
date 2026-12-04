@@ -272,6 +272,13 @@ export class PgLogStore implements LogStore {
     return { bucketSeconds, buckets: [...map.values()].sort((x, y) => x.ts.localeCompare(y.ts)) };
   }
 
+  async count(q: Omit<LogQuery, 'cursor' | 'limit'>): Promise<number> {
+    const params: unknown[] = [];
+    const w = where(q, params);
+    const { rows } = await this.#pool.query(`SELECT count(*)::bigint n FROM telemetry.logs WHERE ${w}`, params);
+    return Number(rows[0]?.n ?? 0);
+  }
+
   async services(scope: TenantScope, from: Date, to: Date): Promise<string[]> {
     const { slots, edges } = splitSlots(from, to);
     const sqls: string[] = [];
