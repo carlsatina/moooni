@@ -88,6 +88,20 @@ export class PgQueue implements TelemetryQueue {
       .sort((a, b) => a.lane - b.lane || Number(a.id) - Number(b.id));
   }
 
+  async extend(jobs: Pick<QueueJob, 'id' | 'lane' | 'attempts'>[], visibilityTimeoutMs: number): Promise<string[]> {
+    if (jobs.length === 0) return [];
+    // Held = same attempts as when leased: every lease increments it, so another worker's lease does not match. An
+    // expired lease nobody has taken yet is still ours and is extended.
+    const { rows } = await this.#pool.query<{ id: string }>(
+      `UPDATE ingest.queue q SET available_at = now() + ($3::int * interval '1 millisecond')
+       FROM unnest($1::bigint[], $2::int[]) AS t(id, attempts)
+       WHERE q.id = t.id AND q.attempts = t.attempts
+       RETURNING q.id`,
+      [jobs.map((j) => j.id), jobs.map((j) => j.attempts), visibilityTimeoutMs],
+    );
+    return rows.map((r) => String(r.id));
+  }
+
   async ack(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     await this.#pool.query('DELETE FROM ingest.queue WHERE id = ANY($1::bigint[])', [ids]);

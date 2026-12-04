@@ -54,6 +54,22 @@ for i = 2, #KEYS do
 end
 return out`;
 
+// KEYS: job prefix, ready:0, ready:1, ready:2. ARGV: now, visibility, then id, lane, attempts per job.
+// Held = the job exists with the attempts of this lease (another worker's lease increments it).
+const EXTEND = `
+local now, vis = tonumber(ARGV[1]), tonumber(ARGV[2])
+local out = {}
+for i = 3, #ARGV, 3 do
+  local id, zset = ARGV[i], KEYS[2 + tonumber(ARGV[i + 1])]
+  local a = redis.call('HGET', KEYS[1] .. id, 'attempts')
+  local score = redis.call('ZSCORE', zset, id)
+  if a and tonumber(a) == tonumber(ARGV[i + 2]) and score then
+    redis.call('ZADD', zset, 'XX', now + vis, id)
+    table.insert(out, id)
+  end
+end
+return out`;
+
 // KEYS: job prefix, events counter, ready:0..2. ARGV: ids...
 const ACK = `
 local n = 0
@@ -107,6 +123,7 @@ export class RedisQueue implements TelemetryQueue {
     this.#r.defineCommand('mqEnqueue', { numberOfKeys: 4, lua: ENQUEUE });
     this.#r.defineCommand('mqLease', { numberOfKeys: 4, lua: LEASE });
     this.#r.defineCommand('mqAck', { numberOfKeys: 5, lua: ACK });
+    this.#r.defineCommand('mqExtend', { numberOfKeys: 4, lua: EXTEND });
     this.#r.defineCommand('mqFail', { numberOfKeys: 4, lua: FAIL });
   }
 
@@ -117,7 +134,7 @@ export class RedisQueue implements TelemetryQueue {
 
   // ioredis adds defined commands at runtime.
   get #cmd() {
-    return this.#r as unknown as Record<'mqEnqueue' | 'mqLease' | 'mqAck' | 'mqFail', (...args: (string | number)[]) => Promise<unknown>>;
+    return this.#r as unknown as Record<'mqEnqueue' | 'mqLease' | 'mqAck' | 'mqFail' | 'mqExtend', (...args: (string | number)[]) => Promise<unknown>>;
   }
 
   async enqueue(kind: JobKind, lane: Lane, events: NormalizedEvent[]): Promise<EnqueueResult> {
@@ -137,6 +154,12 @@ export class RedisQueue implements TelemetryQueue {
       events: JSON.parse(events) as NormalizedEvent[],
       enqueuedAt: Number(enq),
     }));
+  }
+
+  async extend(jobs: Pick<QueueJob, 'id' | 'lane' | 'attempts'>[], visibilityTimeoutMs: number): Promise<string[]> {
+    if (jobs.length === 0) return [];
+    const args = jobs.flatMap((j) => [j.id, j.lane, j.attempts]);
+    return ((await this.#cmd.mqExtend(this.#k.job, ...LANES.map((l) => this.#k.ready(l)), Date.now(), visibilityTimeoutMs, ...args)) as string[]).map(String);
   }
 
   async ack(ids: string[]): Promise<void> {

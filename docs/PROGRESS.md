@@ -141,6 +141,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [x] `docker-compose.production.yml` (separate ingestion/worker, Traefik) — 2026-12-04: Traefik (Let's Encrypt, HTTP→HTTPS, `/api/v1/ingest/*` → ingestion replicas), api (migrates), ingestion ×N, worker ×N, PostgreSQL, ClickHouse, Redis (AOF everysec, noeviction); worker-only health endpoint (`WORKER_HEALTH_PORT` 3002) and role-aware image healthcheck; periodic worker jobs run on one replica at a time (PG advisory lock, tested). Verified locally: all containers healthy, seed data ingested through Traefik into ClickHouse, queue drained, reads via API. Guide: `docs/guides/production.md`. Found and fixed on the way: image lacked `notifications`/`uptime` manifests (CI now imports the server module graph inside the built image); fractional values for integer metric fields failed the insert (rounded now, contract test on both engines).
 - [~] Materialized-view rollups, TTL retention — 2026-12-04: TTL retention on every ClickHouse table (verified); `log_volume` is fed by a materialized view; the other rollups are recomputed by the worker into ReplacingMergeTree tables (ADR 0019) rather than MVs, because they need late-data recomputation and percentiles over whole periods.
 - [x] Incident correlation timeline — 2026-12-04 (ADR 0020): `GET /organizations/:orgId/incidents/:id/correlation`; rule-based items from incident history, uptime outages, new issues, error-log bursts, latency/failure rises and host saturation against a same-length baseline, alert targets marked; "Correlated signals" panel on the incident page (labeled correlated, not causal; look-back selector). Acceptance test with a seeded incident shows every signal and leaves quiet ones out, on PG and ClickHouse; org scoping tested. UI is type-checked, not covered by e2e.
+- [x] Worker lease extension during long writes — 2026-12-04: ADR 0023; `TelemetryQueue.extend` (attempts identify the lease; PG + Redis, contract tests on both), `LeaseKeeper` extends every timeout/3 from first lease to ack/fail; `tests/integration/worker-lease.int.test.ts` (write 4× the timeout: second worker gets nothing, one write; verified to fail without the keeper)
 - [ ] Optional OTLP/HTTP ingestion
 - [~] 10 000 ev/s benchmark report — 2026-12-04: runner `tests/performance/run-production-benchmark.ts` (production compose, HTTPS via Traefik, worker SIGKILL mid-run). **Not passing yet** on the dev machine (Apple M1, Docker Desktop VM with 4 vCPU / 8 GB shared by all 9 containers, k6 on the same host). Six 30-min runs, reports in `tests/performance/reports/production-2026-12-04-10000eps-30m-*.md`; each found and fixed a bottleneck:
   1. sync-inserts: many small ClickHouse inserts → merge storm, CPU starvation (P95 4.4 s);
@@ -216,7 +217,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 
 - Correlation: no deployment/release signal yet (no release store); scoped to the project, not to a service; container metrics not used.
 
-- Queue leases have a fixed 60 s visibility timeout; a write that takes longer is handed to another worker while still running (duplicates are removed by event id, but the work is repeated). Workers should extend leases during long writes.
+- Lease extension (ADR 0023) has no fencing: a worker paused longer than the 60 s visibility timeout (GC, VM stall) can lose its jobs to another worker; event-id idempotency still prevents duplicate rows.
 
 ## Change log
 | Date | Change |
@@ -253,3 +254,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 7 hardening: default-deny auth, security headers + CSP, log redaction, OpenAPI-driven security sweep; dependency upgrades pending |
 | 2026-12-04 | Phase 7 hardening: nodemailer 10.6.3, effect override; pnpm audit clean |
 | 2026-12-04 | Fix: a mass outage evaluated uptime alerts once per monitor (500 monitors → 85 s, beyond the 30 s dispatch target); evaluations now coalesce per project (`apps/worker/src/coalesce.ts`) → 1.9 s; test limit tightened to 30 s |
+| 2026-12-04 | Phase 7: queue lease extension during long writes (ADR 0023) |

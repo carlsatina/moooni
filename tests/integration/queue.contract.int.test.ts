@@ -83,6 +83,34 @@ describe.each(drivers)('TelemetryQueue contract: $name', (d) => {
     await q.ack([b!.id]);
   });
 
+  it('extends a lease that is still held, so a slow worker keeps its job', async () => {
+    await fresh();
+    await q.enqueue('telemetry', 1 as Lane, ev(1));
+    const [a] = await q.lease(1, 200);
+    for (let i = 0; i < 3; i++) {
+      await sleep(120);
+      expect(await q.extend([a!], 200)).toEqual([a!.id]);
+    }
+    expect(await q.lease(1, 200)).toEqual([]); // 360 ms later: still hidden
+    await q.ack([a!.id]);
+    expect(await q.extend([a!], 200)).toEqual([]); // acked: nothing to extend, nothing comes back
+    await sleep(250);
+    expect(await q.lease(1, 200)).toEqual([]);
+  });
+
+  it('does not extend a lease another worker has taken over, and extends an expired one nobody took', async () => {
+    await fresh();
+    await q.enqueue('telemetry', 1 as Lane, ev(1));
+    await q.enqueue('telemetry', 1 as Lane, ev(1));
+    const [a, b] = await q.lease(2, 100);
+    await sleep(150); // both leases expired
+    const [a2] = await q.lease(1, 1000); // another worker re-leases the first one
+    expect(a2).toMatchObject({ id: a!.id, attempts: 2 });
+    expect(await q.extend([a!, b!], 1000)).toEqual([b!.id]); // the second one was still ours
+    expect(await q.lease(2, 1000)).toEqual([]); // neither job is handed out
+    await q.ack([a!.id, b!.id]);
+  });
+
   it('never gives the same job to concurrent workers', async () => {
     await fresh();
     for (let i = 0; i < 50; i++) await q.enqueue('telemetry', 1 as Lane, ev(1));

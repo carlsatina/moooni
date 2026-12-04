@@ -5,6 +5,7 @@ import type { QueueJob, TelemetryQueue } from '@moooni/queue';
 import type { AnalyticsStore, LogStore, MetricsBuffer } from '@moooni/telemetry-storage';
 import type { EventType, NormalizedEvent } from '@moooni/telemetry-schema';
 import type { ErrorProcessor } from './errors/processor.ts';
+import { LeaseKeeper } from './lease-keeper.ts';
 
 export interface TelemetryWorkerDeps {
   queue: TelemetryQueue;
@@ -21,6 +22,8 @@ export interface TelemetryWorkerDeps {
    * inserts; ADR 0022). 0 = write what the first lease returned.
    */
   lingerMs?: number;
+  /** How long a lease hides a job; the worker extends it while it is still writing. Default 60 s. */
+  visibilityTimeoutMs?: number;
   pollIntervalMs: number;
   maxAttempts: number;
   concurrency: number;
@@ -92,9 +95,37 @@ export class TelemetryWorker {
   async runOnce(): Promise<number> {
     // Lease in chunks: one Redis lease call moves the jobs' payloads in a single script run, which blocks Redis for
     // every client (100 jobs ≈ 4 MB ≈ 30 ms).
-    const lease = (n: number) => this.#d.queue.lease(Math.min(n, LEASE_CHUNK));
+    const vis = this.#d.visibilityTimeoutMs ?? 60_000;
+    let keeper: LeaseKeeper | null = null;
+    const lease = async (n: number) => {
+      const got = await this.#d.queue.lease(Math.min(n, LEASE_CHUNK), vis);
+      keeper?.add(got);
+      return got;
+    };
     const jobs = await lease(this.#d.batchJobs);
     if (jobs.length === 0) return 0;
+    // From here until ack/fail the leases are kept alive (linger, the bulk write, and the job-by-job fallback).
+    keeper = new LeaseKeeper(this.#d.queue, vis, this.#d.logger, this.#d.metrics);
+    keeper.add(jobs);
+    try {
+      await this.#fill(jobs, lease);
+      try {
+        await this.#write(jobs.flatMap((j) => j.events));
+        await keeper.release(jobs.map((j) => j.id));
+        await this.#d.queue.ack(jobs.map((j) => j.id));
+        this.#recordLag(jobs);
+      } catch (err) {
+        this.#d.logger.warn({ err, jobs: jobs.length }, 'bulk write failed; isolating jobs');
+        for (const job of jobs) await this.#processSingle(job, keeper);
+      }
+    } finally {
+      await keeper.stop();
+    }
+    return jobs.length;
+  }
+
+  /** Leases more jobs until the batch is full, the queue is empty, or the linger time is over. */
+  async #fill(jobs: QueueJob[], lease: (n: number) => Promise<QueueJob[]>): Promise<void> {
     while (jobs.length < this.#d.batchJobs && jobs.length % LEASE_CHUNK === 0) {
       const more = await lease(this.#d.batchJobs - jobs.length);
       jobs.push(...more);
@@ -108,23 +139,16 @@ export class TelemetryWorker {
         jobs.push(...(await lease(this.#d.batchJobs - jobs.length)));
       }
     }
-    try {
-      await this.#write(jobs.flatMap((j) => j.events));
-      await this.#d.queue.ack(jobs.map((j) => j.id));
-      this.#recordLag(jobs);
-    } catch (err) {
-      this.#d.logger.warn({ err, jobs: jobs.length }, 'bulk write failed; isolating jobs');
-      for (const job of jobs) await this.#processSingle(job);
-    }
-    return jobs.length;
   }
 
-  async #processSingle(job: QueueJob): Promise<void> {
+  async #processSingle(job: QueueJob, keeper: LeaseKeeper): Promise<void> {
     try {
       await this.#write(job.events);
+      await keeper.release([job.id]);
       await this.#d.queue.ack([job.id]);
       this.#recordLag([job]);
     } catch (err) {
+      await keeper.release([job.id]);
       const outcome = await this.#d.queue.fail(job, (err as Error).message, this.#d.maxAttempts);
       this.#d.metrics.inc(outcome === 'dead' ? 'worker.jobs.dead' : 'worker.jobs.retried');
       this.#d.logger.error({ err, jobId: job.id, attempts: job.attempts, outcome }, 'job failed');
