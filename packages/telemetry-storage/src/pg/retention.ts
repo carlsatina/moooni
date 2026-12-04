@@ -26,6 +26,7 @@ const PARTITIONED = (o: PgRetentionOptions) => [
   { table: 'logs', days: o.logsDays },
   { table: 'analytics_events', days: o.analyticsDays },
   { table: 'error_events', days: o.errorsDays },
+  { table: 'error_event_ids', days: o.errorsDays },
   { table: 'metrics_host', days: o.metricsDays },
   { table: 'metrics_process', days: o.metricsDays },
   { table: 'metrics_container', days: o.metricsDays },

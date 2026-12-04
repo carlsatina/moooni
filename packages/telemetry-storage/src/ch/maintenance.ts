@@ -1,7 +1,7 @@
 import type { ClickHouseClient } from '@clickhouse/client';
 
 /** Tenant-scoped ClickHouse tables (keep in step with CH_MIGRATIONS so deletions never leave data behind). */
-export const CH_TENANT_TABLES = ['logs', 'log_volume', 'analytics_events', 'analytics_daily', 'metrics_host', 'metrics_container', 'metrics_process', 'metrics_host_1h', 'metrics_container_1h', 'transactions', 'spans', 'transactions_1h'] as const;
+export const CH_TENANT_TABLES = ['logs', 'log_volume', 'analytics_events', 'analytics_daily', 'metrics_host', 'metrics_container', 'metrics_process', 'metrics_host_1h', 'metrics_container_1h', 'transactions', 'spans', 'transactions_1h', 'error_events'] as const;
 
 /** Removes all ClickHouse telemetry of a deleted project or organization (lightweight deletes, applied at once). */
 export class ChTelemetryPurge {
@@ -27,6 +27,7 @@ export interface ChRetentionOptions {
   metricsRollupDays: number;
   tracesDays: number;
   tracesRollupDays: number;
+  errorsDays: number;
 }
 
 /**
@@ -42,6 +43,7 @@ export async function applyClickHouseRetention(ch: ClickHouseClient, o: ChRetent
     ['analytics_daily', `day + INTERVAL ${Math.max(1, Math.round(o.analyticsRollupDays))} DAY`],
     ...(['metrics_host', 'metrics_container', 'metrics_process'] as const).map((t): [string, string] => [t, `toDate(ts) + INTERVAL ${Math.max(1, Math.round(o.metricsDays))} DAY`]),
     ...(['transactions', 'spans'] as const).map((t): [string, string] => [t, `toDate(ts) + INTERVAL ${Math.max(1, Math.round(o.tracesDays))} DAY`]),
+    ['error_events', `toDate(ts) + INTERVAL ${Math.max(1, Math.round(o.errorsDays))} DAY`],
     ['transactions_1h', `toDate(hour) + INTERVAL ${Math.max(1, Math.round(o.tracesRollupDays))} DAY`],
     ...(['metrics_host_1h', 'metrics_container_1h'] as const).map((t): [string, string] => [t, `toDate(hour) + INTERVAL ${Math.max(1, Math.round(o.metricsRollupDays))} DAY`]),
   ];

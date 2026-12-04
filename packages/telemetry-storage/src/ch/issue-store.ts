@@ -1,0 +1,137 @@
+import { decodeCursor, encodeCursor } from '@moooni/shared';
+import type { NormalizedEvent } from '@moooni/telemetry-schema';
+import type { TenantScope } from '../types.ts';
+import type { ErrorEventRecord, GroupedErrorEvent, IssueStatus, IssueStore, IssueListQuery } from '../issue-types.ts';
+import type { PgIssueStore } from '../pg/issue-store.ts';
+import { type ClickHouseClient, Params, chTime, iso, nz, rows } from './client.ts';
+import { dedupToken, freshEvents } from './dedup.ts';
+
+const EVENT_COLS = `toString(event_id) eid, toString(issue_id) iid, toUnixTimestamp64Milli(ts) ts_ms, level, toString(application_id) aid, environment,
+  release, service, host_id, session_id, request_id, trace_id, span_id, user_id, title, data, attributes`;
+
+function toEvent(r: Record<string, unknown>): ErrorEventRecord {
+  return {
+    eventId: r.eid as string, issueId: r.iid as string, ts: iso(r.ts_ms as number), level: r.level as string, applicationId: nz(r.aid),
+    environment: nz(r.environment), release: nz(r.release), service: nz(r.service), hostId: nz(r.host_id), sessionId: nz(r.session_id),
+    requestId: nz(r.request_id), traceId: nz(r.trace_id), spanId: nz(r.span_id), userId: nz(r.user_id), title: r.title as string,
+    data: JSON.parse((r.data as string) || '{}') as Record<string, unknown>,
+    attributes: JSON.parse((r.attributes as string) || '{}') as Record<string, unknown>,
+  };
+}
+
+/**
+ * Issues in PostgreSQL, occurrences in ClickHouse (ADR 0010 / 0019). `record` runs the PostgreSQL issue transaction
+ * in claims mode — event ids are claimed there, so counters, regressions and new-issue detection stay exact on
+ * retries — and then writes the occurrences to ClickHouse, skipping those already stored. A retry after a ClickHouse
+ * failure therefore changes no counter and writes the missing rows.
+ */
+export class ChIssueStore implements IssueStore {
+  readonly #ch: ClickHouseClient;
+  readonly #pg: PgIssueStore;
+  constructor(ch: ClickHouseClient, pg: PgIssueStore) {
+    this.#ch = ch;
+    this.#pg = pg;
+  }
+
+  async record(events: GroupedErrorEvent[]) {
+    if (events.length === 0) return { stored: 0, newIssues: [], regressed: [] };
+    const res = await this.#pg.recordWithIssueIds(events);
+    const byEvent = new Map(events.map((g) => [`${g.event.projectId}/${g.event.eventId}`, g]));
+    const fresh = await freshEvents(this.#ch, 'error_events', events.map((g) => g.event) as NormalizedEvent[]);
+    const values = fresh.flatMap((e) => {
+      const g = byEvent.get(`${e.projectId}/${e.eventId}`)!;
+      const issueId = res.issueIds.get(`${e.projectId}|${g.fingerprint}`);
+      if (!issueId) return [];
+      return [{
+        organization_id: e.organizationId, project_id: e.projectId, application_id: e.applicationId, issue_id: issueId, event_id: e.eventId,
+        ts: chTime(e.ts), received_at: chTime(e.receivedAt), level: g.level, environment: e.environment ?? '', release: e.release ?? '',
+        service: e.service ?? '', host_id: e.hostId ?? '', session_id: e.sessionId ?? '', request_id: e.requestId ?? '', trace_id: e.traceId ?? '',
+        span_id: e.spanId ?? '', user_id: g.userId ?? '', title: g.title, data: JSON.stringify(e.data), attributes: JSON.stringify(e.attributes),
+      }];
+    });
+    if (values.length)
+      await this.#ch.insert({ table: 'error_events', values, format: 'JSONEachRow', clickhouse_settings: { insert_deduplication_token: dedupToken(fresh) } });
+    return { stored: res.stored, newIssues: res.newIssues, regressed: res.regressed };
+  }
+
+  list(q: IssueListQuery) {
+    return this.#pg.list(q);
+  }
+  get(scope: TenantScope, issueId: string) {
+    return this.#pg.get(scope, issueId);
+  }
+  findProject(issueId: string) {
+    return this.#pg.findProject(issueId);
+  }
+  update(scope: TenantScope, issueId: string, actorId: string | null, patch: { status?: IssueStatus; assigneeId?: string | null }) {
+    return this.#pg.update(scope, issueId, actorId, patch);
+  }
+  comment(scope: TenantScope, issueId: string, actorId: string, text: string) {
+    return this.#pg.comment(scope, issueId, actorId, text);
+  }
+  activity(scope: TenantScope, issueId: string) {
+    return this.#pg.activity(scope, issueId);
+  }
+  newOrRegressed(projectIds: string[], since: Date, includeRegressions: boolean) {
+    return this.#pg.newOrRegressed(projectIds, since, includeRegressions);
+  }
+  statuses(issueIds: string[]) {
+    return this.#pg.statuses(issueIds);
+  }
+
+  #scope(scope: TenantScope, issueId: string, p: Params): string {
+    return `organization_id = ${p.add(scope.organizationId, 'UUID')} AND project_id = ${p.add(scope.projectId, 'UUID')} AND issue_id = ${p.add(issueId, 'UUID')}`;
+  }
+
+  async stats(scope: TenantScope, issueId: string, from: Date) {
+    // The hourly series comes from PostgreSQL (issue_hourly); users, releases and environments from the occurrences.
+    const p = new Params();
+    const w = this.#scope(scope, issueId, p);
+    const [base, users, releases, envs] = await Promise.all([
+      this.#pg.stats(scope, issueId, from),
+      rows<{ n: number }>(this.#ch, `SELECT uniqExactIf(user_id, user_id != '') n FROM error_events WHERE ${w}`, p),
+      rows<{ v: string; n: number }>(this.#ch, `SELECT release v, count() n FROM error_events WHERE ${w} AND release != '' GROUP BY v ORDER BY n DESC LIMIT 10`, p),
+      rows<{ v: string; n: number }>(this.#ch, `SELECT environment v, count() n FROM error_events WHERE ${w} AND environment != '' GROUP BY v ORDER BY n DESC LIMIT 10`, p),
+    ]);
+    return {
+      series: base.series,
+      users: Number(users[0]?.n ?? 0),
+      releases: releases.map((r) => ({ release: r.v, count: Number(r.n) })),
+      environments: envs.map((r) => ({ environment: r.v, count: Number(r.n) })),
+    };
+  }
+
+  async events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number) {
+    const p = new Params();
+    let w = this.#scope(scope, issueId, p);
+    if (cursor) {
+      const [ts, id] = decodeCursor(cursor, 2);
+      w += ` AND (ts, event_id) < (${p.time(Date.parse(String(ts)))}, ${p.add(String(id), 'UUID')})`;
+    }
+    const lim = Math.min(Math.max(limit, 1), 100);
+    const r = await rows(this.#ch, `SELECT ${EVENT_COLS} FROM error_events WHERE ${w} ORDER BY ts DESC, event_id DESC LIMIT 1 BY event_id LIMIT ${lim + 1}`, p);
+    const items = r.slice(0, lim).map(toEvent);
+    const last = items[items.length - 1];
+    return { items, nextCursor: r.length > lim && last ? encodeCursor([last.ts, last.eventId]) : null };
+  }
+
+  async event(scope: TenantScope, issueId: string, eventId: string) {
+    const p = new Params();
+    const [r] = await rows(this.#ch, `SELECT ${EVENT_COLS} FROM error_events WHERE ${this.#scope(scope, issueId, p)} AND event_id = ${p.add(eventId, 'UUID')} LIMIT 1`, p);
+    return r ? toEvent(r) : null;
+  }
+
+  async errorCounts(projectIds: string[], from: Date, to: Date) {
+    if (!projectIds.length) return new Map<string, number>();
+    const p = new Params();
+    const r = await rows<{ pid: string; n: number }>(this.#ch, `SELECT toString(project_id) pid, count() n FROM error_events
+      WHERE project_id IN ${p.add(projectIds, 'Array(UUID)')} AND ts >= ${p.time(from)} AND ts < ${p.time(to)} GROUP BY project_id`, p);
+    return new Map(r.map((x) => [x.pid, Number(x.n)]));
+  }
+
+  async countSince(organizationId: string, since: Date) {
+    const p = new Params();
+    const [r] = await rows<{ n: number }>(this.#ch, `SELECT count() n FROM error_events WHERE organization_id = ${p.add(organizationId, 'UUID')} AND ts >= ${p.time(since)}`, p);
+    return Number(r?.n ?? 0);
+  }
+}

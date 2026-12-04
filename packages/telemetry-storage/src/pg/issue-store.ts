@@ -61,14 +61,30 @@ const toActivity = (r: Record<string, unknown>): IssueActivity => ({
   data: r.data as Record<string, unknown>,
 });
 
+export interface PgIssueStoreOptions {
+  /**
+   * 'pg' (default): occurrences are stored in telemetry.error_events. 'claims': only their ids are claimed in
+   * telemetry.error_event_ids (the occurrences live in ClickHouse, see ChIssueStore); counters work the same way.
+   */
+  events?: 'pg' | 'claims';
+}
+
 export class PgIssueStore implements IssueStore {
   readonly #pool: pg.Pool;
-  constructor(pool: pg.Pool) {
+  readonly #claims: boolean;
+  constructor(pool: pg.Pool, opts: PgIssueStoreOptions = {}) {
     this.#pool = pool;
+    this.#claims = opts.events === 'claims';
   }
 
   async record(events: GroupedErrorEvent[]) {
-    if (events.length === 0) return { stored: 0, newIssues: [], regressed: [] };
+    const { stored, newIssues, regressed } = await this.recordWithIssueIds(events);
+    return { stored, newIssues, regressed };
+  }
+
+  /** record(), plus the issue id of every (project|fingerprint) in the batch (ChIssueStore writes occurrences with it). */
+  async recordWithIssueIds(events: GroupedErrorEvent[]): Promise<{ stored: number; newIssues: string[]; regressed: string[]; issueIds: Map<string, string> }> {
+    if (events.length === 0) return { stored: 0, newIssues: [], regressed: [], issueIds: new Map() };
     const client = await this.#pool.connect();
     try {
       await client.query('BEGIN');
@@ -122,13 +138,19 @@ export class PgIssueStore implements IssueStore {
         ];
         row.forEach((v, i) => cols[i]!.push(v));
       }
+      const unnest = `unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::timestamptz[], $7::timestamptz[], $8::text[],
+           $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[], $15::text[], $16::text[], $17::text[], $18::text[],
+           $19::text[], $20::text[]) AS t(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20)`;
       const { rows: inserted } = await client.query<{ issue_id: string; ts: Date; release: string | null; environment: string | null }>(
-        `INSERT INTO telemetry.error_events (organization_id, project_id, application_id, issue_id, event_id, ts, received_at, level,
+        this.#claims
+          ? `WITH t AS (SELECT DISTINCT ON (a2, a5) * FROM ${unnest}),
+             ins AS (INSERT INTO telemetry.error_event_ids (organization_id, project_id, event_id, ts) SELECT a1, a2, a5, a6 FROM t
+                     ON CONFLICT DO NOTHING RETURNING project_id, event_id)
+             SELECT t.a4 AS issue_id, t.a6 AS ts, t.a10 AS release, t.a9 AS environment FROM t JOIN ins ON ins.project_id = t.a2 AND ins.event_id = t.a5`
+          : `INSERT INTO telemetry.error_events (organization_id, project_id, application_id, issue_id, event_id, ts, received_at, level,
            environment, release, service, host_id, session_id, request_id, trace_id, span_id, user_id, title, data, attributes)
          SELECT a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19::jsonb, a20::jsonb
-         FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::timestamptz[], $7::timestamptz[], $8::text[],
-           $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[], $15::text[], $16::text[], $17::text[], $18::text[],
-           $19::text[], $20::text[]) AS t(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20)
+         FROM ${unnest}
          ON CONFLICT DO NOTHING
          RETURNING issue_id, ts, release, environment`,
         cols.slice(0, 20),
@@ -185,7 +207,7 @@ export class PgIssueStore implements IssueStore {
       for (const id of newIssues)
         await client.query(`INSERT INTO telemetry.issue_activity (id, issue_id, kind, ts) SELECT $1, $2, 'first_seen', first_seen FROM telemetry.issues WHERE id = $2`, [uuidv7(), id]);
       await client.query('COMMIT');
-      return { stored: inserted.length, newIssues, regressed };
+      return { stored: inserted.length, newIssues, regressed, issueIds: issueId };
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;

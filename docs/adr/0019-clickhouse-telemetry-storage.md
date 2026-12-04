@@ -30,6 +30,12 @@ production profile, both passing one contract suite. PostgreSQL keeps all metada
   `lower(message)`. Terms are split on non-alphanumeric ASCII (ClickHouse's token rule), so `user-42` matches the
   tokens `user` and `42`; PostgreSQL's `simple` parser also indexes the hyphenated word. No stemming on either engine.
 - **Retention:** table TTLs set from `RETENTION_*` at worker start (`materialize_ttl_after_modify = 0`).
+- **Split stores:** state with uniqueness or updates stays in PostgreSQL — the transaction-name registry (cardinality
+  cap) and issues with their counters, hourly counts and activity (ADR 0010). For errors, the issue transaction claims
+  the batch's event ids in `telemetry.error_event_ids`, so only newly claimed occurrences count; the full occurrences
+  are then written to ClickHouse (skipping those already there). A retry after a ClickHouse failure counts nothing
+  twice and writes the missing rows. If a job is dead-lettered between the two writes, the issue counts occurrences
+  whose payload is missing.
 - **Deletion:** project / organization purge runs lightweight `DELETE`s on every tenant table (`CH_TENANT_TABLES`).
 
 ## Consequences

@@ -154,6 +154,24 @@ export const CH_MIGRATIONS: ChMigration[] = [
       ORDER BY (organization_id, project_id, hour, environment, name, op, bucket)`,
     ],
   },
+  {
+    name: '0005_error_events',
+    statements: [
+      // Error occurrences (issues and counters stay in PostgreSQL, ADR 0010); ordered for per-issue reads.
+      `CREATE TABLE IF NOT EXISTS error_events (
+        organization_id UUID, project_id UUID, application_id Nullable(UUID), issue_id UUID, event_id UUID,
+        ts DateTime64(3, 'UTC') CODEC(Delta, ZSTD), received_at DateTime64(3, 'UTC') CODEC(Delta, ZSTD), level LowCardinality(String),
+        environment LowCardinality(String), release LowCardinality(String), service LowCardinality(String), host_id LowCardinality(String),
+        session_id String, request_id String, trace_id String, span_id String, user_id String, title String,
+        data String CODEC(ZSTD(3)), attributes String CODEC(ZSTD(3)),
+        INDEX idx_event event_id TYPE bloom_filter(0.001) GRANULARITY 1,
+        INDEX idx_ts ts TYPE minmax GRANULARITY 1
+      ) ENGINE = ReplacingMergeTree
+      PARTITION BY toDate(ts)
+      ORDER BY (organization_id, project_id, issue_id, ts, event_id)
+      SETTINGS non_replicated_deduplication_window = 1000`,
+    ],
+  },
 ];
 
 /** Applies pending migrations in order; records them in schema_migrations. */

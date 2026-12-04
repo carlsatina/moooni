@@ -40,3 +40,4 @@ export { ChTelemetryPurge, applyClickHouseRetention, CH_TENANT_TABLES } from './
 export { ChAnalyticsStore } from './ch/analytics-store.ts';
 export { ChMetricStore } from './ch/metric-store.ts';
 export { ChTraceStore } from './ch/trace-store.ts';
+export { ChIssueStore } from './ch/issue-store.ts';

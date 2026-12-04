@@ -434,4 +434,19 @@ CREATE UNIQUE INDEX metrics_process_dedup_idx ON telemetry.metrics_process (proj
 CREATE INDEX metrics_process_service_ts_idx ON telemetry.metrics_process (project_id, service, ts DESC);
 `,
   },
+  {
+    name: '0009_error_event_ids',
+    sql: `
+-- With STORAGE_DRIVER=clickhouse, error occurrences live in ClickHouse while issues and their counters stay here
+-- (ADR 0010 / 0019). Event ids are claimed in this table inside the issue transaction, so counters stay exact across
+-- retries; the full rows are then written to ClickHouse.
+CREATE TABLE telemetry.error_event_ids (
+  organization_id uuid        NOT NULL,
+  project_id      uuid        NOT NULL,
+  event_id        uuid        NOT NULL,
+  ts              timestamptz NOT NULL
+) PARTITION BY RANGE (ts);
+CREATE UNIQUE INDEX error_event_ids_dedup_idx ON telemetry.error_event_ids (project_id, event_id, ts);
+`,
+  },
 ];
