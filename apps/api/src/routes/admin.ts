@@ -5,6 +5,7 @@ import { audit } from '../services/audit.ts';
 import { monthStartDay } from './usage.ts';
 import { requireSuperAdmin } from '../plugins/auth.ts';
 import { notFound } from '../util.ts';
+import { postgresDatabaseBytes } from '@moooni/telemetry-storage';
 
 const METRICS = [
   'ingest.requests',
@@ -84,12 +85,7 @@ export async function adminRoutes(app: App, s: Services): Promise<void> {
         s.prisma.user.count(),
         s.prisma.project.count(),
         s.prisma.apiKey.count({ where: { revokedAt: null } }),
-        s.pool.query<{ db: string; logs: string }>(
-          `SELECT pg_database_size(current_database())::bigint AS db,
-                  coalesce((SELECT sum(pg_total_relation_size(c.oid)) FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
-                            JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace n ON n.oid = p.relnamespace
-                            WHERE n.nspname = 'telemetry' AND p.relname = 'logs'), 0)::bigint AS logs`,
-        ),
+        Promise.all([postgresDatabaseBytes(s.pool), s.logs.sizeBytes()]),
         s.platformMetrics.series(METRICS, from, to),
       ]);
       const mem = process.memoryUsage();
@@ -101,8 +97,8 @@ export async function adminRoutes(app: App, s: Services): Promise<void> {
         },
         totals: { organizations, users, projects, apiKeys },
         storage: {
-          databaseBytes: Number(sizes.rows[0]?.db ?? 0),
-          logsBytes: Number(sizes.rows[0]?.logs ?? 0),
+          databaseBytes: sizes[0],
+          logsBytes: sizes[1],
         },
         process: {
           rssBytes: mem.rss,

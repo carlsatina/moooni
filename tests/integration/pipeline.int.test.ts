@@ -136,5 +136,12 @@ describe('ingest → queue → worker → storage', () => {
     const sys = await call(ctx, s, 'GET', '/api/v1/admin/system');
     expect(sys.statusCode).toBe(200);
     expect(sys.json().totals).toMatchObject({ organizations: 1, users: 1, projects: 1 });
+    // Sizes come from the storage in use (PostgreSQL partitions or ClickHouse parts), not a PostgreSQL-only query.
+    expect(sys.json().storage.databaseBytes).toBeGreaterThan(0);
+    expect(sys.json().storage.logsBytes).toBeGreaterThan(0);
+    if (ctx.s.clickhouse) {
+      const parts = await (await ctx.s.clickhouse.query({ query: "SELECT toString(sum(bytes_on_disk)) b FROM system.parts WHERE database = currentDatabase() AND table = 'logs' AND active", format: 'JSONEachRow' })).json<{ b: string }>();
+      expect(sys.json().storage.logsBytes).toBe(Number(parts[0]!.b));
+    }
   });
 });

@@ -105,6 +105,15 @@ export class PgLogStore implements LogStore {
     this.#pool = pool;
   }
 
+  async sizeBytes(): Promise<number> {
+    const { rows } = await this.#pool.query<{ logs: string }>(
+      `SELECT coalesce(sum(pg_total_relation_size(c.oid)), 0)::bigint AS logs FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+         JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace n ON n.oid = p.relnamespace
+        WHERE n.nspname = 'telemetry' AND p.relname = 'logs'`,
+    );
+    return Number(rows[0]?.logs ?? 0);
+  }
+
   async insert(events: NormalizedEvent[]): Promise<number> {
     if (events.length === 0) return 0;
     const cols: unknown[][] = Array.from({ length: 18 }, () => []);

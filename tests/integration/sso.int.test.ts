@@ -27,8 +27,11 @@ const ssoEnv = (extra: Record<string, string> = {}) => ({
 });
 
 /** Browser round trip: Moooni → provider (sign in as `who`) → Moooni callback. Returns the callback response. */
+let nextAddress = 1;
 async function sso(ctx: Ctx, who: string, returnTo = '/') {
-  const start = await ctx.app.inject({ method: 'GET', url: `/api/v1/auth/oidc/start?returnTo=${encodeURIComponent(returnTo)}` });
+  // A fresh client address per round trip, so the per-address limit on starts does not affect other tests.
+  const remoteAddress = `198.51.100.${nextAddress++ % 250}`;
+  const start = await ctx.app.inject({ method: 'GET', url: `/api/v1/auth/oidc/start?returnTo=${encodeURIComponent(returnTo)}`, remoteAddress });
   expect(start.statusCode, start.body).toBe(303);
   const state = start.cookies.find((c) => c.name === 'moooni_oidc')!;
   expect(state).toMatchObject({ httpOnly: true, path: '/api/v1/auth/oidc/callback' });
@@ -60,6 +63,25 @@ describe('OIDC SSO with automatic user creation', () => {
   it('tells the login page which methods exist', async () => {
     const r = await ctx.app.inject({ method: 'GET', url: '/api/v1/auth/providers' });
     expect(r.json()).toEqual({ passwordLogin: false, oidc: { displayName: 'Corp SSO', startUrl: '/api/v1/auth/oidc/start' } });
+  });
+
+  it('limits sign-in starts per address and sends the browser back to the login page', async () => {
+    const start = () => ctx.app.inject({ method: 'GET', url: '/api/v1/auth/oidc/start', remoteAddress: '203.0.113.9' });
+    for (let i = 0; i < 30; i++) expect(String((await start()).headers.location), `start ${i + 1}`).not.toContain('/login');
+    const limited = await start();
+    expect(limited.statusCode).toBe(303);
+    expect(limited.headers.location).toBe('/login?error=sso_rate_limited');
+    // Each start stores a pending sign-in: the limit bounds how many one address can create.
+    expect(await ctx.s.prisma.oidcLoginState.count()).toBeLessThanOrEqual(30 + 20);
+  });
+
+  it('returns only to same-site paths after sign-in (no open redirect)', async () => {
+    // Browsers strip tabs and newlines from URLs: '/\t/evil.com' would become '//evil.com'.
+    for (const evil of ['//evil.com', '/\\evil.com', '/\t/evil.com', '/\n/evil.com', '/\r/evil.com', '/ /evil.com', 'https://evil.com', 'evil.com', '/\\/evil.com']) {
+      const r = await sso(ctx, 'alice', evil);
+      expect(r.headers.location, JSON.stringify(evil)).toBe('/');
+    }
+    expect((await sso(ctx, 'alice', '/logs?q=a%20b')).headers.location).toBe('/logs?q=a%20b');
   });
 
   it('creates the user on first sign-in, in the default organization, and reuses the identity afterwards', async () => {

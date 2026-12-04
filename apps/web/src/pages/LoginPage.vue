@@ -18,7 +18,8 @@ const email = ref('');
 const password = ref('');
 const busy = ref(false);
 const error = ref<unknown>(null);
-const next = computed(() => (typeof route.query.next === 'string' && /^\/(?![/\\])/.test(route.query.next) ? route.query.next : '/'));
+// Same rule as safeReturnTo on the server: a same-site path without control characters, spaces or backslashes.
+const next = computed(() => (typeof route.query.next === 'string' && /^\/(?![/\\])/.test(route.query.next) && !/[\x00-\x20\x7f\\]/.test(route.query.next) ? route.query.next : '/'));
 
 const providers = useQuery({ queryKey: ['auth-providers'], queryFn: () => unwrap(api.GET('/api/v1/auth/providers')), staleTime: Infinity });
 const sso = computed(() => providers.data.value?.oidc ?? null);
@@ -33,6 +34,7 @@ const SSO_ERRORS: Record<string, string> = {
   sso_domain: 'Your e-mail domain is not allowed to sign in here.',
   sso_email_unverified: 'Your identity provider has not verified your e-mail address, so it cannot be linked to an account.',
   sso_disabled: 'This account is disabled.',
+  sso_rate_limited: 'Too many sign-in attempts from your network. Wait a few minutes and try again.',
 };
 const ssoError = computed(() => (typeof route.query.error === 'string' ? (SSO_ERRORS[route.query.error] ?? SSO_ERRORS.sso_failed) : null));
 

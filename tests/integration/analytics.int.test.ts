@@ -192,4 +192,11 @@ describe('website analytics', () => {
     expect((await call(ctx, s, 'DELETE', `/api/v1/projects/${project}`)).statusCode).toBe(204);
     expect(Number(await count())).toBe(0);
   });
+
+  it('does not store events of a deleted project that were still queued', async () => {
+    await send([pv('q1', '/late', Date.now() - 1000)]); // accepted and queued, not written yet
+    expect((await call(ctx, s, 'DELETE', `/api/v1/projects/${project}`)).statusCode).toBe(204);
+    await drain(ctx);
+    expect(await telemetryRows(ctx, 'analytics_events', { projectId: project })).toHaveLength(0);
+  });
 });

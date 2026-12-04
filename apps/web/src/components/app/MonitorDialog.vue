@@ -93,7 +93,7 @@ const save = useMutation({
   },
 });
 const test = useMutation({
-  mutationFn: () => unwrap(api.POST('/api/v1/projects/{projectId}/monitors/test', { params: { path: { projectId: props.projectId } }, body: { check: check.value, timeoutMs: Number(f.value.timeoutMs) } })),
+  mutationFn: () => unwrap(api.POST('/api/v1/projects/{projectId}/monitors/test', { params: { path: { projectId: props.projectId } }, body: { check: check.value, timeoutMs: Number(f.value.timeoutMs), ...(props.monitor ? { monitorId: props.monitor.id } : {}) } })), // an edited monitor is tested with its stored headers
 });
 </script>
 

@@ -18,8 +18,8 @@ curl -fsSL https://github.com/carlsatina/moooni/releases/latest/download/install
   | sudo MOOONI_URL=https://monitor.example.com MOOONI_API_KEY=mk_agt_… sh
 ```
 
-The script verifies the release signature (cosign, signed by the project's release workflow) and every file's
-checksum before installing; see ADR 0033 and the README for verifying by hand, pinning a version
+The script verifies the release signature (cosign: signed by the project's release workflow for exactly that
+release), every file's checksum and the binary's version before installing, and downloads over HTTPS only; see ADR 0033 and the README for verifying by hand, pinning a version
 (`MOOONI_VERSION=v0.2.0`) or installing without systemd. Without cosign it refuses, unless you set
 `MOOONI_SKIP_SIGNATURE=1` (checksums only).
 

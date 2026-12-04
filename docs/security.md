@@ -18,7 +18,8 @@ Status: Phase 7 hardening pass. Everything below is implemented and covered by t
 administrator can reset it (audit-logged).
 
 **Single sign-on (OIDC):** authorization code flow with PKCE; the state is stored server-side, used once and bound to
-the browser by a cookie scoped to the callback path; redirects after sign-in stay on the site. Existing accounts are
+the browser by a cookie scoped to the callback path; redirects after sign-in stay on the site (same-site paths only; control characters, spaces and backslashes are
+refused, because browsers strip tabs and newlines from URLs). Existing accounts are
 linked only by a verified e-mail address. `PASSWORD_LOGIN=false` limits password sign-in to super administrators
 (break-glass).
 
@@ -52,7 +53,8 @@ Users cannot grant a role above their own; an organization always keeps at least
 **Project-scoped access (ADR 0030):** developers, operators and viewers can be limited to selected projects. One
 check (`orgScope` / `projectAccess`) applies it; projects outside the scope answer 404 like missing ones, and
 organization-wide lists (projects, keys, incidents, silences, overview, usage, traces) and in-app notifications are
-filtered.
+filtered. In a trace that crosses projects, spans are matched to their transaction by project and span id (span ids
+come from senders and are only unique per project).
 
 ## Tenant isolation
 - Every tenant-scoped row has `organization_id`; telemetry queries always filter on organization **and** project.
@@ -70,6 +72,13 @@ filtered.
 - Changing a password signs out all other sessions.
 - Every configuration change is written to the audit log (actor, IP, request id).
 - Secrets stored for integrations use AES-256-GCM with `MOOONI_ENCRYPTION_KEY` (`SecretBox`; used from Phase 5).
+- Uptime monitors' request headers and bodies (often credentials) are encrypted the same way and write-only: the API
+  returns header names with `[hidden]` values, a value sent back as `[hidden]` keeps the stored one (ADR 0035).
+- HTTP checks send the monitor's headers and body only to the configured site: a redirect to another origin drops
+  the headers, and is not followed when it would resend a body. DNS checks refuse names that resolve to private or
+  reserved addresses, like HTTP and TCP checks, and do not reveal those addresses.
+- Requests that make the server send something are limited per user or key: monitor tests 20 per minute, channel
+  tests 10 per minute; SSO sign-in starts 30 per 5 minutes per address.
 - Outgoing requests to user-supplied URLs (uptime checks, webhook channels) refuse private, loopback and link-local
   addresses after DNS resolution, unless allowed in `UPTIME_ALLOW_CIDRS` (SSRF protection). The billing hook URL is
   set by the operator and is exempt.

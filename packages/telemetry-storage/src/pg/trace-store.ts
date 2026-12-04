@@ -316,6 +316,7 @@ export class PgTraceStore implements TraceStore {
         measurements: { lcp: r1(r.lcp), fcp: r1(r.fcp), ttfb: r1(r.ttfb), inp: r1(r.inp), cls: r.cls },
       })),
       spans: s.rows.map((r) => ({
+        projectId: r.project_id,
         transactionSpanId: r.transaction_span_id,
         spanId: r.span_id,
         parentSpanId: r.parent_span_id,

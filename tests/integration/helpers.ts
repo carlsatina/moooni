@@ -26,7 +26,7 @@ import {
   CH_TENANT_TABLES,
   createClickHouse,
 } from '@moooni/telemetry-storage';
-import { ErrorProcessor, InfraProcessor, TraceProcessor, Maintenance, TenantRetentionJob, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaSourceMapLookup } from '@moooni/worker';
+import { ErrorProcessor, InfraProcessor, TraceProcessor, Maintenance, TenantRetentionJob, SUPPORTED_EVENT_TYPES, SourceMapSymbolicator, TelemetryWorker, prismaLiveProjects, prismaSourceMapLookup } from '@moooni/worker';
 import { createIngestion, type IngestionRuntime } from '@moooni/ingestion';
 import { buildApp, type App, type Services } from '@moooni/api';
 
@@ -82,6 +82,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
   await app.ready();
   const metrics = new MetricsBuffer(s.platformMetrics);
   const worker = new TelemetryWorker({
+    liveProjects: prismaLiveProjects(prisma),
     queue,
     logs: s.logs,
     analytics: s.analytics,

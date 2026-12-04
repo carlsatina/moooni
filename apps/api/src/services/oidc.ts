@@ -84,7 +84,11 @@ export class OidcClient {
   }
 }
 
-/** Only same-site paths may be returned to after sign-in (no open redirect). */
+/**
+ * Only same-site paths may be returned to after sign-in (no open redirect). Control and whitespace characters are
+ * refused anywhere: browsers strip tabs and newlines from URLs, so `/<TAB>/evil.com` would become `//evil.com`.
+ */
 export function safeReturnTo(v: unknown): string {
-  return typeof v === 'string' && /^\/(?![/\\])/.test(v) && v.length <= 1000 ? v : '/';
+  // eslint-disable-next-line no-control-regex -- matching control characters is the point
+  return typeof v === 'string' && v.length <= 1000 && /^\/(?![/\\])/.test(v) && !/[\x00-\x20\x7f\\]/.test(v) ? v : '/';
 }

@@ -1,10 +1,11 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createLogger } from '@moooni/shared';
+import { SecretBox, createLogger } from '@moooni/shared';
+import { encryptLegacyMonitorSecrets } from '@moooni/api';
 import { SsrfGuard } from '@moooni/uptime';
 import { UptimeScheduler, type StatusChange } from '@moooni/worker';
-import { call, createCtx, createProject, setupAdmin, type Ctx, type Session, telemetryRows } from './helpers.ts';
+import { PASSWORD, call, createCtx, createProject, login, setupAdmin, type Ctx, type Session, telemetryRows } from './helpers.ts';
 
 let ctx: Ctx;
 let s: Session;
@@ -12,13 +13,17 @@ let project: string;
 let server: http.Server;
 let base: string;
 let failing = false;
+let lastAuth: string | undefined;
+let box: SecretBox;
 const changes: StatusChange[] = [];
 let sched: UptimeScheduler;
 
 beforeAll(async () => {
   // The local test server plays a public site: 127.0.0.1 is allowed explicitly, all other private ranges stay denied.
   ctx = await createCtx({ UPTIME_ALLOW_CIDRS: '127.0.0.1/32' });
+  box = new SecretBox(ctx.config.encryptionKey!);
   server = http.createServer((req, res) => {
+    lastAuth = req.headers.authorization;
     if (failing) return (res.writeHead(503), res.end('maintenance'));
     res.end('<h1>Shop is open</h1>');
   });
@@ -28,6 +33,7 @@ beforeAll(async () => {
     concurrency: 50,
     perOrgConcurrency: 50,
     onStatusChange: async (c) => void changes.push(c),
+    box,
   });
 });
 afterAll(async () => {
@@ -46,6 +52,64 @@ const create = async (body: Record<string, unknown>) => call(ctx, s, 'POST', `/a
 const monitor = async (id: string) => (await ctx.s.prisma.uptimeMonitor.findUniqueOrThrow({ where: { id } }));
 
 describe('uptime monitors', () => {
+  it('stores request headers and bodies encrypted and never returns them', async () => {
+    const check = { kind: 'http', url: `${base}/`, method: 'POST', headers: { Authorization: 'Bearer sk_live_1', 'X-Env': 'prod' }, body: '{"k":"v"}' };
+    const created = await create({ name: 'API', check });
+    expect(created.statusCode).toBe(201);
+    const id = created.json().data.id;
+    expect(created.json().data.check).toMatchObject({ headers: { Authorization: '[hidden]', 'X-Env': '[hidden]' }, body: '[hidden]' });
+    const secrets = async () => {
+      const row = await monitor(id);
+      expect(JSON.stringify(row.config)).not.toContain('sk_live_1');
+      return row.secretsEnc ? JSON.parse(box.decrypt(row.secretsEnc)) : null;
+    };
+    expect(await secrets()).toEqual({ headers: { Authorization: 'Bearer sk_live_1', 'X-Env': 'prod' }, body: '{"k":"v"}' });
+
+    // Nobody reads them back: not an administrator, a viewer, or a read-only key.
+    await call(ctx, s, 'POST', `/api/v1/organizations/${s.orgId}/members`, { email: 'viewer@example.com', name: 'V', role: 'VIEWER', password: PASSWORD });
+    const viewer = await login(ctx, 'viewer@example.com');
+    const key = (await call(ctx, s, 'POST', `/api/v1/organizations/${s.orgId}/api-keys`, { name: 'ro', type: 'READ_ONLY' })).json().token;
+    for (const who of [s, viewer, { bearer: key }]) {
+      const body = (await call(ctx, who, 'GET', `/api/v1/projects/${project}/monitors`)).body;
+      expect(body).toContain('[hidden]');
+      expect(body).not.toContain('sk_live_1');
+      expect(body).not.toContain('"k":"v"');
+    }
+
+    // The checker still sends them.
+    await sched.tick();
+    await sched.idle();
+    expect(lastAuth).toBe('Bearer sk_live_1');
+
+    const patch = (c: Record<string, unknown>) => call(ctx, s, 'PATCH', `/api/v1/projects/${project}/monitors/${id}`, { check: c });
+    // Saved from the web form, which does not show headers: they are kept.
+    expect((await patch({ kind: 'http', url: `${base}/`, method: 'POST', keyword: 'open' })).statusCode).toBe(200);
+    expect(await secrets()).toEqual({ headers: { Authorization: 'Bearer sk_live_1', 'X-Env': 'prod' }, body: '{"k":"v"}' });
+    // Sent back hidden: kept; left out of the object: removed.
+    await patch({ kind: 'http', url: `${base}/`, headers: { authorization: '[hidden]', 'X-New': 'n' } });
+    expect(await secrets()).toEqual({ headers: { authorization: 'Bearer sk_live_1', 'X-New': 'n' }, body: '{"k":"v"}' });
+    // Testing the edited monitor uses its stored headers.
+    lastAuth = undefined;
+    await call(ctx, s, 'POST', `/api/v1/projects/${project}/monitors/test`, { check: { kind: 'http', url: `${base}/` }, monitorId: id });
+    expect(lastAuth).toBe('Bearer sk_live_1');
+    // Removed explicitly.
+    await patch({ kind: 'http', url: `${base}/`, headers: {}, body: '' });
+    expect(await secrets()).toBeNull();
+  });
+
+  it('encrypts headers of monitors stored before encryption existed', async () => {
+    const created = await create({ name: 'Old', check: { kind: 'http', url: `${base}/` } });
+    const id = created.json().data.id;
+    await ctx.s.prisma.uptimeMonitor.update({ where: { id }, data: { config: { url: `${base}/`, headers: { Authorization: 'Bearer old' } }, secretsEnc: null } });
+    // Hidden in responses even before the move.
+    expect((await call(ctx, s, 'GET', `/api/v1/projects/${project}/monitors`)).body).not.toContain('Bearer old');
+    expect(await encryptLegacyMonitorSecrets(ctx.s.prisma, box, { info: () => {} })).toBe(1);
+    const row = await monitor(id);
+    expect(row.config).toEqual({ url: `${base}/` });
+    expect(JSON.parse(box.decrypt(row.secretsEnc!))).toEqual({ headers: { Authorization: 'Bearer old' } });
+    expect(await encryptLegacyMonitorSecrets(ctx.s.prisma, box, { info: () => {} })).toBe(0); // idempotent
+  });
+
   it('runs checks, keeps status and serves the list with recent checks', async () => {
     const r = await create({ name: 'Shop', check: { kind: 'http', url: `${base}/`, keyword: 'open' } });
     expect(r.statusCode).toBe(201);
@@ -104,6 +168,15 @@ describe('uptime monitors', () => {
     expect((await create({ name: 'x', check: { kind: 'http', url: 'ftp://example.com/' } })).statusCode).toBe(400);
     const test = await call(ctx, s, 'POST', `/api/v1/projects/${project}/monitors/test`, { check: { kind: 'http', url: 'http://127.0.0.2/' } });
     expect(test.json().data).toMatchObject({ ok: false, error: expect.stringMatching(/not allowed/) });
+  });
+
+  it('limits monitor tests to 20 a minute per user (each one makes the server contact the target)', async () => {
+    const test = () => call(ctx, s, 'POST', `/api/v1/projects/${project}/monitors/test`, { check: { kind: 'http', url: 'http://127.0.0.2/' } });
+    for (let i = 0; i < 20; i++) expect((await test()).statusCode, `call ${i + 1}`).toBe(200);
+    const limited = await test();
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json().error.code).toBe('RATE_LIMITED');
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
   });
 
   it('computes time-weighted availability, excluding maintenance and paused time', async () => {

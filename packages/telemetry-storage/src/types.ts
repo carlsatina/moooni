@@ -58,6 +58,8 @@ export interface HistogramBucket {
 export type TailQuery = Omit<LogQuery, 'cursor' | 'limit' | 'from' | 'to'>;
 
 export interface LogStore {
+  /** Bytes the log events take on disk (System health page). */
+  sizeBytes(): Promise<number>;
   /** Idempotent bulk insert (duplicates by event id are ignored). Returns rows actually inserted. */
   insert(events: NormalizedEvent[]): Promise<number>;
   query(q: LogQuery): Promise<Page<LogRecord>>;

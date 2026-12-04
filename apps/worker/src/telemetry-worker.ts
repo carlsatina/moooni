@@ -27,6 +27,17 @@ export interface TelemetryWorkerDeps {
   pollIntervalMs: number;
   maxAttempts: number;
   concurrency: number;
+  /**
+   * Which of these projects still exist. Events of deleted projects are dropped: they may still be queued, or be
+   * accepted for a few seconds on cached ingestion keys, after the deletion purged the project's data.
+   */
+  liveProjects?: (projectIds: string[]) => Promise<Set<string>>;
+}
+
+/** `liveProjects` backed by the projects table (one indexed query per batch). */
+export function prismaLiveProjects(prisma: { project: { findMany(args: { where: { id: { in: string[] } }; select: { id: true } }): Promise<{ id: string }[]> } }) {
+  return async (projectIds: string[]): Promise<Set<string>> =>
+    new Set((await prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true } })).map((p) => p.id));
 }
 
 /** Most jobs per lease call (see runOnce). */
@@ -155,7 +166,13 @@ export class TelemetryWorker {
     }
   }
 
-  async #write(events: NormalizedEvent[]): Promise<void> {
+  async #write(all: NormalizedEvent[]): Promise<void> {
+    let events = all;
+    if (this.#d.liveProjects && all.length) {
+      const live = await this.#d.liveProjects([...new Set(all.map((e) => e.projectId))]);
+      events = all.filter((e) => live.has(e.projectId));
+      if (events.length < all.length) this.#d.metrics.inc('worker.events.dropped_deleted_project', all.length - events.length);
+    }
     const byType = new Map<EventType, NormalizedEvent[]>();
     for (const e of events) {
       const list = byType.get(e.eventType);

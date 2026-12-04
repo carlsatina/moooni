@@ -1,12 +1,13 @@
 import { Type, type Static } from '@fastify/type-provider-typebox';
-import { AppError, notFound } from '@moooni/shared';
+import { AppError, SecretBox, notFound } from '@moooni/shared';
 import type { MaintenanceWindow, Prisma, UptimeMonitor } from '@moooni/database';
-import { SsrfError, SsrfGuard, occurrences, appliesTo, runCheck, type CheckConfig } from '@moooni/uptime';
+import { SsrfError, SsrfGuard, occurrences, appliesTo, runCheck, hasSecrets, maskSecrets, splitSecrets, updateSecrets, type CheckConfig, type MonitorSecrets } from '@moooni/uptime';
 import type { Interval } from '@moooni/telemetry-storage';
 import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
 import { projectAccess } from '../plugins/auth.ts';
 import { audit } from '../services/audit.ts';
+import { perCallerLimit } from '../services/rate-limits.ts';
 
 const DAY = 86_400_000;
 const Str = (max = 2048) => Type.String({ maxLength: max });
@@ -113,7 +114,6 @@ function range(q: Static<typeof Range>, defMs: number, maxMs = 400 * DAY) {
   return { from, to };
 }
 
-const checkOf = (m: UptimeMonitor) => ({ kind: m.kind, ...(m.config as object) });
 
 /** Maintenance intervals per monitor within [from, to). */
 export function maintenanceByMonitor(windows: MaintenanceWindow[], monitorIds: string[], from: Date, to: Date): Map<string, Interval[]> {
@@ -128,7 +128,29 @@ export function maintenanceByMonitor(windows: MaintenanceWindow[], monitorIds: s
 
 /** Uptime monitors, their results and reports, and maintenance windows (ADR 0014). */
 export async function uptimeRoutes(app: App, s: Services): Promise<void> {
+  const testLimit = perCallerLimit(20); // monitor tests per minute per user or key
   const guard = new SsrfGuard({ allowCidrs: s.config.uptime.allowCidrs });
+  const box = s.config.encryptionKey ? new SecretBox(s.config.encryptionKey) : null;
+
+  /** Headers and body of a monitor: the encrypted column, plus any still in `config` from before it existed. */
+  const storedSecrets = (m: UptimeMonitor): MonitorSecrets => {
+    const legacy = splitSecrets(m.config as Record<string, unknown>).secrets;
+    if (!m.secretsEnc || !box) return legacy;
+    return { ...legacy, ...(JSON.parse(box.decrypt(m.secretsEnc)) as MonitorSecrets) };
+  };
+  const seal = (secrets: MonitorSecrets): string | null => {
+    if (!hasSecrets(secrets)) return null;
+    if (!box) throw new AppError('VALIDATION_FAILED', 'Request headers and bodies are stored encrypted: set MOOONI_ENCRYPTION_KEY to use them');
+    return box.encrypt(JSON.stringify(secrets));
+  };
+  /** Check config and encrypted secrets to store for an incoming check (`cur`: the monitor being updated). */
+  const toStored = (check: Static<typeof Check>, cur?: UptimeMonitor) => {
+    const { kind, ...incoming } = check;
+    const { config } = splitSecrets(incoming);
+    const secrets = kind === 'http' ? updateSecrets(incoming, cur && cur.kind === 'http' ? storedSecrets(cur) : {}) : {};
+    return { kind, config, secretsEnc: seal(secrets) };
+  };
+  const checkOf = (m: UptimeMonitor) => ({ kind: m.kind, ...maskSecrets(m.config as Record<string, unknown>, m.secretsEnc && box ? storedSecrets(m) : {}) });
 
   /** Refuses targets the SSRF guard would refuse at check time; a name that does not resolve yet is accepted. */
   async function vet(check: Static<typeof Check>) {
@@ -136,6 +158,7 @@ export async function uptimeRoutes(app: App, s: Services): Promise<void> {
       if (check.kind === 'http') await guard.assertUrl(check.url);
       else if (check.kind === 'tcp') await guard.resolve(check.host);
       else if (check.server) await guard.resolve(check.server.replace(/^\[|\](:\d+)?$|:\d+$/g, ''));
+      else await guard.resolve(check.host); // an internal name is refused; one that does not resolve yet is accepted
     } catch (err) {
       if (err instanceof SsrfError) throw new AppError('VALIDATION_FAILED', err.message);
     }
@@ -206,7 +229,7 @@ export async function uptimeRoutes(app: App, s: Services): Promise<void> {
       const b = req.body;
       timing(b);
       await vet(b.check);
-      const { kind, ...config } = b.check;
+      const { kind, config, secretsEnc } = toStored(b.check);
       const m = await s.prisma.uptimeMonitor.create({
         data: {
           organizationId: project.organizationId,
@@ -214,6 +237,7 @@ export async function uptimeRoutes(app: App, s: Services): Promise<void> {
           name: b.name,
           kind,
           config: config as Prisma.InputJsonValue,
+          secretsEnc,
           intervalSec: b.intervalSec ?? 60,
           retryIntervalSec: b.retryIntervalSec ?? 20,
           timeoutMs: b.timeoutMs ?? 10_000,
@@ -234,7 +258,8 @@ export async function uptimeRoutes(app: App, s: Services): Promise<void> {
       schema: {
         tags: ['uptime'],
         params: IdParams('projectId'),
-        body: Type.Object({ check: Check, timeoutMs: Type.Optional(Type.Integer({ minimum: 1000, maximum: 30_000 })) }),
+        description: 'Runs a check once. With `monitorId`, headers and body left out or sent as "[hidden]" are taken from that monitor.',
+        body: Type.Object({ check: Check, timeoutMs: Type.Optional(Type.Integer({ minimum: 1000, maximum: 30_000 })), monitorId: Type.Optional(Uuid) }),
         response: {
           200: Type.Object({
             data: Type.Object({ ok: Type.Boolean(), latencyMs: Type.Integer(), statusCode: Type.Optional(Type.Integer()), error: Type.Optional(Type.String()), certExpiresAt: Type.Optional(DateTime), finalUrl: Type.Optional(Type.String()) }),
@@ -242,11 +267,18 @@ export async function uptimeRoutes(app: App, s: Services): Promise<void> {
           ...errorResponses,
         },
       },
-      config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
     },
     async (req) => {
       await projectAccess(req, s, req.params.projectId, 'alert:manage');
-      return { data: await runCheck(guard, req.body.check as CheckConfig, req.body.timeoutMs ?? 10_000) };
+      testLimit(req); // each test makes the server contact the target
+      let check = req.body.check as CheckConfig;
+      if (req.body.monitorId && check.kind === 'http') {
+        const { m } = await loadMonitor(req, req.params.projectId, req.body.monitorId, 'alert:manage');
+        const { kind: _kind, ...incoming } = req.body.check;
+        const { config } = splitSecrets(incoming);
+        check = { ...(config as object), ...updateSecrets(incoming, m.kind === 'http' ? storedSecrets(m) : {}), kind: 'http' } as CheckConfig;
+      }
+      return { data: await runCheck(guard, check, req.body.timeoutMs ?? 10_000) };
     },
   );
 
@@ -297,9 +329,10 @@ export async function uptimeRoutes(app: App, s: Services): Promise<void> {
       const data: Prisma.UptimeMonitorUpdateInput = {};
       if (b.name !== undefined) data.name = b.name;
       if (b.check) {
-        const { kind, ...config } = b.check;
+        const { kind, config, secretsEnc } = toStored(b.check, m);
         data.kind = kind;
         data.config = config as Prisma.InputJsonValue;
+        data.secretsEnc = secretsEnc;
       }
       for (const k of ['intervalSec', 'retryIntervalSec', 'timeoutMs', 'failureThreshold', 'recoveryThreshold'] as const)
         if (b[k] !== undefined) data[k] = b[k];

@@ -205,7 +205,7 @@ export class ChTraceStore implements TraceStore {
     const [t, s] = await Promise.all([
       rows(this.#ch, `SELECT *, toString(project_id) pid, toString(application_id) aid, toString(event_id) eid, toUnixTimestamp64Milli(ts) ts_ms
         FROM transactions WHERE organization_id = {o:UUID} AND trace_id = {t:String} ORDER BY ts LIMIT 500`, args),
-      rows(this.#ch, `SELECT *, toUnixTimestamp64Milli(ts) ts_ms FROM spans FINAL WHERE organization_id = {o:UUID} AND trace_id = {t:String} ORDER BY ts LIMIT 10000`, args),
+      rows(this.#ch, `SELECT *, toString(project_id) pid, toUnixTimestamp64Milli(ts) ts_ms FROM spans FINAL WHERE organization_id = {o:UUID} AND trace_id = {t:String} ORDER BY ts LIMIT 10000`, args),
     ]);
     return {
       transactions: t.map((r) => ({
@@ -215,6 +215,7 @@ export class ChTraceStore implements TraceStore {
         measurements: { lcp: r1(fin(r.lcp)), fcp: r1(fin(r.fcp)), ttfb: r1(fin(r.ttfb)), inp: r1(fin(r.inp)), cls: fin(r.cls) },
       })),
       spans: s.map((r) => ({
+        projectId: r.pid as string,
         transactionSpanId: r.transaction_span_id as string, spanId: r.span_id as string, parentSpanId: r.parent_span_id as string, ts: iso(r.ts_ms as number),
         durationMs: r1(r.duration_ms)!, op: r.op as string, description: nz(r.description), status: nz(r.status),
         data: r.data ? (JSON.parse(r.data as string) as Record<string, unknown>) : null,

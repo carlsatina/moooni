@@ -147,13 +147,20 @@ export async function runHttp(guard: SsrfGuard, cfg: HttpCheckConfig, timeoutMs:
   const needBody = !!(cfg.keyword || cfg.jsonPath) && method !== 'HEAD';
   try {
     url = await guard.assertUrl(cfg.url);
+    const origin = url.origin;
+    let hopCfg = cfg;
     for (let hop = 0; ; hop++) {
-      const res = await request(guard, url, cfg, method, body, signal, needBody);
+      const res = await request(guard, url, hopCfg, method, body, signal, needBody);
       if (REDIRECT.has(res.status) && res.location && hop < maxRedirects) {
         url = await guard.assertUrl(new URL(res.location, url)); // every hop is checked again
         if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
           method = 'GET';
           body = undefined;
+        }
+        // The monitor's headers and body (often credentials) are for the configured site only, as in browsers.
+        if (url.origin !== origin) {
+          if (body !== undefined) throw new Error(`redirected to ${url.origin} with the request body; not followed to another site`);
+          hopCfg = { ...cfg, headers: undefined };
         }
         continue;
       }
@@ -219,7 +226,19 @@ export async function runDns(guard: SsrfGuard, cfg: DnsCheckConfig, timeoutMs: n
       resolver.setServers([m[2] ? (net.isIPv6(address) ? `[${address}]:${m[2]}` : `${address}:${m[2]}`) : address]);
     }
     const type = cfg.recordType ?? 'A';
+    // Internal names must not be explorable through checks: a name that resolves to a private or reserved address is
+    // refused like an HTTP target would be. With the platform's own resolver this is checked before any query.
+    const refused = (): CheckResult => ({ ok: false, latencyMs: Math.round(performance.now() - t0), error: `${cfg.host} resolves to a private or reserved address, which is not allowed` });
+    if (!cfg.server) {
+      try {
+        await guard.resolve(cfg.host);
+      } catch (err) {
+        if (err instanceof SsrfError) return refused();
+        // Not resolvable to an address (no A/AAAA record): the record query below decides.
+      }
+    }
     const answers = (await resolver.resolve(cfg.host, type)) as unknown[];
+    if ((type === 'A' || type === 'AAAA') && answers.some((a) => guard.isBlocked(String(a)))) return refused();
     const flat = answers.map((a) => (Array.isArray(a) ? a.join('') : typeof a === 'object' && a ? Object.values(a).join(' ') : String(a)));
     const latencyMs = Math.round(performance.now() - t0);
     if (!flat.length) return { ok: false, latencyMs, error: `no ${type} records` };

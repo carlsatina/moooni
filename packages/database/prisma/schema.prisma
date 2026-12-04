@@ -442,6 +442,8 @@ model UptimeMonitor {
   name                String
   kind                String // http | tcp | dns
   config              Json
+  /// AES-256-GCM (MOOONI_ENCRYPTION_KEY) JSON of the HTTP check's headers and body; write-only through the API
+  secretsEnc          String?                @map("secrets_enc")
   intervalSec         Int       @default(60) @map("interval_sec")
   /// Interval while failing (until confirmed down) and while down: confirms and clears outages faster.
   retryIntervalSec    Int       @default(20) @map("retry_interval_sec")

@@ -97,6 +97,11 @@ export class ChLogStore implements LogStore {
     this.#ch = ch;
   }
 
+  async sizeBytes(): Promise<number> {
+    const r = await rows(this.#ch, `SELECT toString(sum(bytes_on_disk)) b FROM system.parts WHERE database = currentDatabase() AND table = 'logs' AND active`, {});
+    return Number(r[0]?.b ?? 0);
+  }
+
   async insert(events: NormalizedEvent[]): Promise<number> {
     if (events.length === 0) return 0;
     const fresh = await freshEvents(this.#ch, 'logs', events);

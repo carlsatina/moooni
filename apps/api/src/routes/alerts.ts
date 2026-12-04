@@ -8,6 +8,7 @@ import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.t
 import { orgAccess, orgScope, projectAccess, requireUser } from '../plugins/auth.ts';
 import type { BrandingService } from '../services/branding.ts';
 import { audit } from '../services/audit.ts';
+import { perCallerLimit } from '../services/rate-limits.ts';
 import { correlate } from '../services/correlation.ts';
 
 const RULE_KINDS = ['uptime_down', 'server_offline', 'host_metric', 'container_down', 'error_new_issue', 'error_spike', 'log_match'] as const;
@@ -94,6 +95,7 @@ const presentAlert = (a: { id: string; ruleId: string; dedupKey: string; status:
 
 /** Alert rules, notification channels, incidents, silences and in-app notifications (ADR 0015). */
 export async function alertRoutes(app: App, s: Services, brand: BrandingService): Promise<void> {
+  const channelTestLimit = perCallerLimit(10); // test messages per minute per user or key
   const box = s.config.encryptionKey ? new SecretBox(s.config.encryptionKey) : null;
   const sender = new NotificationSender({ guard: new SsrfGuard({ allowCidrs: s.config.uptime.allowCidrs }), smtpUrl: s.config.smtp.url, smtpFrom: s.config.smtp.from });
 
@@ -312,10 +314,10 @@ export async function alertRoutes(app: App, s: Services, brand: BrandingService)
     '/organizations/:orgId/channels/:channelId/test',
     {
       schema: { tags: ['alerts'], params: Type.Object({ orgId: Uuid, channelId: Uuid }), response: { 200: Type.Object({ data: Type.Object({ ok: Type.Boolean(), error: Nullable(Type.String()) }) }), ...errorResponses } },
-      config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
     },
     async (req) => {
       const c = await loadChannel(req, req.params.orgId, req.params.channelId, 'alert:manage');
+      channelTestLimit(req); // each test sends a real message
       const config = JSON.parse(requireBox().decrypt(c.configEnc)) as ChannelConfig;
       const org = await s.prisma.organization.findUnique({ where: { id: c.organizationId }, select: { name: true } });
       try {

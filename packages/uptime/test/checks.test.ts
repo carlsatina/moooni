@@ -53,6 +53,38 @@ describe('HTTP check', () => {
     expect((await runHttp(guard, { kind: 'http', url: `${base}/500`, expectedStatus: '500' }, 3000)).ok).toBe(true);
   });
 
+  it("sends the monitor's headers and body only to the configured site, not to other sites it redirects to", async () => {
+    // Two origins (different ports): the configured site redirects to the other one.
+    const seen: { origin: string; path: string; auth?: string; token?: string }[] = [];
+    const record = (origin: string) => (req: http.IncomingMessage, res: http.ServerResponse) => {
+      seen.push({ origin, path: req.url!, auth: req.headers.authorization, token: req.headers['x-api-token'] as string | undefined });
+      if (req.url === '/same') return (res.writeHead(302, { location: '/landing' }), res.end());
+      if (req.url === '/away') return (res.writeHead(302, { location: `${other}/landing` }), res.end());
+      if (req.url === '/away-post') return (res.writeHead(307, { location: `${other}/landing` }), res.end());
+      res.end('ok');
+    };
+    const a = http.createServer(record('a'));
+    const b = http.createServer(record('b'));
+    await Promise.all([a, b].map((srv) => new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))));
+    const home = `http://127.0.0.1:${(a.address() as AddressInfo).port}`;
+    const other = `http://127.0.0.1:${(b.address() as AddressInfo).port}`;
+    const headers = { authorization: 'Bearer secret', 'x-api-token': 't0ken' };
+    try {
+      expect((await runHttp(guard, { kind: 'http', url: `${home}/same`, headers }, 3000)).ok).toBe(true);
+      expect(seen.at(-1)).toEqual({ origin: 'a', path: '/landing', auth: 'Bearer secret', token: 't0ken' }); // same site: kept
+      expect((await runHttp(guard, { kind: 'http', url: `${home}/away`, headers }, 3000)).ok).toBe(true);
+      expect(seen.at(-1)).toEqual({ origin: 'b', path: '/landing', auth: undefined, token: undefined }); // other site: dropped
+      const post = await runHttp(guard, { kind: 'http', url: `${home}/away-post`, method: 'POST', body: '{"password":"x"}', headers }, 3000);
+      expect(post).toMatchObject({ ok: false, error: expect.stringMatching(/not followed to another site/) });
+      expect(seen.at(-1)!.path).toBe('/away-post'); // the body was never sent to the other site
+    } finally {
+      for (const srv of [a, b]) {
+        srv.closeAllConnections();
+        srv.close();
+      }
+    }
+  });
+
   it('times out, caps the body and stops redirect loops', async () => {
     const t = await runHttp(guard, { kind: 'http', url: `${base}/hang` }, 300);
     expect(t).toMatchObject({ ok: false, error: 'timed out' });
@@ -106,7 +138,7 @@ describe('TCP check', () => {
 });
 
 describe('DNS check', () => {
-  /** Minimal authoritative responder: answers A queries for shop.test with 203.0.113.7. */
+  /** Minimal authoritative responder: A records shop.test → 93.184.215.14 (public) and db.internal.test → 10.1.2.3. */
   let dnsServer: dgram.Socket;
   let dnsPort: number;
   beforeAll(async () => {
@@ -115,9 +147,10 @@ describe('DNS check', () => {
       const qEnd = q.indexOf(0, 12) + 5; // end of QNAME + QTYPE + QCLASS
       const name = [];
       for (let i = 12; q[i]; i += q[i]! + 1) name.push(q.subarray(i + 1, i + 1 + q[i]!).toString());
-      const found = name.join('.') === 'shop.test';
+      const ip = ({ 'shop.test': [93, 184, 215, 14], 'db.internal.test': [10, 1, 2, 3] } as Record<string, number[]>)[name.join('.')];
+      const found = !!ip;
       const header = Buffer.from([q[0]!, q[1]!, 0x84, found ? 0x00 : 0x03, 0, 1, 0, found ? 1 : 0, 0, 0, 0, 0]);
-      const answer = found ? Buffer.from([0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 203, 0, 113, 7]) : Buffer.alloc(0);
+      const answer = found ? Buffer.from([0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, ...ip]) : Buffer.alloc(0);
       dnsServer.send(Buffer.concat([header, q.subarray(12, qEnd), answer]), rinfo.port, rinfo.address);
     });
     await new Promise<void>((r) => dnsServer.bind(0, '127.0.0.1', r));
@@ -127,9 +160,22 @@ describe('DNS check', () => {
 
   it('resolves and compares answers', async () => {
     const server = `127.0.0.1:${dnsPort}`;
-    expect((await runDns(guard, { kind: 'dns', host: 'shop.test', server, expected: '203.0.113.7' }, 2000)).ok).toBe(true);
+    expect((await runDns(guard, { kind: 'dns', host: 'shop.test', server, expected: '93.184.215.14' }, 2000)).ok).toBe(true);
     expect(await runDns(guard, { kind: 'dns', host: 'shop.test', server, expected: '198.51.100.1' }, 2000)).toMatchObject({ ok: false, error: expect.stringMatching(/no A record contains/) });
     expect(await runDns(guard, { kind: 'dns', host: 'nope.test', server }, 2000)).toMatchObject({ ok: false, error: 'no A records' });
+  });
+
+  it('does not reveal internal addresses', async () => {
+    const server = `127.0.0.1:${dnsPort}`;
+    const r = await runDns(guard, { kind: 'dns', host: 'db.internal.test', server, expected: 'x' }, 2000);
+    expect(r).toMatchObject({ ok: false, error: 'db.internal.test resolves to a private or reserved address, which is not allowed' });
+    expect(r.error).not.toContain('10.1.2.3');
+    // A guess at the address does not confirm it either.
+    expect((await runDns(guard, { kind: 'dns', host: 'db.internal.test', server, expected: '10.1.2.3' }, 2000)).ok).toBe(false);
+    // With the platform's own resolver, an internal name is refused before any record is queried (here TXT).
+    const internal = new SsrfGuard({ resolver: async (h) => (h === 'postgres.svc.cluster.local' ? [{ address: '10.96.12.4', family: 4 }] : []) });
+    const txt = await runDns(internal, { kind: 'dns', host: 'postgres.svc.cluster.local', recordType: 'TXT' }, 2000);
+    expect(txt).toMatchObject({ ok: false, error: expect.stringMatching(/private or reserved address/) });
   });
 
   it('refuses a resolver on a private address', async () => {

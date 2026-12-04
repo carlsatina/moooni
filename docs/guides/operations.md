@@ -124,7 +124,7 @@ Heartbeats stopped. On the server:
 | `POSTGRES_PASSWORD`, `CLICKHOUSE_PASSWORD`, `REDIS_PASSWORD` | Change it in the database service and in `.env`, then `up -d` | Short restart |
 | `BILLING_WEBHOOK_SECRET` | Change in `.env` and at the receiver at the same time | Deliveries signed with the old secret fail verification until both match |
 | `OIDC_CLIENT_SECRET` | New secret at the provider, then `.env` | Sign-ins fail in between |
-| `MOOONI_ENCRYPTION_KEY` | **Cannot be rotated yet** | A new key makes stored channel secrets and two-factor secrets unreadable: channels must be re-entered, two-factor set up again |
+| `MOOONI_ENCRYPTION_KEY` | **Cannot be rotated yet** | A new key makes stored channel secrets, two-factor secrets and monitor request headers unreadable: channels and monitor headers must be re-entered, two-factor set up again |
 
 ## Capacity
 

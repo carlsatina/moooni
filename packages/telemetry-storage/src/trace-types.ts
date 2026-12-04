@@ -80,6 +80,8 @@ export interface TraceTransaction {
 }
 
 export interface TraceSpan {
+  /** Project of the transaction the span belongs to: span ids come from senders and are only unique per project. */
+  projectId: string;
   transactionSpanId: string;
   spanId: string;
   parentSpanId: string;

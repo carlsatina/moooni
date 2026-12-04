@@ -8952,6 +8952,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Runs a check once. With `monitorId`, headers and body left out or sent as "[hidden]" are taken from that monitor. */
         post: {
             parameters: {
                 query?: never;
@@ -8998,6 +8999,8 @@ export interface paths {
                             server?: string;
                         };
                         timeoutMs?: number;
+                        /** Format: uuid */
+                        monitorId?: string;
                     };
                 };
             };

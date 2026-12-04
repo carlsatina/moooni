@@ -78,6 +78,21 @@ describe('project-scoped access', () => {
     expect((await get(admin, `/api/v1/organizations/${admin.orgId}/traces/${traceId}`)).json().data.transactions).toHaveLength(2);
     const seen = (await get(dev, `/api/v1/organizations/${admin.orgId}/traces/${traceId}`)).json().data.transactions;
     expect(seen.map((t: { name: string }) => t.name)).toEqual(['GET /a']);
+
+    // Span ids come from senders. A transaction in project A that reuses project B's transaction span id (visible as
+    // the parent in trace headers) must not pull B's spans into A's view.
+    const bTx = randomBytes(8).toString('hex');
+    const withSpans = (spanId: string, name: string, description: string) => ({
+      ...tx(spanId, undefined, name),
+      data: { ...tx(spanId, undefined, name).data, spans: [{ span_id: randomBytes(8).toString('hex'), parent_span_id: spanId, op: 'db.query', description, start_offset_ms: 1, duration_ms: 5 }] },
+    });
+    expect((await ingest(ctx, keyB.token, [withSpans(bTx, 'GET /b-secret', 'SELECT card FROM b_payments')], { path: 'traces' })).statusCode).toBe(202);
+    expect((await ingest(ctx, keyA.token, [withSpans(bTx, 'GET /a-copy', 'SELECT 1')], { path: 'traces' })).statusCode).toBe(202);
+    await drain(ctx);
+    const view = (await get(dev, `/api/v1/organizations/${admin.orgId}/traces/${traceId}`)).body;
+    expect(view).toContain('SELECT 1');
+    expect(view).not.toContain('b_payments');
+    expect((await get(admin, `/api/v1/organizations/${admin.orgId}/traces/${traceId}`)).body).toContain('b_payments');
   });
 
   it('notifies in the app only about incidents in the member\'s projects', async () => {

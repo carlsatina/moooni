@@ -50,15 +50,18 @@ curl -fsSL https://github.com/carlsatina/moooni/releases/latest/download/install
 ```
 The script downloads the release for the server's architecture, verifies `SHA256SUMS` with
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) (it must be signed by this repository's
-release workflow on a `v*` tag), checks every file against it, then installs the binary, `/etc/moooni-agent/agent.env`
+release workflow for exactly the release being installed, and the binary must report that version), checks every file against it, then installs the binary, `/etc/moooni-agent/agent.env`
 (0600; kept on upgrades, `MOOONI_URL` / `MOOONI_API_KEY` replaced when given) and the systemd unit, and starts the
-service. Rerun it to upgrade. Options: `MOOONI_VERSION=v0.2.0` (pin a release), `MOOONI_NO_START=1`,
-`MOOONI_RELEASE_URL` (mirror), `MOOONI_SKIP_SIGNATURE=1` (checksums only; not recommended).
+service. Rerun it to upgrade. Downloads use HTTPS only. Options: `MOOONI_VERSION=v0.2.0` (pin a release; default:
+the latest, looked up through the GitHub API), `MOOONI_NO_START=1`, `MOOONI_RELEASE_URL` (a mirror; needs
+`MOOONI_VERSION`, and `MOOONI_ALLOW_HTTP=1` if the mirror is plain http on a trusted network),
+`MOOONI_SKIP_SIGNATURE=1` (checksums only; not recommended).
 
 Verify a release by hand:
 ```sh
+TAG=v0.2.0   # the release you downloaded
 cosign verify-blob --bundle SHA256SUMS.sigstore.json SHA256SUMS \
-  --certificate-identity-regexp '^https://github.com/carlsatina/moooni/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity "https://github.com/carlsatina/moooni/.github/workflows/release.yml@refs/tags/$TAG" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum -c --ignore-missing SHA256SUMS
 ```

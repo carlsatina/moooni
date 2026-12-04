@@ -4,7 +4,7 @@
  *  - production profile: one role per container, scaled independently.
  */
 import { createServer } from 'node:http';
-import { createLogger, loadConfig } from '@moooni/shared';
+import { SecretBox, createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { createQueue } from '@moooni/queue';
 import { createArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgUsageStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse } from '@moooni/telemetry-storage';
@@ -12,6 +12,7 @@ import { SUPPORTED_EVENT_TYPES, runAllMigrations, startWorker, type WorkerRuntim
 import { buildIngestionServer, createIngestion, type IngestionRuntime } from '@moooni/ingestion';
 import { buildApp, bootstrapFirstAdmin } from './index.ts';
 import { passwordProblem } from './services/passwords.ts';
+import { encryptLegacyMonitorSecrets } from './services/monitor-secrets.ts';
 
 const config = loadConfig();
 const logger = createLogger('moooni', config.logLevel);
@@ -20,6 +21,8 @@ if (config.migrateOnStart) await runAllMigrations(config.databaseUrl, { log: (m)
 
 const pool = createPgPool(config.databaseUrl, config.dbPoolMax);
 const prisma = createPrisma({ url: config.databaseUrl, maxConnections: config.dbPoolMax });
+// The process that migrates also encrypts monitor headers stored before encryption existed.
+if (config.migrateOnStart && config.encryptionKey) await encryptLegacyMonitorSecrets(prisma, new SecretBox(config.encryptionKey), logger);
 const closers: (() => Promise<void>)[] = [];
 
 if (config.roles.has('api')) {

@@ -16,7 +16,7 @@ import {
   type Pool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse, applyClickHouseRetention, TenantRetentionPurge } from '@moooni/telemetry-storage';
 import { TenantRetentionJob } from './tenant-retention.ts';
 import type { PrismaClient } from '@moooni/database';
-import { TelemetryWorker } from './telemetry-worker.ts';
+import { TelemetryWorker, prismaLiveProjects } from './telemetry-worker.ts';
 import { Maintenance, type Exclusive } from './maintenance.ts';
 import { BillingJob } from './billing.ts';
 import { InfraProcessor } from './infra/processor.ts';
@@ -29,7 +29,7 @@ import { SsrfGuard } from '@moooni/uptime';
 import { ErrorProcessor } from './errors/processor.ts';
 import { SourceMapSymbolicator, prismaSourceMapLookup } from './errors/sourcemaps.ts';
 
-export { TelemetryWorker, SUPPORTED_EVENT_TYPES } from './telemetry-worker.ts';
+export { TelemetryWorker, SUPPORTED_EVENT_TYPES, prismaLiveProjects } from './telemetry-worker.ts';
 export { Maintenance } from './maintenance.ts';
 export { BillingJob, backoffMs } from './billing.ts';
 export { TenantRetentionJob } from './tenant-retention.ts';
@@ -87,6 +87,7 @@ export async function startWorker(
   maintenance.start();
   const queue = createQueue({ ...config.queue, maxPendingEvents: config.ingest.maxQueueEvents }, pool);
   const worker = new TelemetryWorker({
+    liveProjects: prismaLiveProjects(prisma),
     queue,
     logs: logStore,
     analytics,
@@ -110,6 +111,7 @@ export async function startWorker(
     perOrgConcurrency: config.uptime.perOrgConcurrency,
     // A confirmed status change is evaluated at once instead of waiting for the next evaluation round.
     onStatusChange: (c) => evaluateUptime(c.monitor.projectId),
+    box: config.encryptionKey ? new SecretBox(config.encryptionKey) : null,
   });
   uptime.start();
   alerts.start();

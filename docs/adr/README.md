@@ -37,5 +37,6 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0030 | Project-scoped access for members | Accepted |
 | 0031 | White-label branding | Accepted |
 | 0032 | Usage reports and billing hook | Accepted |
-| 0033 | npm packages, signed agent releases and the install script | Accepted |
+| 0033 | npm packages, signed agent releases and the install script | Accepted (installer verification amended by 0035) |
 | 0034 | Project website from the repository's markdown | Accepted |
+| 0035 | Fixes from the 2026-12-05 security review | Accepted |

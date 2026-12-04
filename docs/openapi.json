@@ -21441,6 +21441,7 @@
         "tags": [
           "uptime"
         ],
+        "description": "Runs a check once. With `monitorId`, headers and body left out or sent as \"[hidden]\" are taken from that monitor.",
         "requestBody": {
           "required": true,
           "content": {
@@ -21601,6 +21602,10 @@
                     "type": "integer",
                     "minimum": 1000,
                     "maximum": 30000
+                  },
+                  "monitorId": {
+                    "type": "string",
+                    "format": "uuid"
                   }
                 }
               }

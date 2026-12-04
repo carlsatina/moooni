@@ -22,8 +22,12 @@ docker run --rm --add-host=host.docker.internal:host-gateway -e PORT="$PORT" -e 
   fail() { echo "FAILED - $1" >&2; exit 1; }
   mkdir -p /stub
   SRV=http://host.docker.internal:$PORT
-  export MOOONI_RELEASE_URL=$SRV/good
   run() { sh /install.sh > /tmp/out 2>&1; }
+
+  # Mirrors: https only unless allowed explicitly, and only for an exact version.
+  MOOONI_RELEASE_URL=$SRV/good MOOONI_VERSION=$VERSION run && fail "accepts a plain-http mirror" || grep -q "must be https" /tmp/out && pass "refuses a plain-http mirror without MOOONI_ALLOW_HTTP=1"
+  MOOONI_RELEASE_URL=https://mirror.test/x MOOONI_ALLOW_HTTP=1 run && fail "accepts a mirror without a version" || grep -q "needs MOOONI_VERSION" /tmp/out && pass "refuses a mirror without MOOONI_VERSION"
+  export MOOONI_RELEASE_URL=$SRV/good MOOONI_VERSION=$VERSION MOOONI_ALLOW_HTTP=1
 
   run && fail "installs without cosign" || grep -q "cosign is required" /tmp/out && pass "refuses without cosign"
 
@@ -37,7 +41,7 @@ docker run --rm --add-host=host.docker.internal:host-gateway -e PORT="$PORT" -e 
 
   mkdir -p /etc/systemd  # systemd layout present, but not running (container)
   MOOONI_URL=https://monitor.acme.test MOOONI_API_KEY=mk_agt_0123456789abcdef run || { cat /tmp/out; fail "install"; }
-  grep -q -- "--certificate-identity-regexp ^https://github.com/carlsatina/moooni/\\\\.github/workflows/release\\\\.yml@refs/tags/v" /tmp/cosign-args || { cat /tmp/cosign-args; fail "cosign identity"; }
+  grep -q -- "--certificate-identity https://github.com/carlsatina/moooni/.github/workflows/release.yml@refs/tags/$VERSION " /tmp/cosign-args || { cat /tmp/cosign-args; fail "cosign identity (exact tag)"; }
   grep -q -- "--certificate-oidc-issuer https://token.actions.githubusercontent.com" /tmp/cosign-args || fail "cosign issuer"
   [ "$(/usr/local/bin/moooni-agent -version)" = "$VERSION" ] || fail "installed version"
   [ "$(stat -c %a /etc/moooni-agent)" = 700 ] && [ "$(stat -c %a /etc/moooni-agent/agent.env)" = 600 ] || fail "config permissions"
@@ -60,5 +64,11 @@ docker run --rm --add-host=host.docker.internal:host-gateway -e PORT="$PORT" -e 
   PATH="${PATH#/stub:}" MOOONI_RELEASE_URL=$SRV/nobundle MOOONI_SKIP_SIGNATURE=1 run || { cat /tmp/out; fail "skip signature"; }
   grep -q "WARNING: signature check skipped" /tmp/out && pass "MOOONI_SKIP_SIGNATURE=1 installs on checksums, with a warning"
   MOOONI_VERSION="latest; echo" run && fail "accepts a malformed version" || pass "rejects malformed MOOONI_VERSION"
+
+  # Downgrade: the mirror serves a different (older, validly signed) release than the one requested.
+  before="$(sha256sum /usr/local/bin/moooni-agent)"
+  MOOONI_VERSION=v9.9.9 run && fail "installs a different release than requested" || grep -q "not the requested v9.9.9" /tmp/out && pass "refuses a release other than the one requested"
+  grep -q -- "refs/tags/v9.9.9 " /tmp/cosign-args || fail "signature checked against the requested tag"
+  [ "$(sha256sum /usr/local/bin/moooni-agent)" = "$before" ] || fail "binary replaced after a version mismatch"
   echo "all install tests passed"
 '

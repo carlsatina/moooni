@@ -10,12 +10,16 @@
 #   MOOONI_VERSION              release tag such as v0.2.0 (default: the latest release)
 #   MOOONI_SKIP_SIGNATURE=1     checksums only, without cosign (not recommended)
 #   MOOONI_NO_START=1           install without enabling or starting the service
-#   MOOONI_RELEASE_URL          download from this base URL instead of GitHub (mirrors)
+#   MOOONI_RELEASE_URL          download from this base URL instead of GitHub (mirrors); needs MOOONI_VERSION
+#   MOOONI_ALLOW_HTTP=1         allow a plain-http MOOONI_RELEASE_URL (a mirror on a trusted network only)
 #   MOOONI_BIN_DIR, MOOONI_CONFIG_DIR, MOOONI_SYSTEMD_DIR  install locations
+#
+# The signature must come from the release workflow run for exactly the requested tag, and the binary must report
+# that version, so an older (validly signed) release cannot be passed off as the one asked for.
 set -eu
 
 REPO="carlsatina/moooni"
-SIGNER="^https://github.com/${REPO}/\.github/workflows/release\.yml@refs/tags/v"
+SIGNER_PREFIX="https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/"
 ISSUER="https://token.actions.githubusercontent.com"
 BIN_DIR="${MOOONI_BIN_DIR:-/usr/local/bin}"
 CONFIG_DIR="${MOOONI_CONFIG_DIR:-/etc/moooni-agent}"
@@ -44,28 +48,46 @@ if [ -n "$KEY" ]; then
   printf '%s' "$KEY" | grep -Eq '^mk_[A-Za-z0-9_]{8,200}$' || die "MOOONI_API_KEY does not look like a Moooni API key (mk_…)"
 fi
 VERSION="${MOOONI_VERSION:-latest}"
+valid_tag() { printf '%s' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$'; }
 if [ "$VERSION" != "latest" ]; then
-  printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$' || die "MOOONI_VERSION must be a release tag such as v0.2.0"
+  valid_tag "$VERSION" || die "MOOONI_VERSION must be a release tag such as v0.2.0"
 fi
+HTTP_OK=0
 if [ -n "${MOOONI_RELEASE_URL:-}" ]; then
   BASE="${MOOONI_RELEASE_URL%/}"
-elif [ "$VERSION" = "latest" ]; then
-  BASE="https://github.com/${REPO}/releases/latest/download"
-else
-  BASE="https://github.com/${REPO}/releases/download/${VERSION}"
+  [ "$VERSION" != "latest" ] || die "MOOONI_RELEASE_URL needs MOOONI_VERSION (the exact release tag the mirror serves)"
+  case "$BASE" in
+    https://*) ;;
+    http://*) [ "${MOOONI_ALLOW_HTTP:-}" = "1" ] || die "MOOONI_RELEASE_URL must be https (set MOOONI_ALLOW_HTTP=1 only for a mirror on a trusted network)"; HTTP_OK=1 ;;
+    *) die "MOOONI_RELEASE_URL must be an https URL" ;;
+  esac
 fi
 
 # ---- download ------------------------------------------------------------------------------------------------
+# HTTPS only (redirects included), unless a plain-http mirror was allowed explicitly.
+if [ "$HTTP_OK" = "1" ]; then PROTO='=https,http'; else PROTO='=https'; fi
 if command -v curl >/dev/null 2>&1; then
-  fetch() { curl -fsSL --proto '=https,http' --retry 3 -o "$2" "$1"; }
+  fetch() { curl -fsSL --proto "$PROTO" --proto-redir "$PROTO" --retry 3 -o "$2" "$1"; }
 elif command -v wget >/dev/null 2>&1; then
-  fetch() { wget -q -O "$2" "$1"; }
+  if [ "$HTTP_OK" = "0" ] && wget --help 2>&1 | grep -q -- '--https-only'; then
+    fetch() { wget -q --https-only -O "$2" "$1"; }
+  else
+    fetch() { wget -q -O "$2" "$1"; }
+  fi
 else
   die "curl or wget is required"
 fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
-say "downloading ${BINARY} from ${BASE}"
+if [ -z "${MOOONI_RELEASE_URL:-}" ]; then
+  if [ "$VERSION" = "latest" ]; then
+    fetch "https://api.github.com/repos/${REPO}/releases/latest" "${TMP}/latest.json" || die "could not look up the latest release of ${REPO}"
+    VERSION="$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${TMP}/latest.json" | head -n 1)"
+    valid_tag "$VERSION" || die "could not read the latest release tag of ${REPO}"
+  fi
+  BASE="https://github.com/${REPO}/releases/download/${VERSION}"
+fi
+say "downloading ${BINARY} ${VERSION} from ${BASE}"
 for f in SHA256SUMS SHA256SUMS.sigstore.json "$BINARY" moooni-agent.service agent.env.example; do
   if ! fetch "${BASE}/${f}" "${TMP}/${f}"; then
     if [ "$f" = "SHA256SUMS.sigstore.json" ] && [ "${MOOONI_SKIP_SIGNATURE:-}" = "1" ]; then continue; fi
@@ -78,10 +100,10 @@ cd "$TMP"
 if [ "${MOOONI_SKIP_SIGNATURE:-}" = "1" ]; then
   say "WARNING: signature check skipped (MOOONI_SKIP_SIGNATURE=1); only checksums are verified"
 elif command -v cosign >/dev/null 2>&1; then
-  cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity-regexp "$SIGNER" \
+  cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "${SIGNER_PREFIX}${VERSION}" \
     --certificate-oidc-issuer "$ISSUER" SHA256SUMS >/dev/null 2>&1 \
-    || die "SHA256SUMS is not signed by the ${REPO} release workflow; refusing to install"
-  say "signature verified (release workflow of ${REPO})"
+    || die "SHA256SUMS is not signed by the ${REPO} release workflow for ${VERSION}; refusing to install"
+  say "signature verified (release workflow of ${REPO}, ${VERSION})"
 else
   die "cosign is required to verify the release signature (https://docs.sigstore.dev/cosign/system_config/installation/); set MOOONI_SKIP_SIGNATURE=1 to rely on checksums only"
 fi
@@ -93,6 +115,7 @@ for f in "$BINARY" moooni-agent.service agent.env.example; do
 done
 chmod 0755 "$BINARY"
 NEW_VERSION="$(./"$BINARY" -version 2>/dev/null)" || die "the downloaded binary does not run on this system"
+[ "$NEW_VERSION" = "$VERSION" ] || die "the downloaded binary is ${NEW_VERSION}, not the requested ${VERSION}; refusing to install"
 say "checksums verified (${NEW_VERSION})"
 
 # ---- install -------------------------------------------------------------------------------------------------

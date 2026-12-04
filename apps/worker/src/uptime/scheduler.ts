@@ -1,7 +1,7 @@
-import type { Logger } from '@moooni/shared';
+import type { Logger, SecretBox } from '@moooni/shared';
 import type { PrismaClient, UptimeMonitor } from '@moooni/database';
 import type { UptimeStore } from '@moooni/telemetry-storage';
-import { runCheck, type CheckConfig, type CheckResult, type SsrfGuard } from '@moooni/uptime';
+import { runCheck, splitSecrets, type CheckConfig, type CheckResult, type MonitorSecrets, type SsrfGuard } from '@moooni/uptime';
 import { nextState } from './state.ts';
 
 export interface StatusChange {
@@ -19,6 +19,8 @@ export interface UptimeSchedulerOptions {
   tickMs?: number;
   /** Called after a confirmed status change has been stored (alert engine). */
   onStatusChange?: (c: StatusChange) => Promise<void>;
+  /** Decrypts monitors' request headers and bodies (`secrets_enc`); null without MOOONI_ENCRYPTION_KEY. */
+  box?: SecretBox | null;
 }
 
 /**
@@ -31,7 +33,7 @@ export class UptimeScheduler {
   readonly #store: UptimeStore;
   readonly #guard: SsrfGuard;
   readonly #logger: Logger;
-  readonly #opts: Required<Omit<UptimeSchedulerOptions, 'onStatusChange'>> & Pick<UptimeSchedulerOptions, 'onStatusChange'>;
+  readonly #opts: Required<Omit<UptimeSchedulerOptions, 'onStatusChange' | 'box'>> & Pick<UptimeSchedulerOptions, 'onStatusChange' | 'box'>;
   readonly #running = new Map<string, number>(); // org → running checks
   readonly #inflight = new Set<Promise<void>>();
   #timer: NodeJS.Timeout | null = null;
@@ -107,10 +109,26 @@ export class UptimeScheduler {
     }
   }
 
+  /** The full check: stored config plus the decrypted request headers and body (or ones from before encryption). */
+  #checkConfig(m: UptimeMonitor): CheckConfig {
+    const { config, secrets: legacy } = splitSecrets(m.config as Record<string, unknown>);
+    let secrets: MonitorSecrets = legacy;
+    if (m.secretsEnc) {
+      if (!this.#opts.box) throw new Error('MOOONI_ENCRYPTION_KEY is not set, so this monitor\'s request headers cannot be read');
+      secrets = { ...legacy, ...(JSON.parse(this.#opts.box.decrypt(m.secretsEnc)) as MonitorSecrets) };
+    }
+    return { ...config, ...secrets, kind: m.kind } as CheckConfig;
+  }
+
   /** Runs one check and records it: result row, monitor state, status history, status-change hook. */
   async run(m: UptimeMonitor): Promise<CheckResult> {
     const at = new Date();
-    const result = await runCheck(this.#guard, { kind: m.kind, ...(m.config as object) } as CheckConfig, m.timeoutMs);
+    let result: CheckResult;
+    try {
+      result = await runCheck(this.#guard, this.#checkConfig(m), m.timeoutMs);
+    } catch (err) {
+      result = { ok: false, latencyMs: 0, error: (err as Error).message };
+    }
     const scope = { organizationId: m.organizationId, projectId: m.projectId };
     await this.#store.insert([{ ...scope, monitorId: m.id, ts: at, ok: result.ok, statusCode: result.statusCode ?? null, latencyMs: result.latencyMs, error: result.error ?? null }]);
     // Re-read the counters: the monitor may have been edited, paused or deleted while the check ran.

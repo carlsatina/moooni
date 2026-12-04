@@ -20,6 +20,11 @@ export function createPgPool(url: string, max = 10): pg.Pool {
   return pool;
 }
 export type { Pool } from 'pg';
+/** Size of the PostgreSQL database (metadata, plus telemetry in the PostgreSQL storage profile). */
+export async function postgresDatabaseBytes(pool: pg.Pool): Promise<number> {
+  const { rows } = await pool.query<{ db: string }>('SELECT pg_database_size(current_database())::bigint AS db');
+  return Number(rows[0]?.db ?? 0);
+}
 export { MetricsBuffer, LATENCY_BUCKET_BOUNDS } from './metrics-buffer.ts';
 export * from './analytics-types.ts';
 export { PgAnalyticsStore } from './pg/analytics-store.ts';

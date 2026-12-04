@@ -243,6 +243,13 @@ describe('alerting', () => {
     expect(await incidents('active')).toHaveLength(2); // grouped per rule by default
   });
 
+  it('limits channel tests to 10 a minute per user', async () => {
+    const { channelId } = await setup();
+    const test = () => call(ctx, s, 'POST', `/api/v1/organizations/${s.orgId}/channels/${channelId}/test`);
+    for (let i = 0; i < 10; i++) expect((await test()).statusCode, `call ${i + 1}`).toBe(200);
+    expect((await test()).statusCode).toBe(429);
+  });
+
   it('enforces permissions and keeps channel secrets out of responses', async () => {
     const { channelId } = await setup();
     const list = (await call(ctx, s, 'GET', `/api/v1/organizations/${s.orgId}/channels`)).json().data;

@@ -5,7 +5,7 @@
 | Data | Where | Needed for | How |
 |---|---|---|---|
 | **PostgreSQL** | `postgres-data` volume | Everything: users, organizations, projects, keys, alert rules, incidents, issues, settings; all telemetry in the lightweight profile | `pg_dump` (below) |
-| **`MOOONI_ENCRYPTION_KEY`** | your `.env` / secret store | Notification channel secrets and two-factor secrets in the database are encrypted with it | Store it apart from the database backups, in a password manager or secret store. **Without it, restored channel and TOTP secrets are unreadable.** |
+| **`MOOONI_ENCRYPTION_KEY`** | your `.env` / secret store | Notification channel secrets, two-factor secrets and uptime monitors' request headers in the database are encrypted with it | Store it apart from the database backups, in a password manager or secret store. **Without it, restored channel and TOTP secrets are unreadable.** |
 | **ClickHouse** (production profile) | `clickhouse-data` volume | Telemetry: logs, errors, metrics, traces, analytics, uptime results | `BACKUP DATABASE` (below) |
 | Source maps | `artifacts` volume, or the S3 bucket | De-minified stack traces for new errors | Optional: CI can upload them again for the releases you still need |
 | Redis (production profile) | `redis-data` volume | Events accepted but not yet written (seconds of backlog) | Not backed up. Losing it loses at most the unprocessed backlog |

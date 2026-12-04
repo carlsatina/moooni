@@ -35,7 +35,7 @@ otherwise.
 
 | Variable | Default | Description |
 |---|---|---|
-| `MOOONI_ENCRYPTION_KEY` | – (**required in production**) | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts notification channel secrets and TOTP secrets. Back it up with the database; it cannot be changed later without losing those secrets. |
+| `MOOONI_ENCRYPTION_KEY` | – (**required in production**) | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts notification channel secrets, TOTP secrets and uptime monitors' request headers and bodies. Back it up with the database; it cannot be changed later without losing those secrets. |
 | `COOKIE_SECURE` | `true` in production | Session cookie only over HTTPS. |
 | `SESSION_TTL_HOURS` | `168` | Lifetime of a sign-in session. |
 | `BOOTSTRAP_ADMIN_EMAIL` | – | With the next three: creates the first super administrator and organization at start when no user exists (instead of the setup page). |
