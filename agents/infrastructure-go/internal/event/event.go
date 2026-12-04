@@ -15,6 +15,7 @@ type Event struct {
 	Environment   string         `json:"environment,omitempty"`
 	HostID        string         `json:"host_id,omitempty"`
 	ContainerID   string         `json:"container_id,omitempty"`
+	Service       string         `json:"service,omitempty"`
 	Severity      string         `json:"severity,omitempty"`
 	Data          any            `json:"data"`
 	Attributes    map[string]any `json:"attributes,omitempty"`

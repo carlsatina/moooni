@@ -47,6 +47,7 @@ type Docker struct {
 	version string
 	prev    map[string]sample
 	inspect map[string]inspectInfo // cached per container id + state
+	logPos  map[string]time.Time   // newest log line read per container
 	mu      sync.Mutex
 }
 
@@ -58,12 +59,13 @@ type sample struct {
 type inspectInfo struct {
 	state, health, startedAt string
 	restarts                 int
+	tty                      bool
 }
 
 const maxContainers = 200
 
 func NewDocker(socket string) *Docker {
-	d := &Docker{prev: map[string]sample{}, inspect: map[string]inspectInfo{}}
+	d := &Docker{prev: map[string]sample{}, inspect: map[string]inspectInfo{}, logPos: map[string]time.Time{}}
 	if strings.HasPrefix(socket, "http://") || strings.HasPrefix(socket, "https://") {
 		d.base = strings.TrimRight(socket, "/")
 		d.client = &http.Client{Timeout: 10 * time.Second}
@@ -183,7 +185,10 @@ func (d *Docker) fill(ctx context.Context, c *Container, item listItem) {
 	if !ok || info.state != item.State {
 		var in struct {
 			RestartCount int `json:"RestartCount"`
-			State        struct {
+			Config       struct {
+				Tty bool `json:"Tty"`
+			} `json:"Config"`
+			State struct {
 				StartedAt string `json:"StartedAt"`
 				Health    *struct {
 					Status string `json:"Status"`
@@ -191,7 +196,7 @@ func (d *Docker) fill(ctx context.Context, c *Container, item listItem) {
 			} `json:"State"`
 		}
 		if err := d.get(ctx, "/containers/"+item.ID+"/json", &in); err == nil {
-			info = inspectInfo{state: item.State, restarts: in.RestartCount, startedAt: in.State.StartedAt}
+			info = inspectInfo{state: item.State, restarts: in.RestartCount, startedAt: in.State.StartedAt, tty: in.Config.Tty}
 			if in.State.Health != nil {
 				info.health = in.State.Health.Status
 			}

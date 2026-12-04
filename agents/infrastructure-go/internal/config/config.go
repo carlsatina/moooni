@@ -12,36 +12,41 @@ import (
 )
 
 type Config struct {
-	Endpoint       string        // MOOONI_URL, e.g. https://monitor.example.com
-	APIKey         string        // MOOONI_API_KEY (an Agent ingestion key, mk_agt_…)
-	HostID         string        // MOOONI_HOST_ID; default: machine id, else hostname
-	Hostname       string        // MOOONI_HOSTNAME; default: os.Hostname()
-	Environment    string        // MOOONI_ENVIRONMENT
-	Interval       time.Duration // MOOONI_INTERVAL; metrics collection interval (default 30s, min 5s)
-	HeartbeatEvery time.Duration // MOOONI_HEARTBEAT_INTERVAL (default 60s)
-	Docker         bool          // MOOONI_DOCKER (default true; skipped silently when the socket is missing)
-	DockerSocket   string        // MOOONI_DOCKER_SOCKET (default /var/run/docker.sock); http(s)://host:port for a socket proxy
-	BufferDir      string        // MOOONI_BUFFER_DIR; on-disk buffer while the server is unreachable
-	BufferMaxBytes int64         // MOOONI_BUFFER_MAX_MB (default 64)
-	HostRoot       string        // MOOONI_HOST_ROOT; mount point of the host's / when running in a container (e.g. /host)
-	ExcludeFS      []string      // MOOONI_EXCLUDE_FS; filesystem types to skip
-	Debug          bool          // MOOONI_DEBUG
+	Endpoint          string        // MOOONI_URL, e.g. https://monitor.example.com
+	APIKey            string        // MOOONI_API_KEY (an Agent ingestion key, mk_agt_…)
+	HostID            string        // MOOONI_HOST_ID; default: machine id, else hostname
+	Hostname          string        // MOOONI_HOSTNAME; default: os.Hostname()
+	Environment       string        // MOOONI_ENVIRONMENT
+	Interval          time.Duration // MOOONI_INTERVAL; metrics collection interval (default 30s, min 5s)
+	HeartbeatEvery    time.Duration // MOOONI_HEARTBEAT_INTERVAL (default 60s)
+	Docker            bool          // MOOONI_DOCKER (default true; skipped silently when the socket is missing)
+	DockerSocket      string        // MOOONI_DOCKER_SOCKET (default /var/run/docker.sock); http(s)://host:port for a socket proxy
+	BufferDir         string        // MOOONI_BUFFER_DIR; on-disk buffer while the server is unreachable
+	BufferMaxBytes    int64         // MOOONI_BUFFER_MAX_MB (default 64)
+	HostRoot          string        // MOOONI_HOST_ROOT; mount point of the host's / when running in a container (e.g. /host)
+	ExcludeFS         []string      // MOOONI_EXCLUDE_FS; filesystem types to skip
+	Debug             bool          // MOOONI_DEBUG
+	DockerLogs        bool          // MOOONI_DOCKER_LOGS (default false): ship container stdout/stderr as logs
+	DockerLogsEvery   time.Duration // MOOONI_DOCKER_LOGS_INTERVAL (default 10s, min 2s)
+	DockerLogsInclude []string      // MOOONI_DOCKER_LOGS_INCLUDE: container name prefixes (comma-separated); empty = all
+	DockerLogsExclude []string      // MOOONI_DOCKER_LOGS_EXCLUDE: container name prefixes to skip
 }
 
 func Load(getenv func(string) string) (Config, error) {
 	c := Config{
-		Endpoint:       strings.TrimRight(getenv("MOOONI_URL"), "/"),
-		APIKey:         getenv("MOOONI_API_KEY"),
-		HostID:         getenv("MOOONI_HOST_ID"),
-		Hostname:       getenv("MOOONI_HOSTNAME"),
-		Environment:    getenv("MOOONI_ENVIRONMENT"),
-		Interval:       30 * time.Second,
-		HeartbeatEvery: 60 * time.Second,
-		Docker:         true,
-		DockerSocket:   "/var/run/docker.sock",
-		BufferDir:      getenv("MOOONI_BUFFER_DIR"),
-		BufferMaxBytes: 64 << 20,
-		HostRoot:       getenv("MOOONI_HOST_ROOT"),
+		Endpoint:        strings.TrimRight(getenv("MOOONI_URL"), "/"),
+		APIKey:          getenv("MOOONI_API_KEY"),
+		HostID:          getenv("MOOONI_HOST_ID"),
+		Hostname:        getenv("MOOONI_HOSTNAME"),
+		Environment:     getenv("MOOONI_ENVIRONMENT"),
+		Interval:        30 * time.Second,
+		HeartbeatEvery:  60 * time.Second,
+		Docker:          true,
+		DockerSocket:    "/var/run/docker.sock",
+		DockerLogsEvery: 10 * time.Second,
+		BufferDir:       getenv("MOOONI_BUFFER_DIR"),
+		BufferMaxBytes:  64 << 20,
+		HostRoot:        getenv("MOOONI_HOST_ROOT"),
 		ExcludeFS: []string{"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "nsfs",
 			"autofs", "devpts", "mqueue", "tracefs", "debugfs", "securityfs", "pstore", "bpf", "fusectl", "configfs",
 			"binfmt_misc", "hugetlbfs", "rpc_pipefs", "fuse.lxcfs", "efivarfs", "ramfs", "nfsd"},
@@ -76,6 +81,10 @@ func Load(getenv func(string) string) (Config, error) {
 	if v := getenv("MOOONI_DOCKER"); v != "" {
 		c.Docker = v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
 	}
+	c.DockerLogs = getenv("MOOONI_DOCKER_LOGS") == "1" || strings.EqualFold(getenv("MOOONI_DOCKER_LOGS"), "true")
+	c.DockerLogsEvery = dur("MOOONI_DOCKER_LOGS_INTERVAL", c.DockerLogsEvery, 2*time.Second)
+	c.DockerLogsInclude = list(getenv("MOOONI_DOCKER_LOGS_INCLUDE"))
+	c.DockerLogsExclude = list(getenv("MOOONI_DOCKER_LOGS_EXCLUDE"))
 	if v := getenv("MOOONI_DOCKER_SOCKET"); v != "" {
 		c.DockerSocket = v
 	}
@@ -122,4 +131,14 @@ func machineID(root string) string {
 		}
 	}
 	return ""
+}
+
+func list(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

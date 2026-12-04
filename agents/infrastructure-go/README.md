@@ -30,6 +30,9 @@ Measured (see `tests/performance/reports/agent-*.md`): ~7 MB memory, ~0.2–0.3 
 | `MOOONI_HOSTNAME` | host name | display name |
 | `MOOONI_DOCKER` | `true` | Docker module (disabled quietly when the socket is unreachable; retried every 5 min) |
 | `MOOONI_DOCKER_SOCKET` | `/var/run/docker.sock` | or `http://docker-socket-proxy:2375` |
+| `MOOONI_DOCKER_LOGS` | `false` | ship container stdout/stderr as logs (searchable in Logs, service = Compose service or container name) |
+| `MOOONI_DOCKER_LOGS_INTERVAL` | `10s` | how often new lines are read (min 2s) |
+| `MOOONI_DOCKER_LOGS_INCLUDE` / `_EXCLUDE` | all / none | comma-separated container name prefixes |
 | `MOOONI_BUFFER_DIR` | `$STATE_DIRECTORY/buffer` or `/var/lib/moooni-agent/buffer` | |
 | `MOOONI_BUFFER_MAX_MB` | `64` | ≈ days of metrics for one host |
 | `MOOONI_HOST_ROOT` | — | where the host's `/` is mounted when the agent runs in a container (e.g. `/host`) |
@@ -62,7 +65,7 @@ The image is distroless and runs as UID 65532. `--pid host` and the read-only ho
 disk and network figures instead of the container's own.
 
 **Docker socket access.** Read access to the socket is effectively root on the host. Prefer a socket proxy that
-allows only `GET /version`, `/containers` and `/containers/*/stats|json` (for example
+allows only `GET /version`, `/containers` and `/containers/*/stats|json` (plus `/containers/*/logs` with `MOOONI_DOCKER_LOGS`) (for example
 `tecnativa/docker-socket-proxy` with `CONTAINERS=1`), and set `MOOONI_DOCKER_SOCKET=http://proxy:2375`.
 On Docker Desktop (macOS/Windows) the socket inside containers is root-only, so a non-root agent cannot read it.
 
@@ -73,3 +76,13 @@ Go runs in Docker; no local toolchain is needed.
 ./build.sh                  # dist/moooni-agent-linux-{amd64,arm64} + SHA256SUMS
 docker build -t moooni-agent .   # image (add --platform linux/amd64,linux/arm64 with buildx for both)
 ```
+
+## Container logs
+With `MOOONI_DOCKER_LOGS=true` the agent reads new lines of every running container (or those matching
+`MOOONI_DOCKER_LOGS_INCLUDE`) through the read-only Engine API (`/containers/{id}/logs`) and sends them as `LOG` events
+with `container_id`, the container name / image / Compose project and the stream as attributes. Collection starts
+when a container is first seen — earlier history is not replayed — and continues without gaps or duplicates while
+the agent runs; lines produced while the agent is stopped are not read. The level is inferred from the line
+(`"level":"error"`, `level=warn`, `ERROR …`, `panic:` …); everything else is `INFO`. At most 1 000 lines per container
+per poll and 16 KB per line. With a socket proxy, `/containers/{id}/logs` is covered by the same `CONTAINERS=1` permission. Exclude the agent's own container if it logs
+at debug level.

@@ -82,7 +82,7 @@ func main() {
 		logger.Warn("disk buffer unavailable; events are dropped while the server is unreachable", "err", err)
 	}
 	tr := transport.New(transport.Options{Endpoint: cfg.Endpoint, APIKey: cfg.APIKey, UserAgent: version, Buffer: buf, Logger: logger})
-	logger.Info("moooni-agent started", "version", version, "endpoint", cfg.Endpoint, "host_id", cfg.HostID, "interval", cfg.Interval, "docker", cfg.Docker)
+	logger.Info("moooni-agent started", "version", version, "endpoint", cfg.Endpoint, "host_id", cfg.HostID, "interval", cfg.Interval, "docker", cfg.Docker, "docker_logs", cfg.DockerLogs)
 
 	a := &agent{cfg: cfg, host: host, docker: docker, tr: tr, buf: buf, logger: logger}
 	a.run(ctx)
@@ -99,6 +99,7 @@ type agent struct {
 	buf          *transport.DiskBuffer
 	logger       *slog.Logger
 	lastStatusAt time.Time
+	containers   []collect.Container // from the newest container sample (log collection reads these)
 }
 
 func (a *agent) run(ctx context.Context) {
@@ -112,6 +113,13 @@ func (a *agent) run(ctx context.Context) {
 	beats := time.NewTicker(a.cfg.HeartbeatEvery)
 	defer metrics.Stop()
 	defer beats.Stop()
+	var logTick <-chan time.Time
+	if a.docker != nil && a.cfg.DockerLogs {
+		t := time.NewTicker(a.cfg.DockerLogsEvery)
+		defer t.Stop()
+		logTick = t.C
+		a.logs(ctx) // registers running containers; lines are read from now on
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -120,8 +128,43 @@ func (a *agent) run(ctx context.Context) {
 			a.heartbeat(ctx)
 		case <-metrics.C:
 			a.collect(ctx)
+		case <-logTick:
+			a.logs(ctx)
 		}
 	}
+}
+
+// logs ships new container stdout/stderr lines as LOG events (MOOONI_DOCKER_LOGS).
+func (a *agent) logs(ctx context.Context) {
+	if !a.dockerOK {
+		return
+	}
+	if a.containers == nil {
+		c, err := a.docker.Collect(ctx)
+		if err != nil {
+			return
+		}
+		a.containers = c.Containers
+	}
+	lines := a.docker.Logs(ctx, a.containers, collect.LogOptions{Include: a.cfg.DockerLogsInclude, Exclude: a.cfg.DockerLogsExclude})
+	if len(lines) == 0 {
+		return
+	}
+	events := make([]event.Event, 0, len(lines))
+	for _, l := range lines {
+		e := a.stamp(event.New("LOG", l.Time, map[string]any{"message": l.Message, "logger": l.Container.Name}))
+		e.ContainerID, e.Severity = l.Container.ID, l.Severity
+		e.Service = l.Container.ComposeService
+		if e.Service == "" {
+			e.Service = l.Container.Name
+		}
+		e.Attributes = map[string]any{"container.name": l.Container.Name, "container.image": l.Container.Image, "log.stream": l.Stream}
+		if l.Container.ComposeProject != "" {
+			e.Attributes["compose.project"] = l.Container.ComposeProject
+		}
+		events = append(events, e)
+	}
+	a.tr.Deliver(ctx, events)
 }
 
 func (a *agent) stamp(e event.Event) event.Event {
@@ -138,6 +181,7 @@ func (a *agent) collect(ctx context.Context) {
 		}
 		if a.dockerOK {
 			if c, err := a.docker.Collect(ctx); err == nil {
+				a.containers = c.Containers
 				events = append(events, a.stamp(event.New("METRIC", now, c)))
 			} else {
 				a.dockerOK = false
