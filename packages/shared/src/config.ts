@@ -35,7 +35,12 @@ export interface Config {
   retention: { logsDays: number; analyticsDays: number; analyticsRollupDays: number; errorsDays: number; metricsDays: number; metricsRollupDays: number; uptimeDays: number; uptimeRollupDays: number; tracesDays: number; tracesRollupDays: number; platformMetricsDays: number };
   traces: { maxNamesPerProject: number };
   analytics: { geoipDbPath: string | undefined };
-  artifacts: { dir: string; maxSourceMapBytes: number };
+  artifacts: {
+    driver: 'fs' | 's3';
+    dir: string;
+    maxSourceMapBytes: number;
+    s3: { bucket: string; region: string; endpoint?: string; forcePathStyle?: boolean; accessKeyId?: string; secretAccessKey?: string; prefix?: string };
+  };
   uptime: {
     /** Internal ranges uptime checks and webhooks may reach (default: none — private addresses are refused). */
     allowCidrs: string[];
@@ -128,8 +133,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     smtp: { url: env.SMTP_URL || undefined, from: env.SMTP_FROM || 'Moooni <noreply@localhost>' },
     analytics: { geoipDbPath: env.GEOIP_DB_PATH || undefined },
     artifacts: {
+      driver: env.ARTIFACTS_DRIVER === 's3' ? 's3' : 'fs',
       dir: env.ARTIFACTS_DIR || './data/artifacts',
       maxSourceMapBytes: int(env, 'SOURCEMAP_MAX_BYTES', 50 * 1024 * 1024),
+      s3: {
+        bucket: env.ARTIFACTS_S3_BUCKET ?? '',
+        region: env.ARTIFACTS_S3_REGION || 'us-east-1',
+        endpoint: env.ARTIFACTS_S3_ENDPOINT || undefined,
+        forcePathStyle: env.ARTIFACTS_S3_FORCE_PATH_STYLE === undefined ? undefined : bool(env, 'ARTIFACTS_S3_FORCE_PATH_STYLE', false),
+        accessKeyId: env.ARTIFACTS_S3_ACCESS_KEY_ID || undefined,
+        secretAccessKey: env.ARTIFACTS_S3_SECRET_ACCESS_KEY || undefined,
+        prefix: env.ARTIFACTS_S3_PREFIX || undefined,
+      },
     },
     uptime: {
       allowCidrs: (env.UPTIME_ALLOW_CIDRS ?? '').split(',').map((s) => s.trim()).filter(Boolean),

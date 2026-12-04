@@ -11,7 +11,7 @@ import {
   PgTraceStore,
   PgPlatformMetricsStore,
   PgRetentionManager,
-  FsArtifactStore,
+  createArtifactStore,
   type Pool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse, applyClickHouseRetention } from '@moooni/telemetry-storage';
 import type { PrismaClient } from '@moooni/database';
 import { TelemetryWorker } from './telemetry-worker.ts';
@@ -87,7 +87,7 @@ export async function startWorker(
     errors: new ErrorProcessor(
       issueStore,
       logger,
-      new SourceMapSymbolicator(prismaSourceMapLookup(prisma), new FsArtifactStore(config.artifacts.dir)),
+      new SourceMapSymbolicator(prismaSourceMapLookup(prisma), createArtifactStore(config.artifacts)),
     ),
     infra: new InfraProcessor(prisma, metricStore),
     traces: new TraceProcessor(traceStore, config.traces.maxNamesPerProject),

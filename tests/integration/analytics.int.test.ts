@@ -1,12 +1,19 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { call, createCtx, createKey, createProject, drain, ingest, setupAdmin, telemetryRows, type Ctx, type Session } from './helpers.ts';
+import { buildMmdb } from '../../apps/ingestion/test/mmdb-fixture.ts';
 
 let ctx: Ctx;
 let s: Session;
 let project: string;
 let appId: string;
 let token: string;
-beforeAll(async () => (ctx = await createCtx({ TRUST_PROXY: 'true' })));
+// A local GeoIP database for the visitors' addresses (generated: no licensed database in the repository).
+const geoDb = join(mkdtempSync(join(tmpdir(), 'moooni-geo-')), 'country.mmdb');
+writeFileSync(geoDb, buildMmdb({ '203.0.113.0/24': { country: { iso_code: 'NL' } }, '198.51.100.0/24': { country: { iso_code: 'JP' } } }));
+beforeAll(async () => (ctx = await createCtx({ TRUST_PROXY: 'true', GEOIP_DB_PATH: geoDb })));
 afterAll(() => ctx.close());
 beforeEach(async () => {
   await ctx.reset();
@@ -100,6 +107,9 @@ describe('website analytics', () => {
     expect((await get(`breakdown/referrer?${qs}`)).data).toEqual([{ value: 'google.com', pageviews: 1, events: 0, visitors: 1, sessions: 1 }]);
     expect((await get(`breakdown/device?${qs}`)).data.map((r: { value: string }) => r.value).sort()).toEqual(['desktop', 'mobile']);
     expect((await get(`breakdown/event?${qs}`)).data[0]).toMatchObject({ value: 'purchase', events: 1 });
+    // Country from the local GeoIP database (the IP itself is never stored).
+    const countries = (await get(`breakdown/country?${qs}`)).data.map((r: { value: string; visitors: number }) => [r.value, r.visitors]).sort();
+    expect(countries).toEqual([['JP', 1], ['NL', 1]]);
 
     // Filters narrow every metric.
     const mobile = await get(`summary?${qs}&device=mobile`);

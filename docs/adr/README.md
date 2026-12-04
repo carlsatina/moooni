@@ -28,3 +28,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0021 | Ingestion quotas shared across replicas in Redis | Accepted |
 | 0022 | Fewer, larger ClickHouse writes: worker linger (async inserts rejected) | Accepted |
 | 0023 | Queue lease extension during long writes | Accepted |
+| 0024 | S3 artifact store | Accepted |
