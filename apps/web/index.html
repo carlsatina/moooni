@@ -5,13 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>Moooni</title>
-    <script>
-      // Apply theme before first paint to avoid a flash.
-      (function () {
-        var t = localStorage.getItem('moooni-theme');
-        if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('dark');
-      })();
-    </script>
+    <!-- Applies the theme before first paint (a file, not inline: the CSP allows no inline scripts). -->
+    <script src="/theme.js"></script>
   </head>
   <body>
     <div id="app"></div>

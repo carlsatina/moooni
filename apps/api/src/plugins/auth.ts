@@ -1,4 +1,4 @@
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyRequest } from 'fastify';
 import {
   AppError,
   forbidden,
@@ -11,6 +11,13 @@ import {
 import type { OrgRole } from '@moooni/database';
 import type { App, Principal, Services } from '../types.ts';
 import { SESSION_COOKIE } from '../services/sessions.ts';
+
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    /** Reachable without a session or API key (setup, login, logout). */
+    public?: boolean;
+  }
+}
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const TOUCH_INTERVAL_MS = 5 * 60_000;
@@ -67,7 +74,11 @@ export function registerAuth(app: App, s: Services): void {
         .catch(() => {});
   });
 
-  app.addHook('preHandler', async (req: FastifyRequest, _reply: FastifyReply) => {
+  // Default deny and CSRF, before the body is read: every route needs a caller unless it is marked
+  // `config: { public: true }` (setup, login, logout), so a handler that forgets its own check is still protected.
+  app.addHook('onRequest', async (req: FastifyRequest) => {
+    if (!req.routeOptions.url) return; // unknown route: 404
+    if (!req.principal && !req.routeOptions.config?.public) throw unauthenticated();
     const p = req.principal;
     if (p?.kind === 'user' && UNSAFE.has(req.method)) {
       const header = req.headers['x-csrf-token'];

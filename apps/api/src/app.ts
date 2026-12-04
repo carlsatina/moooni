@@ -34,6 +34,24 @@ export interface BuildOptions {
 
 const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
+/**
+ * Content Security Policy of the web app: scripts only from this origin (no inline scripts, no eval), no plugins, no
+ * framing, API calls only to this origin. Styles allow inline attributes (component libraries set them); images allow
+ * data: URIs (icons).
+ */
+export const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<App> {
   const app = Fastify({
     loggerInstance: s.logger as FastifyBaseLogger,
@@ -47,8 +65,19 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
     ajv: { customOptions: { removeAdditional: 'all', coerceTypes: 'array', useDefaults: true } },
   }).withTypeProvider<TypeBoxTypeProvider>();
 
+  const hsts = s.config.cookieSecure ? 'max-age=31536000' : null;
   app.addHook('onSend', async (req, reply) => {
     reply.header('x-request-id', req.id);
+    // Security headers on every response (docs/security.md, "HTTP headers").
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('referrer-policy', 'strict-origin-when-cross-origin');
+    reply.header('x-frame-options', 'DENY');
+    reply.header('cross-origin-opener-policy', 'same-origin');
+    reply.header('permissions-policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    if (hsts) reply.header('strict-transport-security', hsts);
+    // The web app gets a strict CSP; Swagger UI (/api/docs) relies on inline scripts and keeps its own.
+    const type = String(reply.getHeader('content-type') ?? '');
+    if (type.startsWith('text/html') && !req.url.startsWith('/api/docs')) reply.header('content-security-policy', CSP);
   });
 
   app.setErrorHandler((err: FastifyError | AppError, req, reply) => {

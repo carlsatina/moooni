@@ -1,6 +1,6 @@
 # Security model
 
-Status: Phase 1. Everything below is implemented and covered by tests in `tests/integration` unless marked *planned*.
+Status: Phase 7 hardening pass. Everything below is implemented and covered by tests in `tests/integration` and `tests/security` unless marked *planned*.
 
 ## Identities and credentials
 | Credential | Storage | Scope |
@@ -20,6 +20,10 @@ Ingestion keys are never accepted by the management API and vice versa. Keys sup
 with a grace period. Revocation reaches ingestion within `INGEST_KEY_CACHE_TTL_MS` (default 30 s).
 
 ## Authorization
+Every API route requires a caller (session or management key) unless it is explicitly marked public: setup status, setup,
+login and logout. The check and CSRF run before the request body is read, so a handler that forgets its own check is
+still protected (default deny).
+
 One permission matrix (`packages/shared/src/rbac.ts`), enforced server-side on every route:
 
 | Permission | VIEWER | OPERATOR | DEVELOPER | ADMIN | OWNER |
@@ -51,6 +55,10 @@ Users cannot grant a role above their own; an organization always keeps at least
 - Secrets stored for integrations use AES-256-GCM with `MOOONI_ENCRYPTION_KEY` (`SecretBox`; used from Phase 5).
 
 ## Errors and logs
+- Server logs never contain request headers or bodies: requests are logged as method, URL, address and request id, and
+  credential query parameters (`key`, `token`, `api_key`, `secret`, `password`, …) in URLs are replaced by `[redacted]`
+  (browser beacons send their key as `?key=`). Test: `packages/shared/test/logger.test.ts`.
+- Error responses carry a code, message and request id; never stack traces or internal paths.
 - SDKs filter sensitive keys and URL parameters before sending; ingestion scrubs `ERROR` events again
   (`scrubValue`/`scrubText` in `packages/telemetry-schema/src/errors.ts`): sensitive attribute/tag/breadcrumb keys,
   sensitive query parameters, `Bearer`/`Basic` credentials, Moooni keys and URL user-info become `[Filtered]`.
@@ -70,6 +78,21 @@ Users cannot grant a role above their own; an organization always keeps at least
 - Ingestion answers Private Network Access preflights so public sites can report to an instance on a private network;
   ingestion endpoints accept no cookies and every request is authenticated by key.
 
+## HTTP headers
+- Every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`,
+  `Cross-Origin-Opener-Policy: same-origin`, a restrictive `Permissions-Policy`, and `Strict-Transport-Security` when
+  `COOKIE_SECURE=true` (behind TLS).
+- The web app is served with a Content Security Policy (`CSP` in `apps/api/src/app.ts`): scripts only from the same
+  origin (no inline scripts, no `eval`), API calls only to the same origin, no plugins, no framing. Inline style
+  attributes are allowed. Swagger UI (`/api/docs`) keeps its own policy.
+
+## Automated security tests
+`tests/security/api.int.test.ts` reads the app's own OpenAPI spec, so new routes are covered without editing the test:
+- every non-public route answers 401 without a caller, and every cookie-authenticated write answers 403 without the CSRF token;
+- a member of another organization gets only 404 or 400 on any organization or project route (never data, never 403);
+- malformed input (bad dates, negative limits, SQL-like strings, oversized fields) never produces a 500 or leaks internals;
+- security headers, CSP and session cookie flags.
+
 ## Deployment hardening
 - Containers run as the unprivileged `node` user; PostgreSQL is not published by the compose file.
 - Put Moooni behind TLS (Traefik / Dokploy) and set `COOKIE_SECURE=true`, `TRUST_PROXY=true`.
@@ -77,6 +100,7 @@ Users cannot grant a role above their own; an organization always keeps at least
 
 ## Known gaps (planned)
 - MFA (TOTP) and OIDC SSO — Phase 8.
-- Rate limits are per process; multi-replica deployments need the Redis limiter (Phase 7).
-- SSRF protection for uptime checks lands with the uptime module (Phase 5).
-- Security test suite in `tests/security` (automated scans) — Phase 7 hardening.
+- Dependency advisories (`pnpm audit --prod`, 2026-12-04): `nodemailer` 7.0.13 (alert e-mail; fixed in ≥ 10.1.4, a major upgrade)
+  and `effect` (Prisma tooling) — upgrades pending.
+- No external dynamic scanner (e.g. OWASP ZAP) is run; the sweep above is the automated check.
+- The ingestion service's own responses (JSON only) do not set the browser security headers.

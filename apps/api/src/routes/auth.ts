@@ -71,13 +71,14 @@ export async function authRoutes(app: App, s: Services): Promise<void> {
 
   app.get(
     '/auth/setup-status',
-    { schema: { tags: ['auth'], response: { 200: Type.Object({ needsSetup: Type.Boolean() }) } } },
+    { config: { public: true }, schema: { tags: ['auth'], response: { 200: Type.Object({ needsSetup: Type.Boolean() }) } } },
     async () => ({ needsSetup: (await s.prisma.user.count()) === 0 }),
   );
 
   app.post(
     '/auth/setup',
     {
+      config: { public: true },
       schema: {
         tags: ['auth'],
         description:
@@ -108,6 +109,7 @@ export async function authRoutes(app: App, s: Services): Promise<void> {
   app.post(
     '/auth/login',
     {
+      config: { public: true },
       schema: {
         tags: ['auth'],
         body: Type.Object({ email: Email, password: Password }),
@@ -143,7 +145,7 @@ export async function authRoutes(app: App, s: Services): Promise<void> {
 
   app.post(
     '/auth/logout',
-    { schema: { tags: ['auth'], response: { 204: Type.Null() } } },
+    { config: { public: true }, schema: { tags: ['auth'], response: { 204: Type.Null() } } },
     async (req, reply) => {
       const token = req.cookies[SESSION_COOKIE];
       if (token) await s.prisma.session.deleteMany({ where: { id: sha256Hex(token) } });
