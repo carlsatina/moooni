@@ -1,7 +1,7 @@
 import type { ContainerMetricData, HostMetricData, NormalizedEvent, ProcessMetricData } from '@moooni/telemetry-schema';
 import type { TenantScope } from '../types.ts';
 import type { ContainerLatest, ContainerPoint, HostLatest, HostPoint, MetricStore, ProcessInstance, ProcessPoint, ProcessQuery, Series } from '../metric-types.ts';
-import { mergeBuckets, num, pickStep, plan, sum } from '../pg/metric-store.ts';
+import { int, mergeBuckets, num, pickStep, plan, sum } from '../pg/metric-store.ts';
 import { type ClickHouseClient, Params, chTime, iso, nz, rows } from './client.ts';
 import { dedupToken, freshEvents } from './dedup.ts';
 
@@ -35,10 +35,10 @@ export class ChMetricStore implements MetricStore {
       return {
         organization_id: e.organizationId, project_id: e.projectId, host_id: e.hostId, event_id: e.eventId, ts: chTime(e.ts),
         cpu_pct: d.cpu?.usage_pct ?? null, cpu_user: d.cpu?.user_pct ?? null, cpu_system: d.cpu?.system_pct ?? null,
-        cpu_iowait: d.cpu?.iowait_pct ?? null, cpu_steal: d.cpu?.steal_pct ?? null, cores: d.cpu?.cores ?? null,
+        cpu_iowait: d.cpu?.iowait_pct ?? null, cpu_steal: d.cpu?.steal_pct ?? null, cores: int(d.cpu?.cores),
         load1: d.load?.l1 ?? null, load5: d.load?.l5 ?? null, load15: d.load?.l15 ?? null,
-        mem_total: d.mem?.total ?? null, mem_used: d.mem?.used ?? null, mem_pct: d.mem?.used_pct ?? null,
-        swap_total: d.mem?.swap_total ?? null, swap_used: d.mem?.swap_used ?? null,
+        mem_total: int(d.mem?.total), mem_used: int(d.mem?.used), mem_pct: d.mem?.used_pct ?? null,
+        swap_total: int(d.mem?.swap_total), swap_used: int(d.mem?.swap_used),
         disk_used_pct: d.disks.length ? Math.max(...d.disks.map((x) => x.used_pct)) : null,
         disk_read_bps: d.disk_io.length ? sum(d.disk_io.map((x) => x.read_bps)) : null,
         disk_write_bps: d.disk_io.length ? sum(d.disk_io.map((x) => x.write_bps)) : null,

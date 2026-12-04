@@ -6,7 +6,7 @@ Source of truth for **what is done** and **what remains**. Plan and acceptance c
 Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. Partial work stays `[~]` with a note.
 
 **Current phase:** Phase 7 in progress (Redis queue done). Phase 6 complete (transactions, percentiles, Web Vitals, tracing in both SDKs, performance UI and trace waterfall). Phase 5 complete (uptime, alerting, incidents, notifications, UI). Phase 4 complete (agent benchmark PASS, container logs; real-systemd verification open). Phases 1 and 2 complete; Phase 3 complete except the 50 M-row log benchmark (needs ~30 GB disk).
-**Next up:** Phase 7 — production compose, correlation timeline, 10k ev/s benchmark. Test env: `TEST_STORAGE_DRIVER=clickhouse TEST_CLICKHOUSE_URL=http://moooni:moooni@127.0.0.1:8124/moooni_test`, `TEST_QUEUE_DRIVER=redis TEST_REDIS_URL=redis://127.0.0.1:6390` (docker containers `moooni-test-ch`, `moooni-test-redis`). Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; verify the systemd unit on a real systemd host.
+**Next up:** Phase 7 — correlation timeline, 10k ev/s benchmark (production stack), shared rate limits in Redis, OTLP, hardening. Test env: `TEST_STORAGE_DRIVER=clickhouse TEST_CLICKHOUSE_URL=http://moooni:moooni@127.0.0.1:8124/moooni_test`, `TEST_QUEUE_DRIVER=redis TEST_REDIS_URL=redis://127.0.0.1:6390` (docker containers `moooni-test-ch`, `moooni-test-redis`). Still open: Phase 3 50 M-row log run on a larger disk; S3 artifact store; verify the systemd unit on a real systemd host.
 
 ---
 
@@ -138,8 +138,8 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 ## Phase 7 — Scalability & correlation
 - [x] ClickHouse implementations of all stores (shared contract tests pass on PG + CH) — 2026-12-04 (ADR 0019): `STORAGE_DRIVER=clickhouse` + `CLICKHOUSE_URL`; logs, analytics, metrics (host/container/process + hourly rollups), traces, error occurrences and uptime results in ClickHouse; issues + counters, transaction-name registry, uptime status changes and platform self-metrics stay in PostgreSQL by design. The integration suite passes on both engines (PG 222 incl. unit; CH 84 integration) and CI runs both; store-level contract tests for analytics funnels/journeys/goals and issue idempotency (incl. ClickHouse failure + retry). TTL retention verified on every table; purge on project/org deletion.
 - [x] Redis queue implementation — 2026-12-04: `RedisQueue` (ADR 0018: sorted sets + Lua, lanes, visibility timeout, backoff, dead letter, bounded depth, cluster-safe hash tag), `QUEUE_DRIVER=redis` / `REDIS_URL`, used by API, ingestion and worker; contract suite on PG + Redis (`queue.contract.int.test.ts`), full integration suite passes on Redis (222 tests), CI runs it on both
-- [ ] `docker-compose.production.yml` (separate ingestion/worker, Traefik)
-- [ ] Materialized-view rollups, TTL retention
+- [x] `docker-compose.production.yml` (separate ingestion/worker, Traefik) — 2026-12-04: Traefik (Let's Encrypt, HTTP→HTTPS, `/api/v1/ingest/*` → ingestion replicas), api (migrates), ingestion ×N, worker ×N, PostgreSQL, ClickHouse, Redis (AOF everysec, noeviction); worker-only health endpoint (`WORKER_HEALTH_PORT` 3002) and role-aware image healthcheck; periodic worker jobs run on one replica at a time (PG advisory lock, tested). Verified locally: all containers healthy, seed data ingested through Traefik into ClickHouse, queue drained, reads via API. Guide: `docs/guides/production.md`. Found and fixed on the way: image lacked `notifications`/`uptime` manifests (CI now imports the server module graph inside the built image); fractional values for integer metric fields failed the insert (rounded now, contract test on both engines).
+- [~] Materialized-view rollups, TTL retention — 2026-12-04: TTL retention on every ClickHouse table (verified); `log_volume` is fed by a materialized view; the other rollups are recomputed by the worker into ReplacingMergeTree tables (ADR 0019) rather than MVs, because they need late-data recomputation and percentiles over whole periods.
 - [ ] Incident correlation timeline
 - [ ] Optional OTLP/HTTP ingestion
 - [ ] 10 000 ev/s benchmark report
@@ -232,3 +232,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-04 | Phase 7: ClickHouse trace store (transactions, spans, hourly histograms) |
 | 2026-12-04 | Phase 7: ClickHouse error occurrences (issues stay in PG; id claims keep counters exact), IssueStore contract test |
 | 2026-12-04 | Phase 7: ClickHouse uptime store; all telemetry stores available on ClickHouse |
+| 2026-12-04 | Phase 7: production compose (Traefik, split roles, ClickHouse, Redis), worker health endpoint, single-replica periodic jobs, image + metric-insert fixes |

@@ -18,10 +18,12 @@ COPY apps/web/package.json apps/web/
 COPY packages/api-client/package.json packages/api-client/
 COPY packages/database/package.json packages/database/prisma.config.ts packages/database/
 COPY packages/database/prisma packages/database/prisma
+COPY packages/notifications/package.json packages/notifications/
 COPY packages/queue/package.json packages/queue/
 COPY packages/shared/package.json packages/shared/
 COPY packages/telemetry-schema/package.json packages/telemetry-schema/
 COPY packages/telemetry-storage/package.json packages/telemetry-storage/
+COPY packages/uptime/package.json packages/uptime/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 
 # ---- web build ----
@@ -55,8 +57,9 @@ COPY --from=web --chown=node:node /app/apps/web/dist apps/web/dist
 # Persistent data (source maps); mount a volume at /data.
 RUN mkdir -p /data && chown node:node /data
 USER node
-EXPOSE 3000 3001
+EXPOSE 3000 3001 3002
+# Port by role: api (3000, also co-hosted roles), ingestion-only (3001), worker-only (3002).
 HEALTHCHECK --interval=15s --timeout=3s --start-period=40s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.MOOONI_ROLES==='ingestion'?process.env.INGESTION_PORT||3001:process.env.PORT||3000)+'/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" || exit 1
+  CMD node -e "const r=process.env.MOOONI_ROLES||'';const p=r==='ingestion'?process.env.INGESTION_PORT||3001:r==='worker'?process.env.WORKER_HEALTH_PORT||3002:process.env.PORT||3000;fetch('http://127.0.0.1:'+p+'/ready').then(x=>process.exit(x.ok?0:1)).catch(()=>process.exit(1))" || exit 1
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "apps/api/src/main.ts"]

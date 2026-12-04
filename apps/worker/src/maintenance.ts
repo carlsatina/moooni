@@ -6,6 +6,12 @@ const DAY = 86_400_000;
 const HOUR = 3_600_000;
 
 /**
+ * Runs `fn` unless another worker replica is running the job `name` right now (returns false then). The production
+ * profile runs several workers; periodic housekeeping only needs one of them per tick.
+ */
+export type Exclusive = (name: string, fn: () => Promise<void>) => Promise<boolean>;
+
+/**
  * Housekeeping: partitions ahead of time, retention, expired sessions and old analytics salts (hourly);
  * analytics daily rollups for today (every 5 minutes) and for yesterday (once after midnight).
  */
@@ -21,14 +27,16 @@ export class Maintenance {
   readonly #metricStore: MetricStore | null;
   readonly #uptimeStore: UptimeStore | null;
   readonly #traceStore: TraceStore | null;
+  readonly #exclusive: Exclusive;
   #metricHoursDone = false;
   constructor(
     retention: RetentionManager,
     analytics: AnalyticsStore,
     prisma: PrismaClient,
     logger: Logger,
-    stores: { metrics?: MetricStore; uptime?: UptimeStore; traces?: TraceStore } = {},
+    stores: { metrics?: MetricStore; uptime?: UptimeStore; traces?: TraceStore; exclusive?: Exclusive } = {},
   ) {
+    this.#exclusive = stores.exclusive ?? (async (_name, fn) => (await fn(), true));
     this.#metricStore = stores.metrics ?? null;
     this.#uptimeStore = stores.uptime ?? null;
     this.#traceStore = stores.traces ?? null;
@@ -77,21 +85,21 @@ export class Maintenance {
     const keep = `analytics.salt.${new Date().toISOString().slice(0, 10)}`;
     await this.#prisma.systemSetting.deleteMany({ where: { key: { startsWith: 'analytics.salt.', not: keep } } });
   }
+  /** One replica at a time: periodic jobs (and the initial rollups) go through the exclusive guard. */
+  guarded(job: 'maintenance' | 'rollups' | 'metric-rollups'): Promise<void> {
+    const fn = { maintenance: () => this.runOnce(), rollups: () => this.rollups(), 'metric-rollups': () => this.metricRollups() }[job];
+    return this.#exclusive(job, fn).then(
+      (ran) => void (ran || this.#logger.debug({ job }, 'skipped: running on another worker')),
+      (err) => this.#logger.error({ err, job }, 'maintenance job failed'),
+    );
+  }
+
   start(intervalMs = 3_600_000): void {
-    this.#timer ??= setInterval(
-      () => void this.runOnce().catch((err) => this.#logger.error({ err }, 'maintenance failed')),
-      intervalMs,
-    );
+    this.#timer ??= setInterval(() => void this.guarded('maintenance'), intervalMs);
     this.#timer.unref();
-    this.#rollupTimer ??= setInterval(
-      () => void this.rollups().catch((err) => this.#logger.error({ err }, 'analytics rollup failed')),
-      60 * 60_000,
-    );
+    this.#rollupTimer ??= setInterval(() => void this.guarded('rollups'), 60 * 60_000);
     this.#rollupTimer.unref();
-    this.#metricTimer ??= setInterval(
-      () => void this.metricRollups().catch((err) => this.#logger.error({ err }, 'metric rollup failed')),
-      10 * 60_000,
-    );
+    this.#metricTimer ??= setInterval(() => void this.guarded('metric-rollups'), 10 * 60_000);
     this.#metricTimer.unref();
   }
   stop(): void {

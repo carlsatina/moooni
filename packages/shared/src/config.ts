@@ -5,6 +5,8 @@ export interface Config {
   host: string;
   port: number;
   ingestionPort: number;
+  /** Health endpoint of a worker-only process (no API or ingestion server in it). */
+  workerHealthPort: number;
   logLevel: string;
   databaseUrl: string;
   dbPoolMax: number;
@@ -76,6 +78,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host: env.HOST ?? '0.0.0.0',
     port: int(env, 'PORT', 3000),
     ingestionPort: int(env, 'INGESTION_PORT', 3001),
+    workerHealthPort: int(env, 'WORKER_HEALTH_PORT', 3002),
     logLevel: env.LOG_LEVEL ?? (nodeEnv === 'production' ? 'info' : 'debug'),
     databaseUrl,
     dbPoolMax: int(env, 'DB_POOL_MAX', 10),

@@ -7,6 +7,8 @@ const HOUR = 3_600_000;
 const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
 export const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+/** Integer columns: the protocol allows any JSON number (e.g. averaged byte counts), the columns hold integers. */
+export const int = (v: number | null | undefined) => (v === null || v === undefined ? null : Math.round(v));
 const g = (r: Record<string, unknown>, k: string) => (r[k] as number | null | undefined) ?? null;
 
 export function pickStep(from: Date, to: Date, maxPoints: number): number {
@@ -45,9 +47,9 @@ export class PgMetricStore implements MetricStore {
       if (d.kind === 'host') {
         const row = [
           e.organizationId, e.projectId, e.hostId, e.eventId, ts,
-          d.cpu?.usage_pct ?? null, d.cpu?.user_pct ?? null, d.cpu?.system_pct ?? null, d.cpu?.iowait_pct ?? null, d.cpu?.steal_pct ?? null, d.cpu?.cores ?? null,
+          d.cpu?.usage_pct ?? null, d.cpu?.user_pct ?? null, d.cpu?.system_pct ?? null, d.cpu?.iowait_pct ?? null, d.cpu?.steal_pct ?? null, int(d.cpu?.cores),
           d.load?.l1 ?? null, d.load?.l5 ?? null, d.load?.l15 ?? null,
-          d.mem?.total ?? null, d.mem?.used ?? null, d.mem?.used_pct ?? null, d.mem?.swap_total ?? null, d.mem?.swap_used ?? null,
+          int(d.mem?.total), int(d.mem?.used), d.mem?.used_pct ?? null, int(d.mem?.swap_total), int(d.mem?.swap_used),
           d.disks.length ? Math.max(...d.disks.map((x) => x.used_pct)) : null,
           d.disk_io.length ? sum(d.disk_io.map((x) => x.read_bps)) : null,
           d.disk_io.length ? sum(d.disk_io.map((x) => x.write_bps)) : null,

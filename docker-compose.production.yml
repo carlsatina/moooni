@@ -1,0 +1,186 @@
+# Production profile (Phase 7): separate API / ingestion / worker containers behind Traefik, PostgreSQL for metadata,
+# ClickHouse for telemetry (ADR 0019), Redis for the ingestion queue (ADR 0018). One host; scale ingestion and workers
+# with INGESTION_REPLICAS / WORKER_REPLICAS. Guide: docs/guides/production.md.
+#
+#   cp .env.production.example .env   # set the passwords, MOOONI_ENCRYPTION_KEY, MOOONI_DOMAIN, ACME_EMAIL
+#   docker compose -f docker-compose.production.yml up -d
+name: moooni-prod
+
+x-moooni-env: &moooni-env
+  DATABASE_URL: postgresql://moooni:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/moooni
+  STORAGE_DRIVER: clickhouse
+  CLICKHOUSE_URL: http://moooni:${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD}@clickhouse:8123/moooni
+  QUEUE_DRIVER: redis
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
+  MOOONI_ENCRYPTION_KEY: ${MOOONI_ENCRYPTION_KEY:?set MOOONI_ENCRYPTION_KEY}
+  PUBLIC_URL: https://${MOOONI_DOMAIN:?set MOOONI_DOMAIN}
+  COOKIE_SECURE: 'true'
+  TRUST_PROXY: 'true' # Traefik is the only client of the app containers
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DB_POOL_MAX: ${DB_POOL_MAX:-10}
+  INGEST_MAX_QUEUE_EVENTS: ${INGEST_MAX_QUEUE_EVENTS:-1000000}
+  RETENTION_LOGS_DAYS: ${RETENTION_LOGS_DAYS:-14}
+  RETENTION_ANALYTICS_DAYS: ${RETENTION_ANALYTICS_DAYS:-90}
+  RETENTION_ERRORS_DAYS: ${RETENTION_ERRORS_DAYS:-30}
+  RETENTION_METRICS_DAYS: ${RETENTION_METRICS_DAYS:-7}
+  RETENTION_METRICS_ROLLUP_DAYS: ${RETENTION_METRICS_ROLLUP_DAYS:-90}
+  RETENTION_UPTIME_DAYS: ${RETENTION_UPTIME_DAYS:-30}
+  RETENTION_UPTIME_ROLLUP_DAYS: ${RETENTION_UPTIME_ROLLUP_DAYS:-400}
+  RETENTION_TRACES_DAYS: ${RETENTION_TRACES_DAYS:-7}
+  RETENTION_TRACES_ROLLUP_DAYS: ${RETENTION_TRACES_ROLLUP_DAYS:-90}
+  TRACES_MAX_NAMES_PER_PROJECT: ${TRACES_MAX_NAMES_PER_PROJECT:-1000}
+  SMTP_URL: ${SMTP_URL:-}
+  SMTP_FROM: ${SMTP_FROM:-Moooni <noreply@localhost>}
+  UPTIME_ALLOW_CIDRS: ${UPTIME_ALLOW_CIDRS:-}
+  ARTIFACTS_DIR: /data/artifacts
+  MIGRATE_ON_START: 'false'
+
+x-moooni: &moooni
+  image: ${MOOONI_IMAGE:-moooni:latest}
+  restart: unless-stopped
+  stop_grace_period: 30s
+  networks: [backend]
+
+services:
+  traefik:
+    image: traefik:v3.2
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=moooni-prod_backend
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.http.tls.certresolver=le
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:-}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+      # Ingestion bodies are bounded by the app (1 MB); give slow mobile clients time.
+      - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=60s
+      - --accesslog=false
+      - --log.level=WARN
+    ports:
+      - '${HTTP_PORT:-80}:80'
+      - '${HTTPS_PORT:-443}:443'
+    volumes:
+      # Read-only: Traefik only discovers the labelled containers. For stricter setups use a socket proxy.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - letsencrypt:/letsencrypt
+    networks: [backend]
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: moooni
+      POSTGRES_USER: moooni
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    shm_size: 256mb
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U moooni -d moooni']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks: [backend]
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: moooni
+      CLICKHOUSE_USER: moooni
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '0'
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    volumes: [clickhouse-data:/var/lib/clickhouse]
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:8123/ping || exit 1']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks: [backend]
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    # Queue durability (ADR 0018): AOF fsync every second; never evict queued jobs.
+    command: >-
+      redis-server --appendonly yes --appendfsync everysec --maxmemory ${REDIS_MAXMEMORY:-2gb}
+      --maxmemory-policy noeviction --requirepass ${REDIS_PASSWORD}
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    networks: [backend]
+
+  # Web UI and REST API. The only role that runs migrations.
+  api:
+    <<: *moooni
+    build: .
+    environment:
+      <<: *moooni-env
+      MOOONI_ROLES: api
+      MIGRATE_ON_START: 'true'
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    volumes: [artifacts:/data] # source maps: uploaded here, read by workers
+    depends_on:
+      postgres: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.moooni-app.rule=Host(`${MOOONI_DOMAIN}`)
+      - traefik.http.routers.moooni-app.entrypoints=websecure
+      - traefik.http.services.moooni-app.loadbalancer.server.port=3000
+      - traefik.http.services.moooni-app.loadbalancer.healthcheck.path=/ready
+      - traefik.http.services.moooni-app.loadbalancer.healthcheck.interval=10s
+
+  # Event intake (stateless; scale out). Only /api/v1/ingest/* is routed here.
+  ingestion:
+    <<: *moooni
+    environment:
+      <<: *moooni-env
+      MOOONI_ROLES: ingestion
+    deploy:
+      replicas: ${INGESTION_REPLICAS:-2}
+    depends_on:
+      api: { condition: service_healthy }
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.moooni-ingest.rule=Host(`${MOOONI_DOMAIN}`) && PathPrefix(`/api/v1/ingest/`)
+      - traefik.http.routers.moooni-ingest.entrypoints=websecure
+      - traefik.http.routers.moooni-ingest.priority=100
+      - traefik.http.services.moooni-ingest.loadbalancer.server.port=3001
+      - traefik.http.services.moooni-ingest.loadbalancer.healthcheck.path=/ready
+      - traefik.http.services.moooni-ingest.loadbalancer.healthcheck.interval=10s
+
+  # Queue consumers, uptime checks, alerting, rollups and retention (periodic jobs run on one replica at a time).
+  worker:
+    <<: *moooni
+    environment:
+      <<: *moooni-env
+      MOOONI_ROLES: worker
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2}
+    volumes: [artifacts:/data]
+    depends_on:
+      api: { condition: service_healthy }
+
+networks:
+  backend:
+
+volumes:
+  postgres-data:
+  clickhouse-data:
+  redis-data:
+  artifacts:
+  letsencrypt:

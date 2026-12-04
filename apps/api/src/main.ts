@@ -3,6 +3,7 @@
  *  - lightweight profile: api,ingestion,worker in one process (ingestion co-hosted on the API port)
  *  - production profile: one role per container, scaled independently.
  */
+import { createServer } from 'node:http';
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
 import { createQueue } from '@moooni/queue';
@@ -79,6 +80,20 @@ let worker: WorkerRuntime | null = null;
 if (config.roles.has('worker')) {
   worker = await startWorker(config, pool, prisma, logger);
   closers.push(() => worker!.stop());
+  if (!config.roles.has('api') && !config.roles.has('ingestion')) {
+    // Worker-only container: a minimal health endpoint for the orchestrator (no other HTTP surface).
+    const health = createServer((req, res) => {
+      const path = (req.url ?? '').split('?')[0];
+      if (path === '/health') return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok"}');
+      if (path !== '/ready') return void res.writeHead(404).end();
+      pool.query('SELECT 1').then(
+        () => res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ready"}'),
+        () => res.writeHead(503, { 'content-type': 'application/json' }).end('{"status":"database unavailable"}'),
+      );
+    });
+    await new Promise<void>((resolve) => health.listen(config.workerHealthPort, config.host, resolve));
+    closers.push(() => new Promise<void>((resolve) => health.close(() => resolve())));
+  }
 }
 
 let stopping = false;

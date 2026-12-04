@@ -14,7 +14,7 @@ import {
   type Pool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse, applyClickHouseRetention } from '@moooni/telemetry-storage';
 import type { PrismaClient } from '@moooni/database';
 import { TelemetryWorker } from './telemetry-worker.ts';
-import { Maintenance } from './maintenance.ts';
+import { Maintenance, type Exclusive } from './maintenance.ts';
 import { InfraProcessor } from './infra/processor.ts';
 import { TraceProcessor } from './traces/processor.ts';
 import { UptimeScheduler } from './uptime/scheduler.ts';
@@ -68,10 +68,15 @@ export async function startWorker(
     config.encryptionKey ? new SecretBox(config.encryptionKey) : null,
     logger,
   );
-  const maintenance = new Maintenance(retention, analytics, prisma, logger, { metrics: metricStore, uptime: uptimeStore, traces: traceStore });
+  const maintenance = new Maintenance(retention, analytics, prisma, logger, {
+    metrics: metricStore,
+    uptime: uptimeStore,
+    traces: traceStore,
+    exclusive: pgExclusive(pool),
+  });
   await maintenance.runOnce(); // partitions must exist before the first insert
-  void maintenance.rollups().catch((err) => logger.error({ err }, 'initial analytics rollup failed'));
-  void maintenance.metricRollups().catch((err) => logger.error({ err }, 'initial metric rollup failed'));
+  void maintenance.guarded('rollups');
+  void maintenance.guarded('metric-rollups');
   maintenance.start();
   const queue = createQueue({ ...config.queue, maxPendingEvents: config.ingest.maxQueueEvents }, pool);
   const worker = new TelemetryWorker({
@@ -113,3 +118,26 @@ export async function startWorker(
 }
 export { ErrorProcessor, noSymbolication, type Symbolicator } from './errors/processor.ts';
 export { SourceMapSymbolicator, prismaSourceMapLookup, type SourceMapLookup } from './errors/sourcemaps.ts';
+
+/**
+ * Exclusive jobs across worker replicas: a PostgreSQL session advisory lock held on one dedicated connection for the
+ * duration of the job (released on completion, or by PostgreSQL if the worker dies).
+ */
+export function pgExclusive(pool: Pool): Exclusive {
+  return async (name, fn) => {
+    const client = await pool.connect();
+    const key = `moooni.job.${name}`;
+    try {
+      const { rows } = await client.query<{ ok: boolean }>('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', [key]);
+      if (!rows[0]?.ok) return false;
+      try {
+        await fn();
+      } finally {
+        await client.query('SELECT pg_advisory_unlock(hashtext($1))', [key]);
+      }
+      return true;
+    } finally {
+      client.release();
+    }
+  };
+}
