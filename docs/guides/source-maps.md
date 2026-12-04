@@ -13,7 +13,7 @@ Vite: `build: { sourcemap: 'hidden' }` (maps are generated but not referenced fr
 `devtool: 'hidden-source-map'`. Make sure `sourcesContent` is included (the default) so the dashboard can show code.
 
 ## 3. Upload from CI
-Create an **Admin API key** (Organization → API keys) and store it as a CI secret.
+Create an **Admin API key** (Settings → Management API keys) and store it as a CI secret.
 
 ```bash
 npx @moooni/cli sourcemaps upload ./dist \

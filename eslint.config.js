@@ -11,6 +11,8 @@ export default tseslint.config(
       'packages/api-client/src/schema.d.ts',
       'apps/web/**',
       'agents/**',
+      'site/content/**',
+      'site/.vitepress/cache/**',
       'coverage/**',
     ],
   },

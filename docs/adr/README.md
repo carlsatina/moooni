@@ -38,3 +38,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0031 | White-label branding | Accepted |
 | 0032 | Usage reports and billing hook | Accepted |
 | 0033 | npm packages, signed agent releases and the install script | Accepted |
+| 0034 | Project website from the repository's markdown | Accepted |

@@ -1,0 +1,38 @@
+name: site
+# Publishes the project website (site/: landing page + documentation) to GitHub Pages.
+# Manual only, until the maintainers decide to publish it (Actions → site → Run workflow).
+# Needs Settings → Pages → Source: GitHub Actions. ADR 0034.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 11.9.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 26, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --filter @moooni/site
+      # Project pages are served under /<repository>/; set SITE_BASE=/ for a custom domain.
+      - run: pnpm --filter @moooni/site build
+        env: { SITE_BASE: '/${{ github.event.repository.name }}/' }
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site/.vitepress/dist }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.deployment.outputs.page_url }}' }
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

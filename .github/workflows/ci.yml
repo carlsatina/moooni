@@ -47,6 +47,7 @@ jobs:
         env: { TEST_STORAGE_DRIVER: clickhouse } # and on the ClickHouse stores (storage contract on both engines)
       - run: pnpm --filter @moooni/web --filter @moooni/browser build # SDK build enforces the 10 KB gzip budget
       - run: node scripts/check-packages.mjs # npm packages pack, install and load as published
+      - run: pnpm --filter @moooni/site build # project website; fails on dead links between pages
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
       - uses: actions/upload-artifact@v4

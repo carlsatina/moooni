@@ -1,0 +1,16 @@
+{
+  "name": "@moooni/site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Project website: landing page and documentation rendered from docs/ and the package READMEs.",
+  "scripts": {
+    "collect": "node scripts/collect.mjs",
+    "dev": "node scripts/collect.mjs && vitepress dev --host localhost",
+    "build": "node scripts/collect.mjs && vitepress build",
+    "preview": "vitepress preview --host localhost"
+  },
+  "devDependencies": {
+    "vitepress": "1.6.4"
+  }
+}

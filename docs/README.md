@@ -9,6 +9,7 @@
 - [Backup and restore](guides/backup-restore.md), [upgrading](guides/upgrading.md).
 
 **Send data**
+- [Add Moooni to your web app](guides/web-app-integration.md): step by step, with Vue, React, Next.js, Nuxt and Angular.
 - [SDKs and integrations](guides/sdks.md): browser, Node.js, OpenTelemetry, CLI.
 - [Infrastructure agent](guides/agent.md), [website analytics](guides/website-analytics.md),
   [source maps](guides/source-maps.md).
@@ -18,6 +19,8 @@
 - [REST API](guides/api.md) and [`openapi.json`](openapi.json).
 - [Security model](security.md).
 - [Releasing](guides/releasing.md).
+
+**This documentation as a website:** `pnpm --filter @moooni/site dev` ([ADR 0034](adr/0034-project-website.md)).
 
 **Design**
 - [Plan and architecture](PLAN.md), [decisions (ADRs)](adr/README.md), [progress](PROGRESS.md).

@@ -59,6 +59,7 @@ pnpm --filter @moooni/web dev   # dashboard on :5173 (proxies /api to :3000)
 | `pnpm bench:ingest` | reproducible k6 ingestion benchmark with a worker crash mid-run |
 | `pnpm bench:analytics` | analytics dashboard query benchmark on generated page views (default 10 M) |
 | `pnpm openapi:generate` | regenerates `docs/openapi.json` and the typed client in `packages/api-client` |
+| `pnpm --filter @moooni/site dev` | project website (landing page + these docs) on http://localhost:5173; `build` for static files ([ADR 0034](docs/adr/0034-project-website.md)) |
 
 The backend runs TypeScript directly on Node (no build step, [ADR 0008](docs/adr/0008-native-typescript-execution.md)).
 

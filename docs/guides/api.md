@@ -14,7 +14,7 @@ Sending telemetry uses separate ingestion endpoints and keys: see the [telemetry
 | People (web app) | Session cookie `moooni_session` from `POST /api/v1/auth/login`; every request that changes something also sends the `X-CSRF-Token` header returned by login and `GET /api/v1/auth/me` | The user's organizations and role |
 | Scripts, CI | `Authorization: Bearer <key>` with an **Admin API** key (`mk_adm_…`, acts as an organization administrator) or a **Read-only** key (`mk_ro_…`, acts as a viewer) | One organization |
 
-Create keys in Settings → API keys (organization administrators). Keys can expire, be revoked and be rotated with
+Create them in Settings → **Management API keys** (organization administrators). Keys can expire, be revoked and be rotated with
 a grace period; the secret is shown once. Ingestion keys (`mk_pub_` browser, `mk_srv_` server, `mk_agt_` agent)
 are refused by the management API, and management keys by ingestion.
 

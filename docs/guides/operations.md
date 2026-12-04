@@ -107,7 +107,7 @@ Heartbeats stopped. On the server:
   ```
 - **Lost two-factor device:** sign in with a recovery code. Or a super administrator resets it
   (`DELETE /api/v1/admin/users/:userId/mfa`, audit-logged); the person sets it up again.
-- **Leaked API key:** revoke it (Settings → API keys). Ingestion keys stop working within `INGEST_KEY_CACHE_TTL_MS`
+- **Leaked API key:** revoke it (ingestion keys: Projects → project → Ingestion keys; management keys: Settings → Management API keys). Ingestion keys stop working within `INGEST_KEY_CACHE_TTL_MS`
   (30 s); management keys at once. Rotating issues a replacement with the same settings and revokes the old one, at once or
   after a grace period of up to 168 hours (`graceHours`).
 - **Leaked session:** changing the password, or turning two-factor sign-in on, signs out the account's other

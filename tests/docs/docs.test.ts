@@ -73,6 +73,17 @@ describe('documentation', () => {
     expect(broken).toEqual([]);
   });
 
+  it('website sidebar and navigation point at real pages, and list every guide', () => {
+    const config = read('site/.vitepress/config.ts');
+    const links = [...config.matchAll(/link: '(\/[^']*)'/g)].map((m) => m[1]!);
+    expect(links.length).toBeGreaterThan(20);
+    // Site URL → repository file (see `rewrites` in the config: README.md files become section index pages).
+    const source = (link: string) => (link.endsWith('/') ? `${link.slice(1)}README.md` : `${link.slice(1)}.md`);
+    expect(links.filter((l) => !existsSync(join(root, source(l))))).toEqual([]);
+    const guides = readdirSync(join(root, 'docs/guides')).filter((f) => f.endsWith('.md'));
+    expect(guides.filter((g) => !links.includes(`/docs/guides/${g.slice(0, -3)}`))).toEqual([]);
+  });
+
   it('lists every ADR in the index', () => {
     const index = read('docs/adr/README.md');
     const missing = readdirSync(join(root, 'docs/adr'))

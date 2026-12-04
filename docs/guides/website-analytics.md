@@ -3,7 +3,7 @@
 1. **Create an application** of type *Website* in your project (Projects → your project → Applications).
    Optionally list office/VPN IPs or CIDR ranges in `excludedIps` (API: `PATCH /api/v1/applications/{id}`) to ignore internal traffic.
 2. **Create a Browser ingestion key** bound to that application, and restrict it to your site's origins.
-3. **Install the SDK** — see [`packages/sdk-browser/README.md`](../../packages/sdk-browser/README.md).
+3. **Install the SDK**: step by step, per framework, in [add Moooni to your web app](web-app-integration.md).
 4. Open **Analytics** in the dashboard.
 
 ## What you get

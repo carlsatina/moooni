@@ -6,7 +6,7 @@ Linux servers. Full reference (every setting, buffering, measured overhead): the
 
 ## 1. Create a key
 
-In Moooni, Settings → API keys → **Agent** key for the project the servers belong to. One key can serve many servers;
+In Moooni, open Projects → the project the servers belong to → **Ingestion keys** → **New key**, type **Infrastructure agent**. One key can serve many servers;
 each server registers itself with its first heartbeat (Infrastructure page).
 
 ## 2. Install
