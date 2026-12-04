@@ -66,6 +66,8 @@ Users cannot grant a role above their own; an organization always keeps at least
 - `user_id` is an opaque identifier; SDK docs tell users not to send e-mails or names.
 - Log export (`/logs/export`) requires `telemetry:read`, is capped at 100 000 rows and is written to the audit log;
   CSV cells starting with `= + - @` are prefixed with `'` (formula injection).
+- OTLP protobuf is decoded by a bounded reader (no code generation, no reflection): truncated or overrunning fields,
+  unsupported wire types and nesting deeper than 32 levels are rejected (`apps/ingestion/test/otlp-protobuf.test.ts`).
 - Live tail (SSE) requires `telemetry:read`, is limited to 100 open streams per API process and closes after 1 hour.
 
 ## Privacy of website visitors

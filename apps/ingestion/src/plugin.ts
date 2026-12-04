@@ -19,6 +19,7 @@ import type { PrismaClient, ApiKeyType } from '@moooni/database';
 import { KeyResolver, type ResolvedKey } from './key-resolver.ts';
 import { normalizeEvent } from './normalize.ts';
 import { buildRequestContext } from './analytics.ts';
+import { registerOtlp } from './otlp/routes.ts';
 import type { DailySalt } from './salt.ts';
 import type { GeoLookup } from './geo.ts';
 
@@ -107,30 +108,35 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
   // Own body parsing in this encapsulated context: bounded raw size, bounded gunzip output,
   // text/plain accepted for navigator.sendBeacon.
   app.removeAllContentTypeParsers();
+  // Bounded raw size, bounded gunzip output (decompression-bomb safe).
+  const decompress = async (req: FastifyRequest, body: Buffer): Promise<Buffer> => {
+    const enc = req.headers['content-encoding'];
+    if (enc === 'gzip') {
+      try {
+        return await gunzipAsync(body, { maxOutputLength: LIMITS.maxDecompressedBodyBytes });
+      } catch (err) {
+        const e = new Error(
+          (err as Error).message.includes('maxOutputLength') || (err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE'
+            ? 'Decompressed payload too large'
+            : 'Invalid gzip payload',
+        ) as Error & { statusCode: number };
+        e.statusCode = e.message.includes('too large') ? 413 : 400;
+        throw e;
+      }
+    }
+    if (enc && enc !== 'identity') {
+      const e = new Error(`Unsupported content-encoding: ${enc}`) as Error & { statusCode: number };
+      e.statusCode = 415;
+      throw e;
+    }
+    return body;
+  };
+  // JSON (text/plain for navigator.sendBeacon; OTLP/JSON uses application/json).
   app.addContentTypeParser(
     ['application/json', 'text/plain'],
     { parseAs: 'buffer', bodyLimit: LIMITS.maxCompressedBodyBytes },
     async (req: FastifyRequest, body: Buffer) => {
-      let buf = body;
-      const enc = req.headers['content-encoding'];
-      if (enc === 'gzip') {
-        try {
-          buf = await gunzipAsync(body, { maxOutputLength: LIMITS.maxDecompressedBodyBytes });
-        } catch (err) {
-          const e = new Error(
-            (err as Error).message.includes('maxOutputLength') ||
-              (err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE'
-              ? 'Decompressed payload too large'
-              : 'Invalid gzip payload',
-          ) as Error & { statusCode: number };
-          e.statusCode = e.message.includes('too large') ? 413 : 400;
-          throw e;
-        }
-      } else if (enc && enc !== 'identity') {
-        const e = new Error(`Unsupported content-encoding: ${enc}`) as Error & { statusCode: number };
-        e.statusCode = 415;
-        throw e;
-      }
+      const buf = await decompress(req, body);
       try {
         return JSON.parse(buf.toString('utf8'));
       } catch {
@@ -139,6 +145,12 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
         throw e;
       }
     },
+  );
+  // OTLP/HTTP protobuf: decoded by the OTLP route (the raw bytes are passed on).
+  app.addContentTypeParser(
+    'application/x-protobuf',
+    { parseAs: 'buffer', bodyLimit: LIMITS.maxCompressedBodyBytes },
+    async (req: FastifyRequest, body: Buffer) => decompress(req, body),
   );
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string }, req, reply) => {
@@ -155,61 +167,56 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
     return sendError(reply, status, code, status === 500 ? 'Internal error' : err.message);
   });
 
-  const handle =
-    (allowed: ReadonlySet<EventType> | 'any') => async (req: FastifyRequest, reply: FastifyReply) => {
+  const timed =
+    (fn: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>) => async (req: FastifyRequest, reply: FastifyReply) => {
       const started = performance.now();
       metrics.inc('ingest.requests');
       try {
-        return await process(req, reply, allowed);
+        return await fn(req, reply);
       } finally {
         metrics.observe('ingest.latency_ms', performance.now() - started);
       }
     };
 
-  async function process(
-    req: FastifyRequest,
-    reply: FastifyReply,
-    endpointTypes: ReadonlySet<EventType> | 'any',
-  ) {
+  /** The caller's key, or null after an error response has been sent (401 / 403). */
+  async function authenticate(req: FastifyRequest, reply: FastifyReply): Promise<ResolvedKey | null> {
     const t = extractToken(req);
     const key: ResolvedKey | null = t ? await keys.resolve(t.token) : null;
     if (!t || !key) {
       metrics.inc('ingest.requests.unauthorized');
-      return sendError(reply, 401, 'UNAUTHENTICATED', 'Missing, invalid, expired or revoked ingestion key');
+      void sendError(reply, 401, 'UNAUTHENTICATED', 'Missing, invalid, expired or revoked ingestion key');
+      return null;
     }
     if (t.viaQuery && key.type !== 'BROWSER_INGEST') {
-      return sendError(reply, 401, 'UNAUTHENTICATED', 'Only browser keys may be passed as a query parameter');
+      void sendError(reply, 401, 'UNAUTHENTICATED', 'Only browser keys may be passed as a query parameter');
+      return null;
     }
     if (key.type === 'BROWSER_INGEST' && key.allowedOrigins.length > 0) {
       const origin = req.headers.origin;
       if (!origin || !key.allowedOrigins.includes(origin)) {
         metrics.inc('ingest.requests.forbidden_origin');
-        return sendError(reply, 403, 'FORBIDDEN', 'Origin not allowed for this key');
+        void sendError(reply, 403, 'FORBIDDEN', 'Origin not allowed for this key');
+        return null;
       }
     }
-    const body = req.body;
-    if (!batchValidator.Check(body)) {
-      metrics.inc('ingest.requests.bad');
-      const first = [...batchValidator.Errors(body)][0];
-      return sendError(
-        reply,
-        400,
-        'VALIDATION_FAILED',
-        `Invalid batch: ${first ? `${first.instancePath || '/'} ${first.message}` : ''}`,
-      );
-    }
-    const tLimit = performance.now();
-    const wait = await limiter.take(key.id, body.events.length, key.rateLimitPerSec);
-    metrics.observe('ingest.ratelimit_ms', performance.now() - tLimit);
-    if (wait > 0) {
-      metrics.inc('ingest.events.rate_limited', body.events.length);
-      return sendError(reply, 429, 'RATE_LIMITED', 'Ingestion quota exceeded for this key', wait);
-    }
+    return key;
+  }
 
+  /** Per-key quota for `n` events: seconds to wait, 0 when allowed. */
+  async function quota(key: ResolvedKey, n: number): Promise<number> {
+    const tLimit = performance.now();
+    const wait = await limiter.take(key.id, n, key.rateLimitPerSec);
+    metrics.observe('ingest.ratelimit_ms', performance.now() - tLimit);
+    if (wait > 0) metrics.inc('ingest.events.rate_limited', n);
+    return wait;
+  }
+
+  /** Normalize and enqueue raw envelopes (≤ maxEventsPerBatch); the quota has already been taken. */
+  async function ingestEvents(req: FastifyRequest, key: ResolvedKey, endpointTypes: ReadonlySet<EventType> | 'any', events: unknown[]) {
     const keyTypes = KEY_TYPE_EVENTS[key.type as keyof typeof KEY_TYPE_EVENTS];
     const allowedTypes =
       endpointTypes === 'any' ? keyTypes : new Set([...endpointTypes].filter((x) => keyTypes.has(x)));
-    const hasAnalytics = body.events.some((e) => {
+    const hasAnalytics = events.some((e) => {
       const t = (e as { event_type?: unknown } | null)?.event_type;
       return t === 'PAGE_VIEW' || t === 'CUSTOM_EVENT';
     });
@@ -228,7 +235,7 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
     };
     const rejected: (IngestRejection & { retryable?: boolean })[] = [];
     const lanes = new Map<Lane, { idx: number[]; events: NormalizedEvent[] }>();
-    body.events.forEach((raw, index) => {
+    events.forEach((raw, index) => {
       const r = normalizeEvent(raw, ctx);
       if (!r.ok) return void rejected.push({ index, reason: r.reason });
       const lane = EVENT_LANE[r.event.eventType];
@@ -262,18 +269,39 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
     metrics.inc('ingest.events.bot_filtered', rejected.filter((r) => r.reason === 'bot_filtered').length);
     metrics.inc('ingest.events.excluded_internal', rejected.filter((r) => r.reason === 'excluded_internal_traffic').length);
     metrics.inc('ingest.events.dropped_overload', rejected.filter((r) => r.retryable).length);
+    rejected.sort((a, b) => a.index - b.index);
+    return { accepted, rejected, retryAfter };
+  }
 
+  /** Native Moooni endpoints: `{ events: [...] }` → 202 `{ accepted, rejected }`. */
+  const native = (endpointTypes: ReadonlySet<EventType> | 'any') => async (req: FastifyRequest, reply: FastifyReply) => {
+    const key = await authenticate(req, reply);
+    if (!key) return reply;
+    const body = req.body;
+    if (!batchValidator.Check(body)) {
+      metrics.inc('ingest.requests.bad');
+      const first = [...batchValidator.Errors(body)][0];
+      return sendError(
+        reply,
+        400,
+        'VALIDATION_FAILED',
+        `Invalid batch: ${first ? `${first.instancePath || '/'} ${first.message}` : ''}`,
+      );
+    }
+    const wait = await quota(key, body.events.length);
+    if (wait > 0) return sendError(reply, 429, 'RATE_LIMITED', 'Ingestion quota exceeded for this key', wait);
+    const { accepted, rejected, retryAfter } = await ingestEvents(req, key, endpointTypes, body.events);
     if (accepted === 0 && retryAfter) {
       return sendError(reply, 429, 'OVERLOADED', 'Ingestion is temporarily overloaded', retryAfter);
     }
     if (retryAfter) reply.header('retry-after', String(retryAfter));
-    rejected.sort((a, b) => a.index - b.index);
     return reply.code(202).send({ accepted, rejected });
-  }
+  };
 
   for (const [name, types] of Object.entries(ENDPOINTS)) {
-    app.post(`/api/v1/ingest/${name}`, handle(types));
+    app.post(`/api/v1/ingest/${name}`, timed(native(types)));
   }
+  registerOtlp(app, { authenticate, quota, ingestEvents, metrics, timed });
 }
 
 export type { ApiKeyType };

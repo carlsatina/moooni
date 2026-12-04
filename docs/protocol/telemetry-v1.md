@@ -200,3 +200,23 @@ Unknown fields are ignored (forward compatibility).
 - A `202` means the batch was **committed to the durable ingest queue**. Storage happens asynchronously in workers.
 - Delivery is **at-least-once**. Storage is idempotent per `(project, event_id, timestamp)`, so retrying with the same `event_id` is safe.
 - Under overload, high-priority types (ERROR, UPTIME, HEARTBEAT, DEPLOYMENT, ALERT, INCIDENT) get 20% more queue headroom than the rest.
+
+## OpenTelemetry (OTLP/HTTP)
+
+Applications instrumented with OpenTelemetry can send logs and traces directly ([ADR 0025](../adr/0025-otlp-http-ingestion.md)):
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=https://moooni.example.com/api/v1/ingest/otlp
+OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20mk_srv_…
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf   # or http/json
+OTEL_METRICS_EXPORTER=none                  # metrics are not accepted yet
+```
+
+- `POST /api/v1/ingest/otlp/v1/logs` → LOG events; `POST /api/v1/ingest/otlp/v1/traces` → TRANSACTION events with inline
+  spans (an entry span — server, consumer or root — per service segment).
+- Protobuf or JSON, optionally gzip; same body limits as above; at most 10 000 resulting events per request.
+- Success is `200` (with `partialSuccess` when some items were rejected: invalid ids, event types the key may not send,
+  over 1000 spans per transaction). `429`/`503` carry `Retry-After`; retries are deduplicated (event ids are derived
+  from the OTLP data).
+- Collector: use the `otlphttp` exporter with `endpoint: https://moooni.example.com/api/v1/ingest/otlp` and the
+  `authorization` header.
