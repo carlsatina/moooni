@@ -33,6 +33,9 @@ import { performanceRoutes } from './routes/performance.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { usageRoutes } from './routes/usage.ts';
 import { retentionRoutes } from './routes/retention.ts';
+import { invitationRoutes } from './routes/invitations.ts';
+import { passwordResetRoutes } from './routes/password-reset.ts';
+import { smtpMailer } from '@moooni/notifications';
 
 export interface BuildOptions {
   /** Mounts extra routes at the root (used to co-host ingestion in the lightweight profile). */
@@ -65,6 +68,8 @@ export const CSP = [
 
 export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<App> {
   const brand = new BrandingService(s.prisma, opts.brandingCacheMs);
+  // Account e-mails (ADR 0037): the injected mailer (tests), else SMTP from the configuration, else none.
+  const mailer = s.mailer !== undefined ? s.mailer : smtpMailer({ smtpUrl: s.config.smtp.url, smtpFrom: s.config.smtp.from });
   const app = Fastify({
     loggerInstance: s.logger as FastifyBaseLogger,
     trustProxy: s.config.trustProxy,
@@ -163,7 +168,9 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       const a = api as unknown as App;
       registerAuth(a, s);
       await authRoutes(a, s);
-      await ssoRoutes(a, s);
+      await ssoRoutes(a, s, { passwordReset: mailer !== null });
+      await passwordResetRoutes(a, s, brand, mailer);
+      await invitationRoutes(a, s, brand, mailer);
       await mfaRoutes(a, s, brand);
       await brandingRoutes(a, s, brand);
       await organizationRoutes(a, s);

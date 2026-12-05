@@ -36,6 +36,11 @@ const SSO_ERRORS: Record<string, string> = {
   sso_disabled: 'This account is disabled.',
   sso_rate_limited: 'Too many sign-in attempts from your network. Wait a few minutes and try again.',
 };
+const NOTICES: Record<string, string> = {
+  joined: 'You joined the organization. Sign in to continue.',
+  'password-reset': 'Your password is changed and you were signed out everywhere. Sign in with the new password.',
+};
+const notice = computed(() => (typeof route.query.notice === 'string' ? (NOTICES[route.query.notice] ?? null) : null));
 const ssoError = computed(() => (typeof route.query.error === 'string' ? (SSO_ERRORS[route.query.error] ?? SSO_ERRORS.sso_failed) : null));
 
 /** Second step of a password sign-in with two-factor sign-in enabled. */
@@ -65,6 +70,7 @@ async function submit() {
 
 <template>
   <AuthShell title="Sign in" subtitle="Unified monitoring for your applications and infrastructure.">
+    <p v-if="notice" class="mb-4 rounded-md border bg-muted/50 px-3 py-2 text-sm" role="status">{{ notice }}</p>
     <p v-if="ssoError" class="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">{{ ssoError }}</p>
     <template v-if="sso">
       <Button as="a" :href="ssoHref" class="w-full" :variant="passwordForm ? 'outline' : 'default'">
@@ -93,7 +99,10 @@ async function submit() {
         <Input id="email" v-model="email" type="email" autocomplete="username" required :autofocus="!sso" />
       </div>
       <div class="space-y-1.5">
-        <Label for="password">Password</Label>
+        <div class="flex items-baseline justify-between">
+          <Label for="password">Password</Label>
+          <a v-if="providers.data.value?.passwordReset" href="/forgot-password" class="text-xs text-muted-foreground underline-offset-4 hover:underline">Forgot password?</a>
+        </div>
         <Input id="password" v-model="password" type="password" autocomplete="current-password" required />
       </div>
       <ErrorState v-if="error" :error="error" />

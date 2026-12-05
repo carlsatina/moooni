@@ -198,7 +198,7 @@ export class NotificationSender {
     if ('subject' in r) {
       const t = this.#transport();
       try {
-        await t.sendMail({ from: this.#o.smtpFrom ?? `${(m.brand ?? 'Moooni').replace(/[<>"\r\n]/g, '')} <noreply@localhost>`, to: (c as { to: string[] }).to, subject: r.subject, text: r.text, html: r.html });
+        await t.sendMail({ from: this.#o.smtpFrom ?? defaultFrom(m.brand), to: (c as { to: string[] }).to, subject: r.subject, text: r.text, html: r.html });
       } catch (err) {
         // No SMTP reply (network) or a 4xx reply is transient; 5xx is permanent.
         const code = (err as { responseCode?: number }).responseCode;
@@ -231,4 +231,39 @@ export class NotificationSender {
     this.#mail ??= nodemailer.createTransport(this.#o.smtpUrl);
     return this.#mail;
   }
+}
+
+/**
+ * Sender when SMTP_FROM is not set: the product name at noreply@localhost. Name and address are passed separately so
+ * the name is quoted by nodemailer, never parsed as addresses (a ":" or "," in it would otherwise change the header).
+ */
+function defaultFrom(brand: string | undefined): { name: string; address: string } {
+  return { name: (brand ?? 'Moooni').replace(/[\r\n\t]+/g, ' ').slice(0, 100), address: 'noreply@localhost' };
+}
+
+/** One e-mail to one person (account e-mails: invitations, password resets). */
+export interface MailMessage {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  /** Product name for the default sender name (branding). */
+  brand?: string;
+}
+
+export interface Mailer {
+  send(m: MailMessage): Promise<void>;
+}
+
+/** SMTP mailer (SMTP_URL / SMTP_FROM), or null when SMTP is not configured. */
+export function smtpMailer(o: { smtpUrl?: string | undefined; smtpFrom?: string | undefined; transport?: Transporter }): Mailer | null {
+  if (!o.smtpUrl && !o.transport) return null;
+  let t: Transporter | null = o.transport ?? null;
+  return {
+    async send(m) {
+      t ??= nodemailer.createTransport(o.smtpUrl!);
+      const from = o.smtpFrom ?? defaultFrom(m.brand);
+      await t.sendMail({ from, to: m.to, subject: m.subject, text: m.text, html: m.html });
+    },
+  };
 }

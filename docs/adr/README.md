@@ -41,3 +41,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0034 | Project website from the repository's markdown | Accepted |
 | 0035 | Fixes from the 2026-12-05 security review | Accepted |
 | 0036 | Dokploy profile with external PostgreSQL and Redis | Accepted |
+| 0037 | Invitations and password reset by e-mail | Accepted |

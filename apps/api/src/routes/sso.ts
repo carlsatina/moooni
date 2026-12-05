@@ -20,7 +20,7 @@ class SsoRefused extends Error {
 }
 
 /** OpenID Connect single sign-on (ADR 0028). */
-export async function ssoRoutes(app: App, s: Services): Promise<void> {
+export async function ssoRoutes(app: App, s: Services, opts: { passwordReset: boolean } = { passwordReset: false }): Promise<void> {
   // Public: every start stores a pending sign-in. 30 per 5 minutes per address, like password sign-in.
   const startLimit = perAddressLimit(6, 30);
   const cfg = s.config.auth.oidc;
@@ -36,6 +36,8 @@ export async function ssoRoutes(app: App, s: Services): Promise<void> {
         response: {
           200: Type.Object({
             passwordLogin: Type.Boolean(),
+            /** "Forgot password?" works (SMTP is configured). */
+            passwordReset: Type.Boolean(),
             oidc: Type.Union([Type.Object({ displayName: Type.String(), startUrl: Type.String() }), Type.Null()]),
           }),
         },
@@ -43,6 +45,7 @@ export async function ssoRoutes(app: App, s: Services): Promise<void> {
     },
     async () => ({
       passwordLogin: s.config.auth.passwordLogin,
+      passwordReset: opts.passwordReset,
       oidc: cfg ? { displayName: cfg.displayName, startUrl: '/api/v1/auth/oidc/start' } : null,
     }),
   );

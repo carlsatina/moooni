@@ -11,11 +11,22 @@ Status: Phase 7 hardening pass. Everything below is implemented and covered by t
 | API keys | random 40-char base62 secret + type prefix; only its SHA-256 is stored, shown once | see below |
 | TOTP secret (two-factor sign-in, ADR 0029) | AES-256-GCM with `MOOONI_ENCRYPTION_KEY`; each 30 s code accepted once | user |
 | Recovery codes | 10 per user, SHA-256 only, single use | user |
+| Invitation link (ADR 0037) | 256-bit token, SHA-256 only; 7 days; single use; replaced when resent | organization |
+| Password reset link (ADR 0037) | 256-bit token, SHA-256 only; 1 hour; single use; only the newest per account works | user |
 | SSO identity (ADR 0028) | provider issuer + subject; no provider tokens are kept | user |
 
 **Two-factor sign-in:** after the password, a single-use challenge (5 minutes, 5 attempts) asks for a code; limited to
 30 code attempts / 5 min per IP and 10 / 5 min per account. Turning it on signs out other sessions; a super
 administrator can reset it (audit-logged).
+
+**Invitations and password reset (ADR 0037):** there is no public sign-up. Administrators invite an e-mail address
+with a role no higher than their own (and, below admin, optionally a set of projects); the link goes only to that
+address (or, without SMTP, to the administrator to pass on). Accepting creates the account and signs it in; an
+existing account joins and then signs in as usual, so its two-factor sign-in still applies. "Forgot password?" answers
+the same whether or not an account exists and sends the e-mail after answering, so neither reply nor timing reveals
+accounts; at most 5 requests at once and then one per 3 minutes per address, 3 links per account per hour. Setting
+the new password signs out every session and keeps two-factor sign-in on; a normal password change cancels unused
+reset links. Disabled accounts, and accounts that may not use a password (`PASSWORD_LOGIN=false`), get no link.
 
 **Single sign-on (OIDC):** authorization code flow with PKCE; the state is stored server-side, used once and bound to
 the browser by a cookie scoped to the callback path; redirects after sign-in stay on the site (same-site paths only; control characters, spaces and backslashes are
@@ -69,7 +80,7 @@ come from senders and are only unique per project).
 - Ingestion: 1 MiB body limit, gzip output capped at 5 MiB (decompression-bomb safe), ≤1000 events/request, bounded attributes and message size,
   per-key token bucket (429 + Retry-After), bounded queue (429 when full).
 - Login: 10 attempts / 5 min per IP+email and 30 / 5 min per IP; unknown e-mails take the same time as wrong passwords.
-- Changing a password signs out all other sessions.
+- Changing a password signs out all other sessions; resetting it by e-mail signs out all sessions.
 - Every configuration change is written to the audit log (actor, IP, request id).
 - Secrets stored for integrations use AES-256-GCM with `MOOONI_ENCRYPTION_KEY` (`SecretBox`; used from Phase 5).
 - Uptime monitors' request headers and bodies (often credentials) are encrypted the same way and write-only: the API

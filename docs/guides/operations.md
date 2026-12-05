@@ -93,6 +93,11 @@ Heartbeats stopped. On the server:
 
 ## Accounts and access
 
+- **Adding people:** Members → **Invite** e-mails a link (7 days) to join with a role; they choose their own password.
+  Without SMTP the dialog shows the link to send yourself. **Add with password** adds someone at once with an initial
+  password instead. Pending invitations are listed below the members, with Resend and Revoke.
+- **Forgotten password:** "Forgot password?" on the login page (needs SMTP) e-mails a one-hour link. Without SMTP,
+  an administrator removes and re-adds the member with a new initial password, or uses the database steps below.
 - **Locked out by SSO** (provider down, `PASSWORD_LOGIN=false`): super administrators can always sign in with a
   password.
 - **No super administrator can sign in:** set a new password in the database. First compute an Argon2id hash with

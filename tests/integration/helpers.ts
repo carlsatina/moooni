@@ -41,7 +41,7 @@ export interface Ctx {
   reset(): Promise<void>;
 }
 
-export async function createCtx(overrides: Record<string, string> = {}): Promise<Ctx> {
+export async function createCtx(overrides: Record<string, string> = {}, extra: Pick<Services, 'mailer'> = {}): Promise<Ctx> {
   const config = loadConfig({
     NODE_ENV: 'test',
     DATABASE_URL: process.env.TEST_DATABASE_URL!,
@@ -76,6 +76,7 @@ export async function createCtx(overrides: Record<string, string> = {}): Promise
     uptime: clickhouse ? new ChUptimeStore(clickhouse, pool) : new PgUptimeStore(pool),
     traces: clickhouse ? new ChTraceStore(clickhouse, new PgTraceStore(pool)) : new PgTraceStore(pool),
     queue,
+    ...extra,
   };
   const ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
   const app = await buildApp(s, { mountExtra: (a) => ingestion.register(a as never), docs: false, brandingCacheMs: 0 });

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { Trash2, UserPlus } from '@lucide/vue';
+import { Mail, Trash2, UserPlus } from '@lucide/vue';
 import { api, unwrap, type OrgRole } from '@/lib/api';
 import { useAuth } from '@/stores/auth';
-import { timeAgo } from '@/lib/format';
+import { formatDateTime, timeAgo } from '@/lib/format';
+import CopyButton from '@/components/app/CopyButton.vue';
 import PageHeader from '@/components/app/PageHeader.vue';
 import ErrorState from '@/components/app/ErrorState.vue';
 import ConfirmDialog from '@/components/app/ConfirmDialog.vue';
@@ -87,6 +88,54 @@ const saveAccess = useMutation({
   },
 });
 
+// ---- invitations (ADR 0037) ----
+const invitations = useQuery({
+  queryKey: ['invitations', orgId],
+  queryFn: () => unwrap(api.GET('/api/v1/organizations/{orgId}/invitations', { params: { path: { orgId } } })),
+  enabled: canManage,
+});
+const inviteOpen = ref(false);
+const inviteForm = reactive({ email: '', role: 'DEVELOPER' as OrgRole, all: true, ids: [] as string[] });
+/** What happened to the last invitation sent or resent: e-mailed, or a link to pass on. */
+const outcome = ref<{ email: string; emailSent: boolean; emailError?: string; inviteUrl?: string } | null>(null);
+const toggleInvite = (id: string, on: boolean) => {
+  inviteForm.ids = on ? [...new Set([...inviteForm.ids, id])] : inviteForm.ids.filter((x) => x !== id);
+};
+function openInvite() {
+  Object.assign(inviteForm, { email: '', role: 'DEVELOPER', all: true, ids: [] });
+  outcome.value = null;
+  sendInvite.reset();
+  inviteOpen.value = true;
+}
+const sendInvite = useMutation({
+  mutationFn: () =>
+    unwrap(
+      api.POST('/api/v1/organizations/{orgId}/invitations', {
+        params: { path: { orgId } },
+        body: { email: inviteForm.email, role: inviteForm.role, projectIds: inviteForm.all || unrestrictedRole(inviteForm.role) ? null : inviteForm.ids },
+      }),
+    ),
+  onSuccess: (r) => {
+    outcome.value = { email: r.data.email, emailSent: r.emailSent, emailError: r.emailError, inviteUrl: r.inviteUrl };
+    qc.invalidateQueries({ queryKey: ['invitations'] });
+  },
+});
+async function resend(id: string, email: string) {
+  error.value = null;
+  try {
+    const r = await unwrap(api.POST('/api/v1/organizations/{orgId}/invitations/{invitationId}/resend', { params: { path: { orgId, invitationId: id } } }));
+    outcome.value = { email, emailSent: r.emailSent, emailError: r.emailError, inviteUrl: r.inviteUrl };
+    inviteOpen.value = true;
+    qc.invalidateQueries({ queryKey: ['invitations'] });
+  } catch (e) {
+    error.value = e;
+  }
+}
+const revoke = (id: string) =>
+  unwrap(api.DELETE('/api/v1/organizations/{orgId}/invitations/{invitationId}', { params: { path: { orgId, invitationId: id } } })).then(() =>
+    qc.invalidateQueries({ queryKey: ['invitations'] }),
+  );
+
 const remove = (userId: string) =>
   unwrap(api.DELETE('/api/v1/organizations/{orgId}/members/{userId}', { params: { path: { orgId, userId } } })).then(() =>
     qc.invalidateQueries({ queryKey: ['members'] }),
@@ -96,12 +145,13 @@ const remove = (userId: string) =>
 <template>
   <PageHeader title="Members" description="People with access to this organization and their roles.">
     <template #actions>
+      <Button v-if="canManage" @click="openInvite"><Mail class="size-4" /> Invite</Button>
       <Dialog v-if="canManage" v-model:open="open">
-        <DialogTrigger as-child><Button><UserPlus class="size-4" /> Add member</Button></DialogTrigger>
+        <DialogTrigger as-child><Button variant="outline"><UserPlus class="size-4" /> Add with password</Button></DialogTrigger>
         <DialogContent class="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Add member</DialogTitle>
-            <DialogDescription>Existing users are added by email. For new users, also set a name and an initial password to share with them; with single sign-on, leave the password empty and they sign in through your identity provider.</DialogDescription>
+            <DialogTitle>Add with password</DialogTitle>
+            <DialogDescription>Adds someone right away, without an e-mail. Existing users are added by email. For new users, also set a name and an initial password to share with them; with single sign-on, leave the password empty and they sign in through your identity provider. To let people choose their own password, use Invite instead.</DialogDescription>
           </DialogHeader>
           <form class="space-y-4" @submit.prevent="add.mutate()">
             <div class="space-y-1.5"><Label for="memail">Email</Label><Input id="memail" v-model="form.email" type="email" required /></div>
@@ -153,6 +203,82 @@ const remove = (userId: string) =>
       </TableBody>
     </Table>
   </div>
+
+  <template v-if="canManage && invitations.data.value?.data.length">
+    <h2 class="mb-2 mt-8 text-sm font-semibold">Pending invitations</h2>
+    <div class="overflow-x-auto rounded-xl border bg-card">
+      <Table>
+        <TableHeader><TableRow><TableHead>Email</TableHead><TableHead>Role</TableHead><TableHead>Invited by</TableHead><TableHead>Link expires</TableHead><TableHead class="w-44" /></TableRow></TableHeader>
+        <TableBody>
+          <TableRow v-for="i in invitations.data.value.data" :key="i.id">
+            <TableCell class="font-medium">{{ i.email }}</TableCell>
+            <TableCell><Badge variant="secondary">{{ label(i.role) }}</Badge></TableCell>
+            <TableCell class="text-sm text-muted-foreground">{{ i.invitedBy ?? '–' }}</TableCell>
+            <TableCell class="text-sm">
+              <span v-if="i.expired" class="text-destructive">Expired</span>
+              <span v-else class="text-muted-foreground">{{ formatDateTime(i.expiresAt) }}</span>
+            </TableCell>
+            <TableCell class="text-right">
+              <Button variant="ghost" size="sm" @click="resend(i.id, i.email)">Resend</Button>
+              <ConfirmDialog :title="`Revoke the invitation for ${i.email}?`" description="The link stops working. You can invite them again later." confirm-label="Revoke" :action="() => revoke(i.id)">
+                <Button variant="ghost" size="sm">Revoke</Button>
+              </ConfirmDialog>
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+    </div>
+  </template>
+
+  <Dialog v-model:open="inviteOpen">
+    <DialogContent class="sm:max-w-md">
+      <template v-if="outcome">
+        <DialogHeader>
+          <DialogTitle>{{ outcome.emailSent ? 'Invitation sent' : 'Share this link' }}</DialogTitle>
+          <DialogDescription v-if="outcome.emailSent">{{ outcome.email }} gets an e-mail with a link to join. It works for 7 days.</DialogDescription>
+          <DialogDescription v-else>
+            {{ outcome.emailError ?? 'This server does not send e-mail (SMTP is not set up).' }} Send this link to {{ outcome.email }} yourself; it works for 7 days and only once. Treat it like a password.
+          </DialogDescription>
+        </DialogHeader>
+        <div v-if="outcome.inviteUrl" class="flex items-center gap-2">
+          <Input :model-value="outcome.inviteUrl" readonly aria-label="Invitation link" class="font-mono text-xs" />
+          <CopyButton :text="outcome.inviteUrl" label="Copy link" />
+        </div>
+        <DialogFooter><Button @click="inviteOpen = false">Done</Button></DialogFooter>
+      </template>
+      <template v-else>
+        <DialogHeader>
+          <DialogTitle>Invite someone</DialogTitle>
+          <DialogDescription>They get an e-mail with a link to join this organization, choosing their own password. Someone who already has an account joins with it.</DialogDescription>
+        </DialogHeader>
+        <form class="space-y-4" @submit.prevent="sendInvite.mutate()">
+          <div class="space-y-1.5"><Label for="iemail">Email</Label><Input id="iemail" v-model="inviteForm.email" type="email" required autofocus /></div>
+          <div class="space-y-1.5">
+            <Label>Role</Label>
+            <Select v-model="inviteForm.role">
+              <SelectTrigger class="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem v-for="r in ROLES" :key="r" :value="r">{{ label(r) }}</SelectItem></SelectContent>
+            </Select>
+          </div>
+          <template v-if="!unrestrictedRole(inviteForm.role)">
+            <div class="flex items-center gap-2">
+              <Checkbox id="invite-all" v-model="inviteForm.all" />
+              <Label for="invite-all">All projects, including future ones</Label>
+            </div>
+            <fieldset v-if="!inviteForm.all" class="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+              <legend class="px-1 text-xs text-muted-foreground">Only these projects</legend>
+              <div v-for="p in projects.data.value?.data ?? []" :key="p.id" class="flex items-center gap-2">
+                <Checkbox :id="`ip-${p.id}`" :model-value="inviteForm.ids.includes(p.id)" @update:model-value="(v) => toggleInvite(p.id, v === true)" />
+                <Label :for="`ip-${p.id}`" class="font-normal">{{ p.name }}</Label>
+              </div>
+            </fieldset>
+          </template>
+          <ErrorState v-if="sendInvite.error.value" :error="sendInvite.error.value" />
+          <DialogFooter><Button type="submit" :disabled="sendInvite.isPending.value">{{ sendInvite.isPending.value ? 'Sending…' : 'Send invitation' }}</Button></DialogFooter>
+        </form>
+      </template>
+    </DialogContent>
+  </Dialog>
 
   <Dialog :open="!!access" @update:open="(v) => !v && (access = null)">
     <DialogContent class="sm:max-w-md">

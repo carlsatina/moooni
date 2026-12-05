@@ -1,3 +1,4 @@
+import type { Mailer } from '@moooni/notifications';
 import type {
   FastifyBaseLogger,
   FastifyInstance,
@@ -36,6 +37,8 @@ export interface Services {
   queue: TelemetryQueue;
   /** Set when STORAGE_DRIVER=clickhouse (deletions must purge it too). */
   clickhouse?: ClickHouseClient | undefined;
+  /** Account e-mails (invitations, password resets). Default: SMTP from the configuration, null without SMTP_URL. */
+  mailer?: Mailer | null;
 }
 
 export type Principal =

@@ -6,6 +6,9 @@ export const router = createRouter({
   routes: [
     { path: '/setup', component: () => import('@/pages/SetupPage.vue'), meta: { public: true } },
     { path: '/login', component: () => import('@/pages/LoginPage.vue'), meta: { public: true } },
+    { path: '/invite/:token', component: () => import('@/pages/InvitePage.vue'), props: true, meta: { public: true } },
+    { path: '/forgot-password', component: () => import('@/pages/ForgotPasswordPage.vue'), meta: { public: true } },
+    { path: '/reset-password/:token', component: () => import('@/pages/ResetPasswordPage.vue'), props: true, meta: { public: true } },
     {
       path: '/',
       component: () => import('@/layouts/AppLayout.vue'),

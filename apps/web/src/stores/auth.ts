@@ -62,11 +62,20 @@ export const useAuth = defineStore('auth', () => {
     needsSetup.value = false;
   }
 
+  /** Accepts an invitation (ADR 0037). New password accounts come back signed in; returns whether to sign in. */
+  async function acceptInvitation(token: string, body: { name?: string; password?: string }): Promise<boolean> {
+    const r = await unwrap(api.POST('/api/v1/auth/invitations/{token}/accept', { params: { path: { token } }, body }));
+    if (r.me) apply(r.me);
+    else if (!r.needsSignIn) await load(true);
+    if (!r.needsSignIn) selectOrg(r.organizationId);
+    return r.needsSignIn;
+  }
+
   async function logout() {
     await api.POST('/api/v1/auth/logout').catch(() => {});
     apply(null);
     queryClient.clear();
   }
 
-  return { me, loaded, needsSetup, currentOrgId, currentOrg, role, can, load, login, verifyMfa, setup, logout, selectOrg, refresh: () => load(true) };
+  return { me, loaded, needsSetup, currentOrgId, currentOrg, role, can, load, login, verifyMfa, setup, acceptInvitation, logout, selectOrg, refresh: () => load(true) };
 });

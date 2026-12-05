@@ -202,6 +202,7 @@ export async function authRoutes(app: App, s: Services): Promise<void> {
         data: { passwordHash: await hashPassword(req.body.newPassword) },
       });
       await s.prisma.session.deleteMany({ where: { userId: p.userId, id: { not: p.sessionId } } });
+      await s.prisma.passwordReset.deleteMany({ where: { userId: p.userId } }); // an unused reset link must not undo this
       await audit(s.prisma, req, {
         organizationId: null,
         action: 'user.password_changed',

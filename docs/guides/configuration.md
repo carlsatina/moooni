@@ -147,7 +147,7 @@ Platform maximums; organizations and projects can only shorten them (ADR 0027).
 
 | Variable | Default | Description |
 |---|---|---|
-| `SMTP_URL` | – | `smtp://user:pass@host:587` or `smtps://user:pass@host:465`. Without it, e-mail channels fail with "SMTP is not configured". |
+| `SMTP_URL` | – | `smtp://user:pass@host:587` or `smtps://user:pass@host:465` (Resend: `smtps://resend:<API key>@smtp.resend.com:465`). Used for alert e-mails, invitations and "Forgot password?". Without it, e-mail channels fail with "SMTP is not configured", invitations give the administrator a link to pass on, and the login page offers no password reset. |
 | `SMTP_FROM` | – | Sender, e.g. `Acme Monitoring <alerts@acme.com>`. Unset: `<product name from Branding> <noreply@localhost>` (set a real address so mail is not rejected as spam). |
 
 ## Billing hook (ADR 0032)

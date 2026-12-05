@@ -62,7 +62,7 @@ describe('OIDC SSO with automatic user creation', () => {
 
   it('tells the login page which methods exist', async () => {
     const r = await ctx.app.inject({ method: 'GET', url: '/api/v1/auth/providers' });
-    expect(r.json()).toEqual({ passwordLogin: false, oidc: { displayName: 'Corp SSO', startUrl: '/api/v1/auth/oidc/start' } });
+    expect(r.json()).toEqual({ passwordLogin: false, passwordReset: false, oidc: { displayName: 'Corp SSO', startUrl: '/api/v1/auth/oidc/start' } });
   });
 
   it('limits sign-in starts per address and sends the browser back to the login page', async () => {
@@ -185,7 +185,7 @@ describe('without OIDC configured', () => {
   it('offers passwords only, and members always need a password', async () => {
     await ctx.reset();
     const admin = await setupAdmin(ctx);
-    expect((await ctx.app.inject({ method: 'GET', url: '/api/v1/auth/providers' })).json()).toEqual({ passwordLogin: true, oidc: null });
+    expect((await ctx.app.inject({ method: 'GET', url: '/api/v1/auth/providers' })).json()).toEqual({ passwordLogin: true, passwordReset: false, oidc: null });
     expect((await ctx.app.inject({ method: 'GET', url: '/api/v1/auth/oidc/start' })).statusCode).toBe(404);
     const r = await call(ctx, admin, 'POST', `/api/v1/organizations/${admin.orgId}/members`, { email: 'x@corp.test', name: 'X', role: 'VIEWER' });
     expect(r.statusCode).toBe(400);

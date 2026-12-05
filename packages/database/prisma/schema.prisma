@@ -58,6 +58,8 @@ model User {
   totpLastStep  Int?              @map("totp_last_step")
   recoveryCodes MfaRecoveryCode[]
   mfaChallenges MfaChallenge[]
+  passwordResets PasswordReset[]
+  invitationsSent Invitation[]
 
   @@map("users")
 }
@@ -114,6 +116,39 @@ model OidcLoginState {
   @@map("oidc_login_states")
 }
 
+/// A pending invitation to join an organization (ADR 0037). Deleted when accepted or revoked.
+model Invitation {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  email          String
+  role           OrgRole
+  /// false: only `projectIds` (ADR 0030); ignored for owners and admins.
+  allProjects    Boolean      @default(true) @map("all_projects")
+  projectIds     String[]     @default([]) @map("project_ids") @db.Uuid
+  /// sha256 of the link token; the token itself is only in the e-mail.
+  tokenHash      String       @unique @map("token_hash")
+  invitedById    String?      @map("invited_by_id") @db.Uuid
+  expiresAt      DateTime     @map("expires_at") @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy      User?        @relation(fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, email])
+  @@map("invitations")
+}
+
+/// A password reset link (ADR 0037). One-time; all of a user's links are deleted when one is used.
+model PasswordReset {
+  id        String   @id // sha256(token) hex
+  userId    String   @map("user_id") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_resets")
+}
+
 model Session {
   id         String   @id // sha256(token) hex
   userId     String   @map("user_id") @db.Uuid
@@ -150,6 +185,7 @@ model Organization {
 
   notificationChannels NotificationChannel[]
   billingReports       BillingReport[]
+  invitations          Invitation[]
 
   @@map("organizations")
 }

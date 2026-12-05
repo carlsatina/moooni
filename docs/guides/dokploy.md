@@ -55,18 +55,20 @@ channel secrets, two-factor secrets and monitor headers stored in the database c
 
 Every other setting (retention, single sign-on, uptime networks) is in the [configuration reference](configuration.md).
 
-### E-mail alerts (optional, for example Resend)
+### E-mail (optional, for example Resend)
 
-Moooni sends e-mail only for alert channels of type e-mail; it does not send invitations or password resets. Any
-SMTP service works. With [Resend](https://resend.com) (SMTP user `resend`, password an API key with sending access):
+Moooni sends e-mail for invitations, "Forgot password?" links and alert channels of type e-mail. Any SMTP service
+works. With [Resend](https://resend.com) (SMTP user `resend`, password an API key with sending access):
 
 ```sh
 SMTP_URL=smtps://resend:<re_… API key>@smtp.resend.com:465
 SMTP_FROM=Moooni <alerts@yourdomain.com>     # an address on a domain verified in Resend
 ```
 
-Then add an e-mail channel under **Alerts → Channels** and use **Send test**. Without `SMTP_URL`, e-mail channels
-fail with "SMTP is not configured"; Slack, Teams, Discord, Telegram and webhook channels do not need it.
+To check it, invite yourself at a second address under **Members → Invite**, or add an e-mail channel under
+**Alerts → Channels** and use **Send test**. Without `SMTP_URL`, invitations show the administrator a link to pass
+on, the login page has no "Forgot password?", and e-mail channels fail with "SMTP is not configured"; Slack, Teams,
+Discord, Telegram and webhook channels do not need it.
 
 ### Source maps on S3 or Cloudflare R2 (optional)
 
@@ -104,7 +106,8 @@ In the **Domains** tab, add a domain:
 
 Click **Deploy**. The first start applies the database migrations; the container then reports healthy (it checks
 `/ready`, which needs the database). Open `https://moooni.example.com`, and sign in, or create the first
-administrator if you did not set `BOOTSTRAP_ADMIN_*`.
+administrator if you did not set `BOOTSTRAP_ADMIN_*`. Add your team under **Members → Invite**: there is no public
+sign-up page, people join through an invitation.
 
 Then work through the [production checklist](production-checklist.md), and connect your apps
 ([web app](web-app-integration.md), [SDKs](sdks.md), [servers](agent.md)).
