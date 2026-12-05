@@ -278,3 +278,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-05 | Root MIT LICENSE added (same text as the SDK packages); repository made public and first pushed to GitHub |
 | 2026-12-05 | First CI run on GitHub: lease-extension queue test flaked on a slow runner (80 ms slack); widened its timings to 350 ms slack, queue code unchanged |
 | 2026-12-05 | v0.1.0 released: @moooni/node, @moooni/browser, @moooni/cli on npm (staged by npm, then went live without an approval: the account had no 2FA yet) and the signed agent GitHub release. Release workflow now publishes with the npm CLI for provenance; release guide covers the bypass-2FA token and staged approval |
+| 2026-12-05 | Project website published to GitHub Pages (https://carlsatina.github.io/moooni/) by a manual run of the site workflow; home page, docs, styles and scripts answer 200 |
