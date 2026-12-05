@@ -42,6 +42,10 @@ labels:
 ```
 
 ## Dokploy
+If your Dokploy server already runs PostgreSQL and Redis, use [Deploy on Dokploy](dokploy.md)
+(`docker-compose.dokploy.yml`): Moooni alone, using those databases.
+
+To run this profile (with its own PostgreSQL) on Dokploy instead:
 1. Create a **Compose** application pointing at this repository, compose path `docker-compose.yml`.
 2. In *Environment*, set `POSTGRES_PASSWORD`, `MOOONI_ENCRYPTION_KEY`, `PUBLIC_URL`, `COOKIE_SECURE=true`, `TRUST_PROXY=true`.
 3. In *Domains*, add your domain for service `moooni`, port `3000`, HTTPS on. Dokploy configures Traefik.

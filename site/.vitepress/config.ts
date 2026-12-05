@@ -66,6 +66,7 @@ export default defineConfig({
         text: 'Run it',
         items: [
           { text: 'Self-hosting', link: '/docs/guides/self-hosting' },
+          { text: 'Deploy on Dokploy', link: '/docs/guides/dokploy' },
           { text: 'Production deployment', link: '/docs/guides/production' },
           { text: 'Production checklist', link: '/docs/guides/production-checklist' },
           { text: 'Configuration', link: '/docs/guides/configuration' },

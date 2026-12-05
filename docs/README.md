@@ -2,6 +2,7 @@
 
 **Run it**
 - [Self-hosting (lightweight profile, Dokploy)](guides/self-hosting.md): one container plus PostgreSQL, for small installations.
+- [Deploy on Dokploy](guides/dokploy.md): one container using the PostgreSQL and Redis your Dokploy server already runs.
 - [Production deployment](guides/production.md): Traefik, ClickHouse, Redis, replicated ingestion and workers.
 - [Production checklist](guides/production-checklist.md): before people depend on it.
 - [Configuration reference](guides/configuration.md): every setting.

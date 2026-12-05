@@ -1,0 +1,68 @@
+# Dokploy profile: Moooni alone (api + ingestion + worker in one container), using a PostgreSQL and a Redis you
+# already run as Dokploy database services. No proxy and no published ports: Dokploy's Traefik routes the domain.
+# Guide: docs/guides/dokploy.md.
+#
+# Set in Dokploy → Environment:
+#   DATABASE_URL            postgresql://<user>:<password>@<postgres internal host>:5432/moooni  (a database for Moooni alone)
+#   REDIS_URL               redis://default:<password>@<redis internal host>:6379  (maxmemory-policy must be noeviction)
+#   MOOONI_ENCRYPTION_KEY   openssl rand -base64 32  (keep a copy outside the server)
+#   PUBLIC_URL              https://moooni.example.com
+# Then in Domains: service "moooni", port 3000, HTTPS on.
+
+services:
+  moooni:
+    build: .
+    image: ${MOOONI_IMAGE:-moooni:latest}
+    restart: unless-stopped
+    environment:
+      MOOONI_ROLES: api,ingestion,worker
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL to the Dokploy PostgreSQL (internal host)}
+      QUEUE_DRIVER: redis
+      REDIS_URL: ${REDIS_URL:?set REDIS_URL to the Dokploy Redis (internal host)}
+      MOOONI_ENCRYPTION_KEY: ${MOOONI_ENCRYPTION_KEY:?set MOOONI_ENCRYPTION_KEY}
+      PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL to https://<your domain>}
+      COOKIE_SECURE: 'true'
+      TRUST_PROXY: 'true' # only Dokploy's Traefik reaches the container
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+      RETENTION_LOGS_DAYS: ${RETENTION_LOGS_DAYS:-14}
+      RETENTION_ANALYTICS_DAYS: ${RETENTION_ANALYTICS_DAYS:-90}
+      RETENTION_ERRORS_DAYS: ${RETENTION_ERRORS_DAYS:-30}
+      RETENTION_METRICS_DAYS: ${RETENTION_METRICS_DAYS:-7}
+      RETENTION_METRICS_ROLLUP_DAYS: ${RETENTION_METRICS_ROLLUP_DAYS:-90}
+      RETENTION_UPTIME_DAYS: ${RETENTION_UPTIME_DAYS:-30}
+      RETENTION_UPTIME_ROLLUP_DAYS: ${RETENTION_UPTIME_ROLLUP_DAYS:-400}
+      RETENTION_TRACES_DAYS: ${RETENTION_TRACES_DAYS:-7}
+      RETENTION_TRACES_ROLLUP_DAYS: ${RETENTION_TRACES_ROLLUP_DAYS:-90}
+      TRACES_MAX_NAMES_PER_PROJECT: ${TRACES_MAX_NAMES_PER_PROJECT:-1000}
+      SMTP_URL: ${SMTP_URL:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      PASSWORD_LOGIN: ${PASSWORD_LOGIN:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_DISPLAY_NAME: ${OIDC_DISPLAY_NAME:-}
+      OIDC_SCOPES: ${OIDC_SCOPES:-}
+      OIDC_ALLOWED_EMAIL_DOMAINS: ${OIDC_ALLOWED_EMAIL_DOMAINS:-}
+      OIDC_AUTO_CREATE_USERS: ${OIDC_AUTO_CREATE_USERS:-}
+      OIDC_DEFAULT_ORGANIZATION: ${OIDC_DEFAULT_ORGANIZATION:-}
+      OIDC_DEFAULT_ROLE: ${OIDC_DEFAULT_ROLE:-}
+      OIDC_REQUIRE_VERIFIED_EMAIL: ${OIDC_REQUIRE_VERIFIED_EMAIL:-}
+      BILLING_WEBHOOK_URL: ${BILLING_WEBHOOK_URL:-}
+      BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:-}
+      UPTIME_ALLOW_CIDRS: ${UPTIME_ALLOW_CIDRS:-}
+      ARTIFACTS_DIR: /data/artifacts
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    volumes:
+      - moooni-data:/data # uploaded source maps
+    networks: [dokploy-network]
+    stop_grace_period: 30s
+
+# Dokploy's shared network: its Traefik and its database services are on it.
+networks:
+  dokploy-network:
+    external: true
+
+volumes:
+  moooni-data:
