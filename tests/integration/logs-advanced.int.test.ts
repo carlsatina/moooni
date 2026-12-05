@@ -123,11 +123,17 @@ describe('Node SDK end-to-end', () => {
 describe('full-text search plans', () => {
   it('returns the same newest-first pages for common words (time-index walk) and rare words (GIN)', async () => {
     const N = 2400;
-    const t0 = Date.now() - 50 * 60_000; // 2 400 s of logs, inside the default 1 h range
+    const STEP = 500; // 2 400 logs over 20 min, inside the default 1 h range
+    // Logs are partitioned by UTC day and the plan statistics are per partition: keep all 2 400 in one partition, or
+    // near midnight the rare word's share in the smaller partition crosses the threshold (CI, 00:17 UTC).
+    const now = Date.now();
+    const midnight = now - (now % 86_400_000);
+    let t0 = now - 60_000 - N * STEP;
+    if (t0 < midnight) t0 = now - midnight >= 60_000 + N * STEP ? midnight : midnight - 1000 - N * STEP;
     const events = Array.from({ length: N }, (_, i) => ({
       event_type: 'LOG',
       event_id: randomUUID(),
-      timestamp: new Date(t0 + i * 1000).toISOString(),
+      timestamp: new Date(t0 + i * STEP).toISOString(),
       data: { message: `request handled ${i}${i % 600 === 0 ? ' zebra' : ''}` },
     }));
     const fast = (await createKey(ctx, s, { type: 'SERVER_INGEST', projectId: project, rateLimitPerSec: 10_000 })).token;
