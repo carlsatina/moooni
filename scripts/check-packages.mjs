@@ -7,8 +7,23 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
+/**
+ * Starting the Node SDK, not only loading it: init() swallows its own errors (debug logs them), so a build that loads
+ * but cannot start (v0.1.0's CommonJS build: createRequire(import.meta.url) with import.meta.url undefined) only shows
+ * up here. Fails on an "init failed" warning or when node:http was not instrumented.
+ */
+const startNode = (load, http) => `const warn = []; console.warn = (...a) => warn.push(a.join(" "));
+${load}
+M.init({ endpoint: "http://127.0.0.1:9", apiKey: "mk_srv_check", debug: true });
+if (warn.some((w) => w.includes("init failed"))) { console.error(warn.join("\\n")); process.exit(1); }
+if (!${http}.__moooni) { console.error("node:http not instrumented"); process.exit(1); }
+process.exit(0);`;
 const PACKAGES = [
-  { dir: 'packages/sdk-node', esm: 'import m from "@moooni/node"; if (typeof m.init !== "function") throw new Error("no init");', cjs: true, types: 'dist/index.d.ts' },
+  { dir: 'packages/sdk-node', esm: 'import m from "@moooni/node"; if (typeof m.init !== "function") throw new Error("no init");', cjs: true, types: 'dist/index.d.ts',
+    start: {
+      esm: startNode('const { default: M } = await import("@moooni/node");', '(await import("node:http")).default'),
+      cjs: startNode('const M = require("@moooni/node").default;', 'require("node:http")'),
+    } },
   { dir: 'packages/sdk-browser', esm: 'import m from "@moooni/browser"; if (typeof m.init !== "function") throw new Error("no init");', cjs: true, types: 'dist/index.d.ts', also: ['dist/moooni.global.js'] },
   { dir: 'packages/cli', esm: 'import { findSourceMaps } from "@moooni/cli"; if (typeof findSourceMaps !== "function") throw new Error("no findSourceMaps");', bin: 'moooni-cli', types: 'dist/sourcemaps.d.ts' },
 ];
@@ -41,10 +56,19 @@ for (const p of PACKAGES) {
   run('npm', ['install', tgz, '--offline', '--no-audit', '--no-fund', '--ignore-scripts'], app);
   run('node', ['--input-type=module', '-e', p.esm], app);
   if (p.cjs) run('node', ['--input-type=commonjs', '-e', `const m = require(${JSON.stringify(pkg.name)}); if (!m) throw new Error("empty");`], app);
+  if (p.start) {
+    for (const [type, code] of Object.entries(p.start)) {
+      try {
+        run('node', [`--input-type=${type === 'esm' ? 'module' : 'commonjs'}`, '-e', code], app);
+      } catch (err) {
+        fail(`${pkg.name}: init() fails in ${type === 'esm' ? 'ESM' : 'CommonJS'}: ${(err.stderr || err.message).trim().split('\n')[0]}`);
+      }
+    }
+  }
   if (p.bin) {
     const help = run(join(app, 'node_modules', '.bin', p.bin), ['--help'], app);
     if (!/sourcemaps/.test(help)) fail(`${pkg.name}: unexpected --help output`);
   }
-  console.log(`✓ ${pkg.name}@${manifest.version}: ${files.length} files, installs and loads`);
+  console.log(`✓ ${pkg.name}@${manifest.version}: ${files.length} files, installs, loads${p.start ? ' and starts (ESM, CommonJS)' : ''}`);
 }
 if (process.exitCode) console.error('package check failed');

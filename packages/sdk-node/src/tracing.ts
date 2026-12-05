@@ -1,6 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { syncBuiltinESMExports } from 'node:module';
+/*
+ * Default imports: the builtins' own module.exports objects, which are what get patched, in both the ESM and the
+ * CommonJS build. Not createRequire(import.meta.url): tsup leaves import.meta.url undefined in the CommonJS
+ * bundle, so createRequire threw and init() failed silently for every CommonJS application.
+ */
+import httpModule from 'node:http';
+import httpsModule from 'node:https';
 import { currentScope, storage, type Scope } from './context.ts';
 
 /**
@@ -166,9 +173,8 @@ export function instrumentOutgoing(skipUrl: string): () => void {
     });
   }
 
-  const require = createRequire(import.meta.url);
   for (const modName of ['node:http', 'node:https'] as const) {
-    const mod = require(modName) as typeof import('node:http') & { __moooni?: boolean };
+    const mod = (modName === 'node:https' ? httpsModule : httpModule) as typeof import('node:http') & { __moooni?: boolean };
     if (mod.__moooni) continue;
     const proto = modName === 'node:https' ? 'https:' : 'http:';
     const origRequest = mod.request;
