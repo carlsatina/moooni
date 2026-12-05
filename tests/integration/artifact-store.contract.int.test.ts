@@ -3,25 +3,39 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { FsArtifactStore, S3ArtifactStore, type ArtifactStore } from '@moooni/telemetry-storage';
 
 /**
  * One contract for every ArtifactStore (ADR 0011 / 0024). The S3 suite runs against an S3-compatible server when
- * TEST_S3_ENDPOINT (+ TEST_S3_ACCESS_KEY_ID / TEST_S3_SECRET_ACCESS_KEY) is set.
+ * TEST_S3_ENDPOINT (+ TEST_S3_ACCESS_KEY_ID / TEST_S3_SECRET_ACCESS_KEY) is set. Each test creates its own bucket,
+ * unless TEST_S3_BUCKET names an existing one (for tokens limited to one bucket, such as Cloudflare R2's): then each
+ * test works under its own random prefix there, removed afterwards. TEST_S3_REGION defaults to us-east-1 (R2: auto).
  */
 const stores: { name: string; make(): Promise<ArtifactStore> }[] = [
   { name: 'filesystem', make: async () => new FsArtifactStore(mkdtempSync(join(tmpdir(), 'moooni-artifacts-'))) },
 ];
+const cleanups: (() => Promise<void>)[] = [];
+afterAll(async () => {
+  for (const c of cleanups) await c();
+});
 const endpoint = process.env.TEST_S3_ENDPOINT;
 if (endpoint) {
   const creds = { accessKeyId: process.env.TEST_S3_ACCESS_KEY_ID ?? '', secretAccessKey: process.env.TEST_S3_SECRET_ACCESS_KEY ?? '' };
+  const region = process.env.TEST_S3_REGION || 'us-east-1';
+  const existing = process.env.TEST_S3_BUCKET;
   stores.push({
     name: 's3',
     async make() {
-      const bucket = `moooni-test-${randomUUID().slice(0, 8)}`;
-      await new S3Client({ region: 'us-east-1', endpoint, forcePathStyle: true, credentials: creds }).send(new CreateBucketCommand({ Bucket: bucket }));
-      return new S3ArtifactStore({ bucket, region: 'us-east-1', endpoint, ...creds, prefix: 'install-a' });
+      const id = randomUUID().slice(0, 8);
+      if (existing) {
+        const prefix = `moooni-test-${id}`;
+        cleanups.push(() => new S3ArtifactStore({ bucket: existing, region, endpoint, ...creds, prefix }).deletePrefix('install-a'));
+        return new S3ArtifactStore({ bucket: existing, region, endpoint, ...creds, prefix: `${prefix}/install-a` });
+      }
+      const bucket = `moooni-test-${id}`;
+      await new S3Client({ region, endpoint, forcePathStyle: true, credentials: creds }).send(new CreateBucketCommand({ Bucket: bucket }));
+      return new S3ArtifactStore({ bucket, region, endpoint, ...creds, prefix: 'install-a' });
     },
   });
 }
