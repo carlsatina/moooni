@@ -1,6 +1,6 @@
 {
   "name": "@moooni/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Moooni command line: upload source maps from CI.",
   "license": "MIT",
   "author": "Moooni contributors",

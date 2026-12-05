@@ -3,7 +3,7 @@
 A release is a git tag `vX.Y.Z` (or a prerelease `vX.Y.Z-rc.N`). Pushing it runs `.github/workflows/release.yml`
 (ADR 0033):
 
-1. **check**: the npm package versions must equal the tag; lint, typecheck, unit tests; `scripts/check-packages.mjs`.
+1. **check**: the npm package versions, and the SDK version the SDKs report with their events (`transport.ts`), must equal the tag; lint, typecheck, unit tests; `scripts/check-packages.mjs`.
 2. **npm**: packs `@moooni/node`, `@moooni/browser` and `@moooni/cli` with pnpm and publishes the tarballs with the
    npm CLI, with provenance (prereleases under the `next` dist-tag). No token: npm **trusted publishing** accepts
    the workflow's OpenID Connect token, because each package's npm settings name this repository, `release.yml` and
@@ -18,6 +18,7 @@ A release is a git tag `vX.Y.Z` (or a prerelease `vX.Y.Z-rc.N`). Pushing it runs
 ```sh
 # 1. Set the version of the three npm packages (one version for the whole release).
 for p in packages/sdk-node packages/sdk-browser packages/cli; do (cd $p && npm version --no-git-tag-version 0.2.0); done
+#    and the reported SDK version in packages/sdk-node/src/transport.ts and packages/sdk-browser/src/transport.ts.
 # 2. Check locally.
 node scripts/check-release-version.mjs v0.2.0
 node scripts/check-packages.mjs

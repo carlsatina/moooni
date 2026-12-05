@@ -18,5 +18,13 @@ for (const dir of ['packages/sdk-node', 'packages/sdk-browser', 'packages/cli'])
     ok = false;
   }
 }
+// The SDKs report their version with every batch; it must be the released one.
+for (const file of ['packages/sdk-node/src/transport.ts', 'packages/sdk-browser/src/transport.ts']) {
+  const reported = /sdk: \{ name: '[^']+', version: '([^']+)' \}/.exec(readFileSync(resolve(root, file), 'utf8'))?.[1];
+  if (reported !== m[1]) {
+    console.error(`${file} reports version ${reported ?? '(not found)'}, the tag says ${m[1]}`);
+    ok = false;
+  }
+}
 if (!ok) process.exit(1);
 console.log(`npm packages match ${tag}`);

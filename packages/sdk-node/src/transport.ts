@@ -73,7 +73,7 @@ export class Transport {
       const res = await this.#fetch(this.#url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', authorization: `Bearer ${this.#o.apiKey}` },
-        body: gzipSync(JSON.stringify({ sdk: { name: 'moooni-node', version: '0.1.0' }, events: batch })),
+        body: gzipSync(JSON.stringify({ sdk: { name: 'moooni-node', version: '0.1.1' }, events: batch })),
       });
       if (res.status === 401 || res.status === 403) {
         this.#disabled = true;

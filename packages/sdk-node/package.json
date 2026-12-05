@@ -1,6 +1,6 @@
 {
   "name": "@moooni/node",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Moooni Node.js SDK: errors, structured logs, request context (Express, Fastify, pino).",
   "license": "MIT",
   "author": "Moooni contributors",
