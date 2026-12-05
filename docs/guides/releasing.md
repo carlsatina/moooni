@@ -5,10 +5,9 @@ A release is a git tag `vX.Y.Z` (or a prerelease `vX.Y.Z-rc.N`). Pushing it runs
 
 1. **check**: the npm package versions must equal the tag; lint, typecheck, unit tests; `scripts/check-packages.mjs`.
 2. **npm**: packs `@moooni/node`, `@moooni/browser` and `@moooni/cli` with pnpm and publishes the tarballs with the
-   npm CLI, with provenance (prereleases under the `next` dist-tag). Needs the `NPM_TOKEN` secret in the `npm`
-   environment: a granular access token with read and write access to the `@moooni` scope and **Bypass two-factor
-   authentication** ticked (without it npm answers 403). Write tokens expire after at most 90 days.
-   npm **stages** these versions: they go live only after a maintainer approves them (see step 4 below).
+   npm CLI, with provenance (prereleases under the `next` dist-tag). No token: npm **trusted publishing** accepts
+   the workflow's OpenID Connect token, because each package's npm settings name this repository, `release.yml` and
+   the `npm` environment. npm may **stage** these versions until a maintainer approves them (see step 4 below).
 3. **agent**: Go tests; builds linux/amd64 and linux/arm64 binaries; signs `SHA256SUMS` with cosign (keyless: the
    certificate names this workflow and tag); tests the installer against the built files; creates the GitHub release
    with the binaries, `install.sh`, the systemd unit, the configuration example, `SHA256SUMS` and
@@ -35,11 +34,14 @@ the registry can answer 404 for a few minutes after approval while its cache cat
 
 ## One-time setup
 
-- npm: create the `moooni` organization (or own the `@moooni` scope), create the granular token described above,
-  and store it as `NPM_TOKEN` in a GitHub environment named `npm` (optionally limited to `v*` tags).
-- Later, to drop the token: once a package exists, add a trusted publisher in its npm settings (repository
-  `carlsatina/moooni`, workflow `release.yml`, environment `npm`). The npm CLI then publishes through the workflow's
-  OpenID Connect token; remove `NODE_AUTH_TOKEN` from the workflow and delete the token on npm.
+- npm: the `moooni` organization owns the `@moooni` scope; the maintainer account has two-factor authentication.
+  Each package has a trusted publisher (npm package Settings → Trusted Publisher → GitHub Actions: user
+  `carlsatina`, repository `moooni`, workflow `release.yml`, environment `npm`).
+- A **new** package can't have a trusted publisher until it exists: publish its first version once with a granular
+  token (read and write on `@moooni`, **Bypass two-factor authentication** ticked, or npm answers 403) passed as
+  `NODE_AUTH_TOKEN` to the publish step, add the trusted publisher, then remove the token again. v0.1.0 went out
+  that way.
+- GitHub: a GitHub environment named `npm` (optionally limited to `v*` tags); the npm job needs `id-token: write`.
 - GitHub: Actions must be allowed to create releases (`contents: write` is requested by the agent job only).
 - Nothing to store for signing: cosign uses the workflow's OpenID Connect token (Sigstore Fulcio/Rekor).
 
