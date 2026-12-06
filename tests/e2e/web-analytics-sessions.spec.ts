@@ -82,6 +82,24 @@ test('sessions list, a visit as a timeline, and the setting that turns it off', 
   await expect(page).toHaveURL(/\/issues\/[0-9a-f-]+/);
   await expect(page.getByText("Cannot read properties of undefined (reading 'total')").first()).toBeVisible();
 
+  // The issue's event shows the journey to the error: what the visitor did before it, and that the visit ended there.
+  const journey = page.getByTestId('journey').locator('li');
+  await expect(journey).toHaveCount(6);
+  await expect(journey.nth(0)).toContainText('−1m 2s');
+  await expect(journey.nth(0)).toContainText('/ · from news.example.org');
+  await expect(journey.nth(1)).toContainText('/pricing');
+  await expect(journey.nth(2)).toContainText('Plan chosen on /pricing');
+  await expect(journey.nth(3)).toContainText('−2s');
+  await expect(journey.nth(3)).toContainText('/checkout');
+  await expect(journey.nth(4)).toHaveAttribute('data-current', 'true');
+  await expect(journey.nth(4)).toContainText('This error');
+  await expect(page.getByTestId('journey-ended')).toContainText('the visit ended here');
+  await page.getByTestId('journey').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/issue-journey.png', fullPage: true });
+  await page.getByRole('link', { name: 'Open full session →' }).click();
+  await expect(page).toHaveURL(/\/analytics\/sessions\?.*session=visit-1/);
+  await expect(page.getByRole('dialog').getByTestId('session-timeline').locator('li')).toHaveCount(5);
+
   // An administrator turns individual sessions off: the tab is gone and its address shows the overview.
   await page.goto('/settings');
   await page.getByLabel('Show individual sessions in Analytics').click();

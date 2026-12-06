@@ -9,6 +9,7 @@ import ErrorState from '@/components/app/ErrorState.vue';
 import EChart from '@/components/app/EChart.vue';
 import StackTrace from '@/components/app/StackTrace.vue';
 import CopyButton from '@/components/app/CopyButton.vue';
+import SessionJourney from '@/components/analytics/SessionJourney.vue';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
@@ -166,6 +167,15 @@ const statusLabel: Record<string, string> = { first_seen: 'First seen', regresse
               <dt class="text-muted-foreground">Request</dt><dd class="break-all font-mono">{{ data.request.method }} {{ data.request.route ?? data.request.url }}</dd>
             </template>
           </dl>
+
+          <SessionJourney
+            v-if="event.sessionId"
+            :key="event.eventId"
+            :project-id="issue.data.value.data.projectId"
+            :session-id="event.sessionId"
+            :event-id="event.eventId"
+            :ts="event.ts"
+          />
 
           <template v-if="data.breadcrumbs?.length">
             <h3 class="mb-2 mt-6 text-sm font-medium">Breadcrumbs</h3>

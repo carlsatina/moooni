@@ -21,6 +21,11 @@ referrer, pages viewed, custom events, duration, country, browser, OS and device
 referrer, country, browser or OS. Click a visit for its timeline: each page with the time spent on it, custom events
 with their properties, and JavaScript errors reported in that visit, linked to their issues.
 
+On an issue, each browser error event shows its **Journey**: the pages and custom events of that visit leading up
+to the error (time relative to it), the error in place, what the visitor did next (or that the visit ended there),
+and a link to the full session. It needs the browser SDK's analytics on the same site; errors from other apps have no
+journey.
+
 A session is one browser tab until 30 minutes without activity. Visits are anonymous and never linked to each other
 (no cookies, no user ids, nothing kept across days). Organization administrators can turn this view off under
 **Settings → Organization → Show individual sessions in Analytics**; Analytics then shows totals only
