@@ -19,7 +19,8 @@ EOF2
 docker compose up -d --build
 ```
 Open http://localhost:3000 and create the first administrator on the setup page
-(or set `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` to create it on first start).
+(or set `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` to create it on first start). That account is the
+super administrator; make a second one under Platform → **Accounts** once others have accounts.
 
 Migrations run automatically at container start (`MIGRATE_ON_START=true`), serialized with an advisory lock.
 All settings are documented in [`.env.example`](../../.env.example).
@@ -117,13 +118,13 @@ confidential web client with redirect URI `<PUBLIC_URL>/api/v1/auth/oidc/callbac
 ## Two-factor sign-in
 Users with a password can turn on an authenticator app in Settings → Two-factor sign-in (needs
 `MOOONI_ENCRYPTION_KEY`). They get 10 single-use recovery codes. If someone loses both their device and their codes, a
-super administrator resets it with `DELETE /api/v1/admin/users/<userId>/mfa`. SSO sign-ins rely on the identity
+super administrator resets it under Platform → Accounts (or `DELETE /api/v1/admin/users/<userId>/mfa`). SSO sign-ins rely on the identity
 provider's own second factor.
 
 ## Branding (white-label)
 
 Super administrators set the product name, primary color, logo, favicon, support link or e-mail and a login page
-message under **Admin → Branding**. The brand appears on the login page from the first paint, in the app, in
+message under **Platform → Branding**. The brand appears on the login page from the first paint, in the app, in
 authenticator apps (new setups), in e-mail and Discord notifications, and in the browser tab. Images: PNG, JPEG, WebP,
 SVG or ICO up to 512 KiB. Other API replicas pick up a change within 10 seconds, the worker within a minute.
 "Powered by Moooni" in the sidebar can be turned off. See ADR 0031.

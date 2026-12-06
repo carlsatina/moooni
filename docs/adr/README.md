@@ -51,3 +51,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0044 | Issue ownership rules | Accepted |
 | 0045 | Public status pages | Accepted |
 | 0046 | Application metrics from OpenTelemetry | Accepted |
+| 0047 | Managing super administrators in the app | Accepted |

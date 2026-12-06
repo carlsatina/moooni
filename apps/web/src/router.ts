@@ -41,6 +41,8 @@ export const router = createRouter({
         { path: 'audit', component: () => import('@/pages/AuditPage.vue') },
         { path: 'settings', component: () => import('@/pages/SettingsPage.vue') },
         { path: 'admin', component: () => import('@/pages/AdminPage.vue'), meta: { superAdmin: true } },
+        { path: 'admin/accounts', component: () => import('@/pages/AdminAccountsPage.vue'), meta: { superAdmin: true } },
+        { path: 'admin/branding', component: () => import('@/pages/AdminBrandingPage.vue'), meta: { superAdmin: true } },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },

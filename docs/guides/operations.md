@@ -98,6 +98,10 @@ Heartbeats stopped. On the server:
   password instead. Pending invitations are listed below the members, with Resend and Revoke.
 - **Forgotten password:** "Forgot password?" on the login page (needs SMTP) e-mails a one-hour link. Without SMTP,
   an administrator removes and re-adds the member with a new initial password, or uses the database steps below.
+- **Super administrators:** Platform → **Accounts** lists every account; **Make super administrator** / **Remove
+  super administrator** change the role (audit-logged, effective on that person's next request). The last active
+  super administrator cannot be removed. Platform changes (roles, branding, two-factor resets, organizations created
+  or deleted) are listed below the accounts under **Platform activity**.
 - **Locked out by SSO** (provider down, `PASSWORD_LOGIN=false`): super administrators can always sign in with a
   password.
 - **No super administrator can sign in:** set a new password in the database. First compute an Argon2id hash with
@@ -110,8 +114,8 @@ Heartbeats stopped. On the server:
   ```sql
   UPDATE users SET password_hash = '<hash>' WHERE email = 'admin@example.com';
   ```
-- **Lost two-factor device:** sign in with a recovery code. Or a super administrator resets it
-  (`DELETE /api/v1/admin/users/:userId/mfa`, audit-logged); the person sets it up again.
+- **Lost two-factor device:** sign in with a recovery code. Or a super administrator resets it (Platform → Accounts →
+  **Reset two-factor**, or `DELETE /api/v1/admin/users/:userId/mfa`; audit-logged); the person sets it up again.
 - **Leaked API key:** revoke it (ingestion keys: Projects → project → Ingestion keys; management keys: Settings → Management API keys). Ingestion keys stop working within `INGEST_KEY_CACHE_TTL_MS`
   (30 s); management keys at once. Rotating issues a replacement with the same settings and revokes the old one, at once or
   after a grace period of up to 168 hours (`graceHours`).

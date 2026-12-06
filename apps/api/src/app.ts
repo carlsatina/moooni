@@ -34,6 +34,7 @@ import { appMetricRoutes } from './routes/app-metrics.ts';
 import { alertRoutes } from './routes/alerts.ts';
 import { performanceRoutes } from './routes/performance.ts';
 import { adminRoutes } from './routes/admin.ts';
+import { adminUserRoutes } from './routes/admin-users.ts';
 import { usageRoutes } from './routes/usage.ts';
 import { retentionRoutes } from './routes/retention.ts';
 import { invitationRoutes } from './routes/invitations.ts';
@@ -193,6 +194,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       await performanceRoutes(a, s);
       await appMetricRoutes(a, s);
       await adminRoutes(a, s);
+      await adminUserRoutes(a, s);
       await usageRoutes(a, s);
       await retentionRoutes(a, s);
     },

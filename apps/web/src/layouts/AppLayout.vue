@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
-import { Activity, BarChart3, Bug, Building2, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Server, Settings, Sun, Users, X, History, HardDrive, BellRing, Siren, Gauge, LineChart, Plus } from '@lucide/vue';
+import { Activity, BarChart3, Bug, Building2, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Server, Settings, Sun, Users, X, History, HardDrive, BellRing, Siren, Gauge, LineChart, Palette, Plus, ShieldCheck } from '@lucide/vue';
 import { useAuth } from '@/stores/auth';
 import NotificationBell from '@/components/app/NotificationBell.vue';
 import ProjectSwitcher from '@/components/app/ProjectSwitcher.vue';
@@ -47,11 +47,15 @@ const nav = computed(() => [
   },
   {
     section: 'Platform',
-    items: [{ to: '/admin', label: 'System health', icon: Server, show: !!auth.me?.user.isSuperAdmin }],
+    items: [
+      { to: '/admin', label: 'System health', icon: Server, show: !!auth.me?.user.isSuperAdmin },
+      { to: '/admin/accounts', label: 'Accounts', icon: ShieldCheck, show: !!auth.me?.user.isSuperAdmin },
+      { to: '/admin/branding', label: 'Branding', icon: Palette, show: !!auth.me?.user.isSuperAdmin },
+    ],
   },
 ]);
 
-const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path.startsWith(to));
+const isActive = (to: string) => (to === '/' || to === '/admin' ? route.path === to : route.path.startsWith(to));
 
 const orgModel = computed({
   get: () => auth.currentOrg?.id ?? '',

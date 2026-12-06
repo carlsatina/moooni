@@ -19,7 +19,7 @@ Before people depend on an installation:
 
 **Access**
 - [ ] First administrator has two-factor sign-in turned on and recovery codes stored.
-- [ ] A second super administrator (or the break-glass procedure in [operations](operations.md)) exists.
+- [ ] A second super administrator exists (Platform → Accounts → Make super administrator), with two-factor sign-in.
 - [ ] SSO configured and tested if used; `PASSWORD_LOGIN=false` only after an SSO sign-in worked.
 - [ ] Members have the least role they need; contractors limited to their projects.
 

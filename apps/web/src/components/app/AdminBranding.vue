@@ -76,7 +76,7 @@ const fileOf = (e: Event) => (e.target as HTMLInputElement).files?.[0];
 </script>
 
 <template>
-  <section class="mt-6 rounded-xl border bg-card p-5" aria-labelledby="branding-title">
+  <section class="rounded-xl border bg-card p-5" aria-labelledby="branding-title">
     <h2 id="branding-title" class="font-semibold">Branding</h2>
     <p class="mt-1 text-sm text-muted-foreground">Name, colors and images shown to everyone on this installation, on the login page and in notifications.</p>
     <form class="mt-4 grid gap-4 md:grid-cols-2" @submit.prevent="save">

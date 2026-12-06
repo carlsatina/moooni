@@ -9,7 +9,7 @@ test('a super administrator rebrands the installation; the login page shows it',
   const auth = await page.request.post('/api/v1/auth/login', { data: ADMIN });
   expect(auth.ok()).toBe(true);
   try {
-    await page.goto('/admin');
+    await page.goto('/admin/branding');
     const section = page.locator('section', { hasText: 'Branding' });
     await section.getByLabel('Product name').fill('Acme Watch');
     await section.getByLabel('Primary color', { exact: true }).fill('#0f766e');
