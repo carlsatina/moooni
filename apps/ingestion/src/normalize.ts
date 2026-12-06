@@ -83,8 +83,9 @@ export function normalizeEvent(raw: unknown, ctx: NormalizeContext): NormalizeRe
     };
   }
 
-  // Infrastructure telemetry is keyed by host.
-  if ((e.event_type === 'METRIC' || e.event_type === 'HEARTBEAT') && !e.host_id) return { ok: false, reason: 'host_id_required' };
+  // Infrastructure telemetry is keyed by host; application metrics from OpenTelemetry (ADR 0046) need not be.
+  const otelMetric = e.event_type === 'METRIC' && (e.data as { kind?: unknown } | undefined)?.kind === 'otel';
+  if ((e.event_type === 'METRIC' || e.event_type === 'HEARTBEAT') && !e.host_id && !otelMetric) return { ok: false, reason: 'host_id_required' };
   // Transactions are trace segments: W3C ids are required.
   if (e.event_type === 'TRANSACTION' && (!/^[0-9a-f]{32}$/.test(e.trace_id ?? '') || !/^[0-9a-f]{16}$/.test(e.span_id ?? '')))
     return { ok: false, reason: 'trace_ids_required' };

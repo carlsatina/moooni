@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
-import { Activity, BarChart3, Bug, Building2, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Server, Settings, Sun, Users, X, History, HardDrive, BellRing, Siren, Gauge, Plus } from '@lucide/vue';
+import { Activity, BarChart3, Bug, Building2, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Server, Settings, Sun, Users, X, History, HardDrive, BellRing, Siren, Gauge, LineChart, Plus } from '@lucide/vue';
 import { useAuth } from '@/stores/auth';
 import NotificationBell from '@/components/app/NotificationBell.vue';
 import ProjectSwitcher from '@/components/app/ProjectSwitcher.vue';
@@ -29,6 +29,7 @@ const nav = computed(() => [
       { to: '/issues', label: 'Issues', icon: Bug, show: auth.can('telemetry:read') },
       { to: '/analytics', label: 'Analytics', icon: BarChart3, show: auth.can('telemetry:read') },
       { to: '/performance', label: 'Performance', icon: Gauge, show: auth.can('telemetry:read') },
+      { to: '/metrics', label: 'Metrics', icon: LineChart, show: auth.can('telemetry:read') },
       { to: '/logs', label: 'Logs', icon: ScrollText, show: auth.can('telemetry:read') },
       { to: '/infrastructure', label: 'Infrastructure', icon: HardDrive, show: auth.can('telemetry:read') },
       { to: '/uptime', label: 'Uptime', icon: Activity, show: auth.can('telemetry:read') },

@@ -190,6 +190,23 @@ export const CH_MIGRATIONS: ChMigration[] = [
       ORDER BY (organization_id, project_id, monitor_id, day)`,
     ],
   },
+  {
+    name: '0007_app_metrics',
+    statements: [
+      // Application metrics from OpenTelemetry (ADR 0046): one row per data point, as received.
+      `CREATE TABLE IF NOT EXISTS app_metrics (
+        organization_id UUID, project_id UUID, event_id UUID, ts DateTime64(3, 'UTC') CODEC(Delta, ZSTD), start_ts Nullable(DateTime64(3, 'UTC')),
+        name LowCardinality(String), type LowCardinality(String), temporality LowCardinality(String), monotonic Bool, unit LowCardinality(String),
+        service LowCardinality(String), environment LowCardinality(String), host_id LowCardinality(String), series String,
+        attributes Map(String, String), value Nullable(Float64), count Nullable(Float64), sum Nullable(Float64), min Nullable(Float64),
+        max Nullable(Float64), bounds Array(Float64), buckets Array(Float64),
+        INDEX idx_event event_id TYPE bloom_filter(0.001) GRANULARITY 1
+      ) ENGINE = ReplacingMergeTree
+      PARTITION BY toDate(ts)
+      ORDER BY (organization_id, project_id, name, series, ts, event_id)
+      SETTINGS non_replicated_deduplication_window = 1000`,
+    ],
+  },
 ];
 
 /** Applies pending migrations in order; records them in schema_migrations. */

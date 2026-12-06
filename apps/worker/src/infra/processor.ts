@@ -25,8 +25,9 @@ export class InfraProcessor {
 
   async metrics(events: NormalizedEvent[]): Promise<number> {
     const stored = await this.#store.insert(events);
-    // Application process samples (Node SDK) describe a program, not a machine: they never register a server.
-    const machine = events.filter((e) => (e.data as { kind?: string }).kind !== 'process');
+    // Application process samples (Node SDK) and OpenTelemetry metrics describe a program, not a machine: they never
+    // register a server.
+    const machine = events.filter((e) => !['process', 'otel'].includes((e.data as { kind?: string }).kind ?? ''));
     if (machine.length) await this.#touchServers(machine);
     const containers = events.filter((e) => (e.data as { kind?: string }).kind === 'containers');
     if (containers.length) await this.#upsertContainers(containers);

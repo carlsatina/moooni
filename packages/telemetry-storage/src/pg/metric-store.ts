@@ -2,6 +2,8 @@ import type pg from 'pg';
 import type { ContainerMetricData, HostMetricData, NormalizedEvent, ProcessMetricData } from '@moooni/telemetry-schema';
 import type { TenantScope } from '../types.ts';
 import type { ContainerLatest, ContainerPoint, HostLatest, HostPoint, MetricStore, ProcessInstance, ProcessPoint, ProcessQuery, Series } from '../metric-types.ts';
+import { seriesKey, type AppMetricInfo, type AppMetricRow, type AppMetricSeriesInfo, type AppMetricType } from '../app-metrics.ts';
+import type { OtelMetricData } from '@moooni/telemetry-schema';
 
 const HOUR = 3_600_000;
 const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
@@ -31,6 +33,21 @@ export function plan(from: Date, to: Date, step: number): { rollup: [Date, Date]
   return { rollup: [new Date(a), new Date(b)], raw: b < to.getTime() ? [new Date(b), to] : null };
 }
 
+/** Rows of telemetry.app_metrics for one `otel` METRIC event, in the column order of the insert (ADR 0046). */
+export function appMetricRows(e: NormalizedEvent): unknown[][] {
+  const d = e.data as unknown as OtelMetricData;
+  const service = e.service ?? '';
+  const environment = e.environment ?? '';
+  const host = e.hostId ?? '';
+  return d.points.map((p) => [
+    e.organizationId, e.projectId, e.eventId, new Date(p.t).toISOString(), p.start === undefined ? null : new Date(p.start).toISOString(),
+    d.name, d.type, d.temporality ?? '', d.monotonic ?? false, d.unit, service, environment, host,
+    seriesKey(d.name, service, environment, host, p.attrs), JSON.stringify(p.attrs),
+    p.value ?? null, p.count ?? null, p.sum ?? null, p.min ?? null, p.max ?? null,
+    p.bounds ? JSON.stringify(p.bounds) : null, p.buckets ? JSON.stringify(p.buckets) : null,
+  ]);
+}
+
 export class PgMetricStore implements MetricStore {
   readonly #pool: pg.Pool;
   constructor(pool: pg.Pool) {
@@ -41,7 +58,12 @@ export class PgMetricStore implements MetricStore {
     const host: unknown[][] = Array.from({ length: 27 }, () => []);
     const ctr: unknown[][] = Array.from({ length: 16 }, () => []);
     const proc: unknown[][] = Array.from({ length: 25 }, () => []);
+    const app: unknown[][] = Array.from({ length: 22 }, () => []);
     for (const e of events) {
+      if ((e.data as { kind?: string }).kind === 'otel') {
+        for (const r of appMetricRows(e)) r.forEach((v, i) => app[i]!.push(v));
+        continue;
+      }
       const d = e.data as unknown as HostMetricData | ContainerMetricData | ProcessMetricData;
       const ts = new Date(e.ts).toISOString();
       if (d.kind === 'host') {
@@ -118,7 +140,78 @@ export class PgMetricStore implements MetricStore {
       );
       for (const r of rows) stored.add(r.event_id);
     }
+    if (app[0]!.length) {
+      const { rows } = await this.#pool.query<{ event_id: string }>(
+        `INSERT INTO telemetry.app_metrics (organization_id, project_id, event_id, ts, start_ts, name, type, temporality, monotonic, unit,
+           service, environment, host_id, series, attributes, value, count, sum, min, max, bounds, buckets)
+         SELECT a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15::jsonb, a16, a17, a18, a19, a20, a21::jsonb, a22::jsonb
+         FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::timestamptz[], $5::timestamptz[], $6::text[], $7::text[], $8::text[], $9::bool[],
+           $10::text[], $11::text[], $12::text[], $13::text[], $14::text[], $15::text[], $16::float8[], $17::float8[], $18::float8[], $19::float8[],
+           $20::float8[], $21::text[], $22::text[])
+           AS t(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22)
+         ON CONFLICT DO NOTHING RETURNING event_id`,
+        app,
+      );
+      for (const r of rows) stored.add(r.event_id);
+    }
     return stored.size;
+  }
+
+  // ---------- application metrics from OpenTelemetry (ADR 0046) ----------
+  async appMetrics(scope: TenantScope, from: Date, to: Date): Promise<AppMetricInfo[]> {
+    const { rows } = await this.#pool.query(
+      `SELECT name, (array_agg(type ORDER BY ts DESC))[1] AS type, (array_agg(unit ORDER BY ts DESC))[1] AS unit,
+              (array_agg(temporality ORDER BY ts DESC))[1] AS temporality, (array_agg(monotonic ORDER BY ts DESC))[1] AS monotonic,
+              count(DISTINCT series)::int AS series, array_agg(DISTINCT service) AS services, max(ts) AS last
+       FROM telemetry.app_metrics WHERE organization_id = $1 AND project_id = $2 AND ts >= $3 AND ts < $4
+       GROUP BY name ORDER BY name LIMIT 1000`,
+      [scope.organizationId, scope.projectId, from, to],
+    );
+    return rows.map((r) => ({
+      name: r.name,
+      type: r.type as AppMetricType,
+      temporality: r.temporality,
+      monotonic: r.monotonic,
+      unit: r.unit,
+      series: r.series,
+      services: (r.services as string[]).filter(Boolean).sort(),
+      lastSeen: (r.last as Date).toISOString(),
+    }));
+  }
+
+  async appMetricSeries(scope: TenantScope, name: string, from: Date, to: Date, limit: number): Promise<AppMetricSeriesInfo[]> {
+    const { rows } = await this.#pool.query(
+      `SELECT DISTINCT ON (series) series, service, environment, host_id, attributes
+       FROM telemetry.app_metrics WHERE organization_id = $1 AND project_id = $2 AND name = $3 AND ts >= $4 AND ts < $5
+       ORDER BY series LIMIT $6`,
+      [scope.organizationId, scope.projectId, name, from, to, limit],
+    );
+    return rows.map((r) => ({ series: r.series, service: r.service, environment: r.environment, hostId: r.host_id, attributes: r.attributes }));
+  }
+
+  async appMetricPoints(scope: TenantScope, name: string, series: string[], from: Date, to: Date, limit: number): Promise<AppMetricRow[]> {
+    if (!series.length) return [];
+    const { rows } = await this.#pool.query(
+      `SELECT series, ts, start_ts, type, temporality, monotonic, value, count, sum, min, max, bounds, buckets
+       FROM telemetry.app_metrics WHERE organization_id = $1 AND project_id = $2 AND name = $3 AND series = ANY($4) AND ts >= $5 AND ts < $6
+       ORDER BY series, ts LIMIT $7`,
+      [scope.organizationId, scope.projectId, name, series, from, to, limit],
+    );
+    return rows.map((r) => ({
+      series: r.series,
+      ts: (r.ts as Date).getTime(),
+      start: r.start_ts ? (r.start_ts as Date).getTime() : null,
+      type: r.type,
+      temporality: r.temporality,
+      monotonic: r.monotonic,
+      value: r.value,
+      count: r.count,
+      sum: r.sum,
+      min: r.min,
+      max: r.max,
+      bounds: r.bounds,
+      buckets: r.buckets,
+    }));
   }
 
   // ---------- application processes (ADR 0017) ----------

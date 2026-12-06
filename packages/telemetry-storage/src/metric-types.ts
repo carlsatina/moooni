@@ -1,5 +1,6 @@
 import type { NormalizedEvent } from '@moooni/telemetry-schema';
 import type { TenantScope } from './types.ts';
+import type { AppMetricInfo, AppMetricRow, AppMetricSeriesInfo } from './app-metrics.ts';
 
 export interface HostPoint {
   ts: string;
@@ -132,4 +133,12 @@ export interface MetricStore {
   /** Services that sent process metrics in the range, with their process count. */
   processServices(q: ProcessQuery): Promise<{ service: string; instances: number; lastSeen: string }[]>;
   processSeries(q: ProcessQuery, maxPoints?: number): Promise<{ stepSeconds: number; points: ProcessPoint[] }>;
+
+  // ---------- application metrics from OpenTelemetry (ADR 0046) ----------
+  /** Metrics seen in the range, by name (at most 1000). */
+  appMetrics(scope: TenantScope, from: Date, to: Date): Promise<AppMetricInfo[]>;
+  /** Distinct series of a metric seen in the range (at most `limit`). */
+  appMetricSeries(scope: TenantScope, name: string, from: Date, to: Date, limit: number): Promise<AppMetricSeriesInfo[]>;
+  /** Points of the given series in [from, to), sorted by series and time; at most `limit` rows. */
+  appMetricPoints(scope: TenantScope, name: string, series: string[], from: Date, to: Date, limit: number): Promise<AppMetricRow[]>;
 }

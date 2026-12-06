@@ -12,7 +12,7 @@
 **Send data**
 - [Add Moooni to your web app](guides/web-app-integration.md): step by step, with Vue, React, Next.js, Nuxt and Angular.
 - [SDKs and integrations](guides/sdks.md): browser, Node.js, OpenTelemetry, CLI.
-- [Other backends with OpenTelemetry](guides/opentelemetry.md): ASP.NET Core, Java, Python, Go: errors, logs and traces.
+- [Other backends with OpenTelemetry](guides/opentelemetry.md): ASP.NET Core, Java, Python, Go: errors, logs, traces and metrics.
 - [Working with issues](guides/issues.md): resolve, resolve in next release, ignore until, merge, owners.
 - [Public status pages](guides/status-pages.md): show your users which services work, with notices and maintenance.
 - [Infrastructure agent](guides/agent.md), [website analytics](guides/website-analytics.md),

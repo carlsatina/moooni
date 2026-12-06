@@ -478,4 +478,38 @@ ALTER TABLE telemetry.issues
 CREATE INDEX issues_merged_into_idx ON telemetry.issues (merged_into) WHERE merged_into IS NOT NULL;
 `,
   },
+  {
+    name: '0012_app_metrics',
+    sql: `
+-- Application metrics from OpenTelemetry (ADR 0046): one row per data point, as received. Increments, rates and
+-- percentiles are computed at query time. Daily partitions, RETENTION_METRICS_DAYS.
+CREATE TABLE telemetry.app_metrics (
+  organization_id uuid             NOT NULL,
+  project_id      uuid             NOT NULL,
+  event_id        uuid             NOT NULL,
+  ts              timestamptz      NOT NULL,
+  start_ts        timestamptz,
+  name            text             NOT NULL,
+  type            text             NOT NULL,
+  temporality     text             NOT NULL DEFAULT '',
+  monotonic       boolean          NOT NULL DEFAULT false,
+  unit            text             NOT NULL DEFAULT '',
+  service         text             NOT NULL DEFAULT '',
+  environment     text             NOT NULL DEFAULT '',
+  host_id         text             NOT NULL DEFAULT '',
+  series          text             NOT NULL,
+  attributes      jsonb            NOT NULL DEFAULT '{}',
+  value           double precision,
+  count           double precision,
+  sum             double precision,
+  min             double precision,
+  max             double precision,
+  bounds          jsonb,
+  buckets         jsonb
+) PARTITION BY RANGE (ts);
+CREATE UNIQUE INDEX app_metrics_dedup_idx ON telemetry.app_metrics (project_id, event_id, series, ts);
+CREATE INDEX app_metrics_name_ts_idx ON telemetry.app_metrics (project_id, name, ts);
+CREATE INDEX app_metrics_series_ts_idx ON telemetry.app_metrics (project_id, series, ts);
+`,
+  },
 ];

@@ -50,7 +50,7 @@ export function attrs(kvs: unknown): Record<string, unknown> {
 }
 
 /** OTLP timestamps are nanoseconds (decimal string in JSON); 0 means unset. */
-function nanosToMs(v: unknown): number | null {
+export function nanosToMs(v: unknown): number | null {
   if (v === undefined || v === null || v === '' || v === '0' || v === 0) return null;
   try {
     const ms = Number(BigInt(String(v)) / 1_000_000n);
@@ -68,7 +68,7 @@ function hexId(v: unknown, len: number): string | undefined {
 }
 
 /** Stable id for an OTLP item, so a retried export is deduplicated by event id instead of stored twice. */
-function stableId(...parts: unknown[]): string {
+export function stableId(...parts: unknown[]): string {
   const h = createHash('sha256').update(JSON.stringify(parts)).digest('hex');
   // UUID version 8 (custom) with the RFC 4122 variant.
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 0x3) | 0x8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
@@ -77,7 +77,7 @@ function stableId(...parts: unknown[]): string {
 const str = (v: unknown) => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : undefined);
 
 /** Envelope fields taken from OTel resource attributes (semantic conventions). */
-function resourceFields(resource: unknown) {
+export function resourceFields(resource: unknown) {
   const a = attrs((resource as Json | undefined)?.attributes);
   const short = (v: unknown) => (str(v) ? cut(str(v)!, LIMITS.maxShortFieldLength) : undefined);
   return {
@@ -89,7 +89,7 @@ function resourceFields(resource: unknown) {
   };
 }
 
-const clean = (o: Json): Json => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+export const clean = (o: Json): Json => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
 // --- Exceptions (ADR 0041) ---
 

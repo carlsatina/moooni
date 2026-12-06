@@ -21,6 +21,7 @@ export const router = createRouter({
         { path: 'issues/:issueId', component: () => import('@/pages/IssueDetailPage.vue'), props: true },
         { path: 'analytics', component: () => import('@/pages/AnalyticsPage.vue'), meta: { projectPicker: true } },
         { path: 'analytics/sessions', component: () => import('@/pages/AnalyticsPage.vue'), meta: { projectPicker: true } },
+        { path: 'metrics', component: () => import('@/pages/MetricsPage.vue'), meta: { projectPicker: true } },
         { path: 'logs', component: () => import('@/pages/LogsPage.vue'), meta: { projectPicker: true } },
         { path: 'infrastructure', component: () => import('@/pages/InfrastructurePage.vue'), meta: { projectPicker: true } },
         {

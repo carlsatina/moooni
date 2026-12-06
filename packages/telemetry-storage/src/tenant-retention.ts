@@ -7,7 +7,7 @@ const TABLES: Record<RetentionCategory, string[]> = {
   logs: ['logs'],
   errors: ['error_events'],
   traces: ['transactions', 'spans'],
-  metrics: ['metrics_host', 'metrics_container', 'metrics_process'],
+  metrics: ['metrics_host', 'metrics_container', 'metrics_process', 'app_metrics'],
   analytics: ['analytics_events'],
   uptime: ['uptime_results'],
 };

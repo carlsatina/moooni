@@ -1,7 +1,8 @@
 import type { ContainerMetricData, HostMetricData, NormalizedEvent, ProcessMetricData } from '@moooni/telemetry-schema';
 import type { TenantScope } from '../types.ts';
 import type { ContainerLatest, ContainerPoint, HostLatest, HostPoint, MetricStore, ProcessInstance, ProcessPoint, ProcessQuery, Series } from '../metric-types.ts';
-import { int, mergeBuckets, num, pickStep, plan, sum } from '../pg/metric-store.ts';
+import { appMetricRows, int, mergeBuckets, num, pickStep, plan, sum } from '../pg/metric-store.ts';
+import type { AppMetricInfo, AppMetricRow, AppMetricSeriesInfo, AppMetricType } from '../app-metrics.ts';
 import { type ClickHouseClient, Params, chTime, iso, nz, rows } from './client.ts';
 import { dedupToken, freshEvents } from './dedup.ts';
 
@@ -11,6 +12,17 @@ const kind = (e: NormalizedEvent) => (e.data as { kind?: string }).kind;
 /** Bucket rows for mergeBuckets: `b` is epoch seconds from ClickHouse. */
 const asBuckets = (r: Record<string, unknown>[]) => r.map((x) => ({ ...x, b: new Date(Number(x.b) * 1000) }));
 
+/** A row of appMetricRows (PostgreSQL column order) as a ClickHouse app_metrics row. */
+const toChAppRow = (r: unknown[]) => {
+  const [organization_id, project_id, event_id, ts, start_ts, name, type, temporality, monotonic, unit, service, environment, host_id, series, attributes, value, count, sumV, min, max, bounds, buckets] = r;
+  return {
+    organization_id, project_id, event_id, ts, start_ts, name, type, temporality, monotonic, unit, service, environment, host_id, series,
+    attributes: JSON.parse(attributes as string), value, count, sum: sumV, min, max,
+    bounds: bounds ? JSON.parse(bounds as string) : [], buckets: buckets ? JSON.parse(buckets as string) : [],
+  };
+};
+const nnum = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+
 /** ClickHouse metric store (ADR 0019): same series planning (raw / hourly rollups) and merging as PgMetricStore. */
 export class ChMetricStore implements MetricStore {
   readonly #ch: ClickHouseClient;
@@ -19,10 +31,11 @@ export class ChMetricStore implements MetricStore {
   }
 
   async insert(events: NormalizedEvent[]): Promise<number> {
-    const [hosts, ctrs, procs] = await Promise.all([
+    const [hosts, ctrs, procs, apps] = await Promise.all([
       freshEvents(this.#ch, 'metrics_host', events.filter((e) => kind(e) === 'host')),
       freshEvents(this.#ch, 'metrics_container', events.filter((e) => kind(e) === 'containers')),
       freshEvents(this.#ch, 'metrics_process', events.filter((e) => kind(e) === 'process')),
+      freshEvents(this.#ch, 'app_metrics', events.filter((e) => kind(e) === 'otel')),
     ]);
     const stored = new Set<string>();
     const write = async (table: string, src: NormalizedEvent[], values: Record<string, unknown>[]) => {
@@ -72,6 +85,7 @@ export class ChMetricStore implements MetricStore {
       write('metrics_host', hosts, hostRows),
       write('metrics_container', ctrs.filter((e) => (e.data as unknown as ContainerMetricData).containers.length), ctrRows),
       write('metrics_process', procs, procRows),
+      write('app_metrics', apps, apps.flatMap((e) => appMetricRows(e).map(toChAppRow))),
     ]);
     return stored.size;
   }
@@ -268,5 +282,60 @@ export class ChMetricStore implements MetricStore {
       });
     }
     return { stepSeconds: step, points };
+  }
+
+  // ---------- application metrics from OpenTelemetry (ADR 0046) ----------
+  async appMetrics(scope: TenantScope, from: Date, to: Date): Promise<AppMetricInfo[]> {
+    const p = new Params();
+    const r = await rows(this.#ch, `SELECT name, argMax(type, ts) type, argMax(unit, ts) unit, argMax(temporality, ts) temporality, argMax(monotonic, ts) monotonic, uniqExact(series) series,
+        groupUniqArray(service) services, toUnixTimestamp64Milli(max(ts)) last_ms
+      FROM app_metrics WHERE organization_id = ${p.add(scope.organizationId, 'UUID')} AND project_id = ${p.add(scope.projectId, 'UUID')}
+        AND ts >= ${p.time(from)} AND ts < ${p.time(to)}
+      GROUP BY name ORDER BY name LIMIT 1000`, p);
+    return r.map((x) => ({
+      name: String(x.name),
+      type: x.type as AppMetricType,
+      temporality: x.temporality as AppMetricInfo['temporality'],
+      monotonic: Boolean(x.monotonic),
+      unit: String(x.unit),
+      series: Number(x.series),
+      services: (x.services as string[]).filter(Boolean).sort(),
+      lastSeen: iso(x.last_ms as string),
+    }));
+  }
+
+  async appMetricSeries(scope: TenantScope, name: string, from: Date, to: Date, limit: number): Promise<AppMetricSeriesInfo[]> {
+    const p = new Params();
+    const r = await rows(this.#ch, `SELECT series, any(service) service, any(environment) environment, any(host_id) host_id, any(attributes) attributes
+      FROM app_metrics WHERE organization_id = ${p.add(scope.organizationId, 'UUID')} AND project_id = ${p.add(scope.projectId, 'UUID')}
+        AND name = ${p.add(name, 'String')} AND ts >= ${p.time(from)} AND ts < ${p.time(to)}
+      GROUP BY series ORDER BY series LIMIT ${p.add(limit, 'UInt32')}`, p);
+    return r.map((x) => ({ series: String(x.series), service: String(x.service), environment: String(x.environment), hostId: String(x.host_id), attributes: x.attributes as Record<string, string> }));
+  }
+
+  async appMetricPoints(scope: TenantScope, name: string, series: string[], from: Date, to: Date, limit: number): Promise<AppMetricRow[]> {
+    if (!series.length) return [];
+    const p = new Params();
+    // FINAL: a retried insert not merged yet must not count twice.
+    const r = await rows(this.#ch, `SELECT series, toUnixTimestamp64Milli(ts) ts_ms, if(isNull(start_ts), NULL, toUnixTimestamp64Milli(assumeNotNull(start_ts))) start_ms,
+        type, temporality, monotonic, value, count, sum, min, max, bounds, buckets
+      FROM app_metrics FINAL WHERE organization_id = ${p.add(scope.organizationId, 'UUID')} AND project_id = ${p.add(scope.projectId, 'UUID')}
+        AND name = ${p.add(name, 'String')} AND series IN ${p.add(series, 'Array(String)')} AND ts >= ${p.time(from)} AND ts < ${p.time(to)}
+      ORDER BY series, ts LIMIT ${p.add(limit, 'UInt32')}`, p);
+    return r.map((x) => ({
+      series: String(x.series),
+      ts: Number(x.ts_ms),
+      start: nnum(x.start_ms),
+      type: x.type as AppMetricType,
+      temporality: x.temporality as AppMetricRow['temporality'],
+      monotonic: Boolean(x.monotonic),
+      value: nnum(x.value),
+      count: nnum(x.count),
+      sum: nnum(x.sum),
+      min: nnum(x.min),
+      max: nnum(x.max),
+      bounds: (x.bounds as number[]).length ? (x.bounds as number[]).map(Number) : null,
+      buckets: (x.buckets as number[]).length ? (x.buckets as number[]).map(Number) : null,
+    }));
   }
 }

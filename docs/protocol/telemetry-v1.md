@@ -139,6 +139,13 @@ older agents stay valid).
 `gc? { count, pause_ms }` (since the previous sample), `active_handles?`. The envelope `service` names the
 application; these samples never register a server.
 
+`METRIC` with `data.kind = "otel"` (OpenTelemetry metrics, produced by the OTLP receiver; [ADR 0046](../adr/0046-opentelemetry-metrics.md)):
+`name`, `unit`, `type` (`gauge` | `sum` | `histogram`), `temporality?` (`delta` | `cumulative`), `monotonic?`, and
+`points[]` (1–1000) with `t` and `start?` (epoch ms), `attrs` (≤ 32 string values), and `value` (gauge, sum) or
+`count`, `sum?`, `min?`, `max?`, `bounds?[]` (≤ 200 upper bounds), `buckets?[]` (one more count than bounds). `host_id`
+is optional for this kind; these samples never register a server. Each event counts once towards quotas whatever its
+number of points; the OTLP receiver makes one event per metric and resource per 1000 points.
+
 `HEARTBEAT`: `agent_version`, `interval_sec`, `heartbeat_sec?`, `inventory { hostname, os, platform, platform_version,
 kernel, arch, cpu_model, cores, mem_total, boot_time (epoch s), virtualization? }`, `docker? { enabled, available }`,
 `buffer? { batches, bytes, dropped }`. The newest heartbeat per host updates the server's inventory; an older one
@@ -173,7 +180,7 @@ spans inline. Design in [ADR 0016](../adr/0016-transactions-and-traces.md).
 | `schema_version` | no | 1 (versions above 1 are rejected by this server) |
 | `attributes` | no | flat key/value. Max 64 keys, keys ≤ 128 chars, string values ≤ 2048 chars; nested values are stored as JSON strings |
 | `data` | per type | LOG: `{ message (required, ≤ 32 KiB, longer is truncated), logger? }`; ERROR and analytics: see above |
-| `host_id`, `container_id` | METRIC/HEARTBEAT: `host_id` required | host and container the event comes from |
+| `host_id`, `container_id` | METRIC/HEARTBEAT: `host_id` required (not for METRIC `kind = "otel"`) | host and container the event comes from |
 | `request_id`, `trace_id`, `span_id` | no | Correlate logs, errors and (later) traces; `trace_id` is the W3C trace id |
 
 Unknown fields are ignored (forward compatibility).
@@ -205,17 +212,19 @@ Unknown fields are ignored (forward compatibility).
 
 ## OpenTelemetry (OTLP/HTTP)
 
-Applications instrumented with OpenTelemetry can send logs and traces directly ([ADR 0025](../adr/0025-otlp-http-ingestion.md)):
+Applications instrumented with OpenTelemetry can send logs, traces and metrics directly ([ADR 0025](../adr/0025-otlp-http-ingestion.md), metrics [ADR 0046](../adr/0046-opentelemetry-metrics.md)):
 
 ```sh
 OTEL_EXPORTER_OTLP_ENDPOINT=https://moooni.example.com/api/v1/ingest/otlp
 OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20mk_srv_…
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf   # or http/json
-OTEL_METRICS_EXPORTER=none                  # metrics are not accepted yet
+OTEL_METRICS_EXPORTER=otlp
 ```
 
 - `POST /api/v1/ingest/otlp/v1/logs` → LOG events; `POST /api/v1/ingest/otlp/v1/traces` → TRANSACTION events with inline
-  spans (an entry span — server, consumer or root — per service segment).
+  spans (an entry span — server, consumer or root — per service segment); `POST /api/v1/ingest/otlp/v1/metrics` →
+  METRIC events of kind `otel` (gauges, sums, histograms and exponential histograms; summaries are rejected through
+  `partialSuccess.rejectedDataPoints`; data points older than 7 days or more than 5 minutes ahead are rejected).
 - Protobuf or JSON, optionally gzip; same body limits as above; at most 10 000 resulting events per request.
 - Success is `200` (with `partialSuccess` when some items were rejected: invalid ids, event types the key may not send,
   over 1000 spans per transaction). `429`/`503` carry `Retry-After`; retries are deduplicated (event ids are derived

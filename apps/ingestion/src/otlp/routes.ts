@@ -4,8 +4,9 @@ import { LIMITS } from '@moooni/telemetry-schema';
 import type { MetricsBuffer } from '@moooni/telemetry-storage';
 import type { ResolvedKey } from '../key-resolver.ts';
 import type { Denial } from '../plugin.ts';
-import { ExportLogsServiceRequest, ExportTraceServiceRequest, ProtobufError, decodeProtobuf, encodeExportResponse, encodeStatus } from './protobuf.ts';
+import { ExportLogsServiceRequest, ExportMetricsServiceRequest, ExportTraceServiceRequest, ProtobufError, decodeProtobuf, encodeExportResponse, encodeStatus } from './protobuf.ts';
 import { translateLogs, translateTraces, type Translated } from './translate.ts';
+import { translateMetrics } from './metrics.ts';
 
 /** The ingestion pipeline steps the OTLP routes reuse (see plugin.ts). */
 export interface OtlpDeps {
@@ -33,6 +34,7 @@ const UNAVAILABLE = 14;
 const SIGNALS = {
   logs: { message: ExportLogsServiceRequest, translate: translateLogs, types: new Set<EventType>(['LOG', 'ERROR']), rejectedField: 'rejectedLogRecords' },
   traces: { message: ExportTraceServiceRequest, translate: translateTraces, types: new Set<EventType>(['TRANSACTION', 'ERROR']), rejectedField: 'rejectedSpans' },
+  metrics: { message: ExportMetricsServiceRequest, translate: translateMetrics, types: new Set<EventType>(['METRIC']), rejectedField: 'rejectedDataPoints' },
 } as const;
 
 const isProtobuf = (req: FastifyRequest) => String(req.headers['content-type'] ?? '').startsWith('application/x-protobuf');
@@ -44,7 +46,8 @@ function otlpError(reply: FastifyReply, proto: boolean, status: number, code: nu
 }
 
 /**
- * OTLP/HTTP receiver (ADR 0025): `POST /api/v1/ingest/otlp/v1/logs` and `/v1/traces`, protobuf or JSON, gzip or not.
+ * OTLP/HTTP receiver (ADR 0025, metrics ADR 0046): `POST /api/v1/ingest/otlp/v1/logs`, `/v1/traces` and `/v1/metrics`,
+ * protobuf or JSON, gzip or not.
  * Point an SDK or the Collector at `OTEL_EXPORTER_OTLP_ENDPOINT=https://<host>/api/v1/ingest/otlp` with header
  * `Authorization=Bearer <server ingestion key>`.
  */
@@ -68,7 +71,7 @@ export function registerOtlp(app: FastifyInstance, d: OtlpDeps): void {
         }
         if (t.events.length > MAX_OTLP_EVENTS) {
           d.metrics.inc('ingest.requests.too_large');
-          return otlpError(reply, proto, 413, INVALID_ARGUMENT, `More than ${MAX_OTLP_EVENTS} ${signal === 'logs' ? 'log records' : 'transactions'} in one request; lower the exporter batch size`);
+          return otlpError(reply, proto, 413, INVALID_ARGUMENT, `More than ${MAX_OTLP_EVENTS} ${signal === 'logs' ? 'log records' : signal === 'traces' ? 'transactions' : 'metric batches'} in one request; lower the exporter batch size`);
         }
 
         let rejectedItems = t.dropped;

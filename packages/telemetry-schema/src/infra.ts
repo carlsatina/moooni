@@ -78,7 +78,41 @@ export const ProcessMetricDataSchema = Type.Object({
 });
 export type ProcessMetricData = Static<typeof ProcessMetricDataSchema>;
 
-export const MetricDataSchema = Type.Union([HostMetricDataSchema, ContainerMetricDataSchema, ProcessMetricDataSchema]);
+/** One data point of an application metric (OpenTelemetry, ADR 0046). Times in epoch milliseconds. */
+export const OtelPointSchema = Type.Object({
+  t: Type.Number({ minimum: 0 }),
+  /** Start of the cumulative period (counters, histograms); a new start means the counter was reset. */
+  start: Type.Optional(Type.Number({ minimum: 0 })),
+  attrs: Type.Record(Type.String({ maxLength: 128 }), Type.String({ maxLength: 256 }), { maxProperties: 32 }),
+  /** gauge and sum */
+  value: Type.Optional(Type.Number()),
+  /** histogram */
+  count: Type.Optional(Type.Number({ minimum: 0 })),
+  sum: Type.Optional(Type.Number()),
+  min: Type.Optional(Type.Number()),
+  max: Type.Optional(Type.Number()),
+  /** Upper bounds of the buckets; `buckets` has one more count (the last bucket is above the last bound). */
+  bounds: Type.Optional(Type.Array(Type.Number(), { maxItems: 200 })),
+  buckets: Type.Optional(Type.Array(Type.Number({ minimum: 0 }), { maxItems: 201 })),
+});
+export type OtelPoint = Static<typeof OtelPointSchema>;
+
+/**
+ * Application metrics from OpenTelemetry (ADR 0046): one metric of one resource with its data points. `service`,
+ * `environment` and `host_id` of the envelope come from the resource; `host_id` is optional for this kind.
+ */
+export const OtelMetricDataSchema = Type.Object({
+  kind: Type.Literal('otel'),
+  name: Type.String({ minLength: 1, maxLength: 255 }),
+  unit: Type.String({ maxLength: 64 }),
+  type: Type.Union([Type.Literal('gauge'), Type.Literal('sum'), Type.Literal('histogram')]),
+  temporality: Type.Optional(Type.Union([Type.Literal('delta'), Type.Literal('cumulative')])),
+  monotonic: Type.Optional(Type.Boolean()),
+  points: Type.Array(OtelPointSchema, { minItems: 1, maxItems: 1000 }),
+});
+export type OtelMetricData = Static<typeof OtelMetricDataSchema>;
+
+export const MetricDataSchema = Type.Union([HostMetricDataSchema, ContainerMetricDataSchema, ProcessMetricDataSchema, OtelMetricDataSchema]);
 export type MetricData = Static<typeof MetricDataSchema>;
 
 export const HeartbeatDataSchema = Type.Object({

@@ -8,9 +8,9 @@ instrumentation that exists for almost every language. Moooni receives it over O
 | **Errors**, grouped into issues (stack traces, regressions, alerts) | exceptions recorded on spans, and warning/error logs that carry an exception | Issues |
 | **Performance**: requests, p50/p95, throughput, failure rate, traces | traces | Performance, trace view |
 | **Logs**, linked to their trace | logs | Logs |
+| **Application metrics**: counters, gauges, histograms (rates, percentiles, grouped by any attribute) | metrics | Metrics |
 
-Application metrics (OpenTelemetry metrics) are not accepted yet: set `OTEL_METRICS_EXPORTER=none`. For server and
-container metrics use the [infrastructure agent](agent.md).
+For server and container metrics (CPU, memory, disks) use the [infrastructure agent](agent.md).
 
 ## 1. Create a key
 
@@ -26,10 +26,11 @@ OTEL_RESOURCE_ATTRIBUTES=service.version=1.4.0,deployment.environment.name=produ
 OTEL_EXPORTER_OTLP_ENDPOINT=https://moooni.example.com/api/v1/ingest/otlp
 OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20mk_srv_…
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-OTEL_METRICS_EXPORTER=none
+OTEL_METRICS_EXPORTER=otlp
 ```
 
-- `OTEL_EXPORTER_OTLP_ENDPOINT` is the base: the SDK adds `/v1/traces` and `/v1/logs` itself. Use HTTP, not gRPC.
+- `OTEL_EXPORTER_OTLP_ENDPOINT` is the base: the SDK adds `/v1/traces`, `/v1/logs` and `/v1/metrics` itself. Use
+  HTTP, not gRPC.
 - `service.version` becomes the **release**: issues record the first and last release they were seen in, and an issue
   resolved in one release that comes back in a later one is a regression. Use your build or commit.
 - `deployment.environment.name` becomes the **environment** (filters and alert rules use it).
@@ -129,6 +130,27 @@ Without OpenTelemetry, any language can post JSON to the [ingestion API](../prot
 3. Nothing arrives? Look at the application's console for exporter errors. A `401` means a wrong key; a `403` means
    the key may not send that kind of data (use a Server key). Check `OTEL_EXPORTER_OTLP_ENDPOINT` ends in
    `/api/v1/ingest/otlp`, with no `/v1/traces` of your own.
+
+## Metrics
+
+Everything your OpenTelemetry SDK exports as metrics shows up under **Metrics**: the runtime metrics the SDKs and
+agents record on their own (for example .NET `http.server.request.duration` and `process.runtime.dotnet.*`, JVM
+`jvm.memory.used`, Python `process.cpu.utilization`) and the counters, gauges and histograms you create.
+
+- Pick a metric, then how to read it: gauges as average, minimum, maximum or sum across series; counters as a rate
+  per second or the increase per interval; histograms as p50, p90, p95, p99, average or rate. Group by service,
+  environment, host or any attribute (up to 10 lines, largest first) and filter on attribute values. The address of
+  the page keeps the choice, so a chart can be shared.
+- Both temporalities work. Cumulative counters (the SDK default) are turned into increases point by point; a restart
+  of the process (new start time, or a smaller value) starts again from zero instead of showing a negative drop.
+  Delta temporality (`OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta`) works as is.
+- Exponential histograms are stored as ordinary bucket histograms (at most 200 buckets).
+- **Summary** metrics are not supported: the exporter is told so through partial success, the other metrics of the
+  same request are kept. Configure histograms instead (the default in current SDKs).
+- Towards the organization's monthly quota, each metric in an export counts as one event (one per 1,000 data points).
+  Storage grows with the data points: with the SDK default of one export a minute, a metric with 10 attribute
+  combinations stores 10 points a minute. Keep high-cardinality values (user ids, full URLs) out of metric attributes.
+- Kept for `RETENTION_METRICS_DAYS` like infrastructure metrics; charts span at most 31 days.
 
 ## How errors are made
 
