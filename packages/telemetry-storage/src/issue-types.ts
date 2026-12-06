@@ -77,6 +77,14 @@ export interface IssueActivity {
   data: Record<string, unknown>;
 }
 
+export interface SessionError {
+  eventId: string;
+  issueId: string;
+  ts: string;
+  title: string;
+  level: string;
+}
+
 export interface IssueStore {
   /** Idempotent: re-recording an already stored event changes nothing. Returns events newly stored. */
   record(events: GroupedErrorEvent[]): Promise<{ stored: number; newIssues: string[]; regressed: string[] }>;
@@ -95,6 +103,8 @@ export interface IssueStore {
   ): Promise<Issue | null>;
   comment(scope: TenantScope, issueId: string, actorId: string, text: string): Promise<IssueActivity>;
   activity(scope: TenantScope, issueId: string): Promise<IssueActivity[]>;
+  /** Error events of one analytics session (browser SDK session id) in [from, to), oldest first, at most 100. */
+  sessionErrors(scope: TenantScope, sessionId: string, from: Date, to: Date): Promise<SessionError[]>;
   /** Errors in the range for the org overview / correlation (count per project). */
   countSince(organizationId: string, since: Date): Promise<number>;
   /** Alerting: unresolved issues first seen (or regressed) since `since`, in the given projects. */

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { BarChart3, Plus, Trash2, X } from '@lucide/vue';
-import { api, errorMessage, unwrap, type AnalyticsQuery } from '@/lib/api';
+import { api, errorMessage, unwrap, type AnalyticsQuery, type SessionRow } from '@/lib/api';
+import SessionsPanel from '@/components/analytics/SessionsPanel.vue';
+import SessionDialog from '@/components/analytics/SessionDialog.vue';
 import { useProjectSelection } from '@/composables/useProjectSelection';
 import { useAuth } from '@/stores/auth';
 import { formatDuration, formatNumber, formatPercent } from '@/lib/format';
@@ -51,10 +53,13 @@ const applications = useQuery({
   enabled: () => !!projectId.value,
 });
 
-watch([projectId, applicationId, range, filters], () => {
+watch([projectId, applicationId, range, filters], ([pid], [before]) => {
   anchor.value = Date.now();
+  // An open session (?session=) stays open while the project list loads; another project closes it.
+  const keepSession = typeof route.query.session === 'string' && (!before || before === pid);
   router.replace({
     query: {
+      ...(keepSession ? { session: route.query.session as string } : {}),
       ...(projectId.value ? { project: projectId.value } : {}),
       ...(applicationId.value !== 'all' ? { app: applicationId.value } : {}),
       range: range.value,
@@ -90,7 +95,25 @@ const query = computed<AnalyticsQuery>(() => {
   };
 });
 const hourly = computed(() => range.value === 'today' || range.value === '24h');
-const enabled = () => !!projectId.value;
+// Overview and Sessions tabs (ADR 0042); sessions can be turned off per organization.
+const sessionsOn = computed(() => auth.currentOrg?.analyticsSessions !== false);
+const view = computed<'overview' | 'sessions'>(() => (route.path.startsWith('/analytics/sessions') && sessionsOn.value ? 'sessions' : 'overview'));
+watch(
+  () => route.path.startsWith('/analytics/sessions') && !sessionsOn.value,
+  (off) => off && router.replace({ path: '/analytics', query: route.query }),
+  { immediate: true },
+);
+const openSession = computed(() => (view.value === 'sessions' && typeof route.query.session === 'string' ? route.query.session : null));
+const openedRow = ref<SessionRow | null>(null);
+function showSession(id: string, row?: SessionRow) {
+  openedRow.value = row ?? null;
+  router.push({ query: { ...route.query, session: id } });
+}
+function closeSession() {
+  const { session: _, ...rest } = route.query;
+  router.push({ query: rest });
+}
+const enabled = () => !!projectId.value && view.value === 'overview';
 
 const summary = useQuery({
   queryKey: ['analytics-summary', projectId, query],
@@ -257,6 +280,22 @@ const funnel = useQuery({
       </button>
     </div>
 
+    <nav v-if="sessionsOn" class="mb-3 flex gap-1 border-b" aria-label="Analytics views">
+      <RouterLink
+        v-for="t in [{ to: '/analytics', label: 'Overview', id: 'overview' }, { to: '/analytics/sessions', label: 'Sessions', id: 'sessions' }]"
+        :key="t.id"
+        :to="{ path: t.to, query: (({ session: _s, ...q }) => q)(route.query) }"
+        class="-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors"
+        :class="view === t.id ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
+        :aria-current="view === t.id ? 'page' : undefined"
+      >{{ t.label }}</RouterLink>
+    </nav>
+
+    <template v-if="view === 'sessions'">
+      <SessionsPanel v-if="projectId" :project-id="projectId" :query="query" @open="(id, row) => showSession(id, row)" />
+      <SessionDialog v-if="projectId" :project-id="projectId" :session-id="openSession" :from="query.from!" :to="query.to!" :summary="openedRow?.sessionId === openSession ? openedRow : null" @close="closeSession" />
+    </template>
+    <template v-else>
     <ErrorState v-if="summary.error.value" :error="summary.error.value" class="mb-3" />
 
     <div class="mb-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
@@ -358,5 +397,6 @@ const funnel = useQuery({
         </ol>
       </section>
     </div>
+    </template>
   </template>
 </template>

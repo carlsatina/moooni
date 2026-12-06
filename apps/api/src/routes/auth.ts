@@ -31,6 +31,7 @@ export async function buildMe(s: Services, userId: string, csrfToken: string) {
       name: o.name,
       slug: o.slug,
       createdAt: o.createdAt.toISOString(),
+      analyticsSessions: o.analyticsSessions,
       role: byOrg.get(o.id)?.role ?? 'ORGANIZATION_OWNER',
     })),
   };

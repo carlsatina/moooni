@@ -86,6 +86,44 @@ export interface FunnelStep {
   value: string;
 }
 
+/** One visit (cookie-free session id: per browser tab, ends after 30 minutes without activity). */
+export interface SessionRow {
+  sessionId: string;
+  firstSeen: string;
+  lastSeen: string;
+  pageviews: number;
+  events: number;
+  durationSec: number;
+  /** First and last page viewed; null when the session has custom events only. */
+  entry: string | null;
+  exit: string | null;
+  referrer: string | null;
+  country: string | null;
+  browser: string | null;
+  os: string | null;
+  device: string | null;
+}
+
+export interface SessionQuery extends AnalyticsFilter {
+  /** Matches sessions with an event whose page, title, event name, referrer, country, browser, OS or device contains it. */
+  search?: string;
+  limit: number;
+  /** Continue after this session (ordered by last activity, newest first). */
+  after?: { lastSeen: Date; sessionId: string };
+}
+
+export interface SessionEvent {
+  ts: string;
+  type: 'pageview' | 'event';
+  path: string;
+  title: string | null;
+  name: string | null;
+  referrer: string | null;
+  properties: Record<string, unknown> | null;
+}
+
+export const MAX_SESSION_EVENTS = 1000;
+
 export interface AnalyticsStore {
   insert(events: import('@moooni/telemetry-schema').NormalizedEvent[]): Promise<number>;
   summary(f: AnalyticsFilter): Promise<AnalyticsSummary>;
@@ -102,6 +140,10 @@ export interface AnalyticsStore {
   funnel(f: AnalyticsFilter, steps: FunnelStep[], windowMinutes: number): Promise<{ step: number; sessions: number }[]>;
   journeys(f: AnalyticsFilter, limit: number): Promise<{ from: string; to: string; sessions: number }[]>;
   goals(f: AnalyticsFilter, goals: { id: string; type: 'PATH' | 'EVENT'; value: string }[]): Promise<{ id: string; sessions: number; conversions: number }[]>;
+  /** Sessions with at least one event matching the filter in the range; `total` counts them all. */
+  sessions(q: SessionQuery): Promise<{ items: SessionRow[]; total: number }>;
+  /** A session's page views and custom events in time order (at most MAX_SESSION_EVENTS). */
+  sessionEvents(scope: TenantScope & { from: Date; to: Date }, sessionId: string): Promise<SessionEvent[]>;
   /** Recompute daily rollups for the given UTC day (idempotent). */
   rollupDay(day: Date): Promise<number>;
 }

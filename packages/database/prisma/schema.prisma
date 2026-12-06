@@ -178,6 +178,8 @@ model Organization {
   suspendedReason   String?       @map("suspended_reason")
   /// Retention overrides in days per data category (ADR 0027), e.g. {"logs": 7}; capped by the platform settings.
   retentionDays     Json          @default("{}") @map("retention_days")
+  /// Analytics → Sessions: individual visits may be listed (ADR 0042). Off: only totals are shown.
+  analyticsSessions Boolean       @default(true) @map("analytics_sessions")
   createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
   memberships       Membership[]

@@ -72,3 +72,27 @@ export function formatThroughput(perMin: number): string {
   const perHour = perMin * 60;
   return perHour >= 0.01 ? `${perHour.toFixed(perHour >= 10 ? 0 : 2)}/h` : '0/h';
 }
+
+/** "NL" → 🇳🇱 (regional indicator letters); empty for anything that is not a two-letter code. */
+export function countryFlag(code: string | null | undefined): string {
+  if (!code || !/^[A-Za-z]{2}$/.test(code)) return '';
+  return String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+}
+
+let regionNames: Intl.DisplayNames | null | undefined;
+/** "NL" → "Netherlands" in the viewer's language (the code itself where the browser has no names). */
+export function countryName(code: string | null | undefined): string {
+  if (!code) return 'Unknown';
+  if (regionNames === undefined) {
+    try {
+      regionNames = new Intl.DisplayNames(undefined, { type: 'region' });
+    } catch {
+      regionNames = null;
+    }
+  }
+  try {
+    return regionNames?.of(code.toUpperCase()) ?? code;
+  } catch {
+    return code;
+  }
+}

@@ -47,6 +47,8 @@ export type AnalyticsSummary = Get<'/api/v1/projects/{projectId}/analytics/summa
 export type AnalyticsBreakdownRow = Get<'/api/v1/projects/{projectId}/analytics/breakdown/{dimension}'>['data'][number];
 export type AnalyticsDimension = paths['/api/v1/projects/{projectId}/analytics/breakdown/{dimension}']['get']['parameters']['path']['dimension'];
 export type GoalWithStats = Get<'/api/v1/projects/{projectId}/goals'>['data'][number];
+export type SessionRow = Get<'/api/v1/projects/{projectId}/analytics/sessions'>['data'][number];
+export type SessionDetail = Get<'/api/v1/projects/{projectId}/analytics/sessions/{sessionId}'>['data'];
 export type AnalyticsQuery = NonNullable<paths['/api/v1/projects/{projectId}/analytics/summary']['get']['parameters']['query']>;
 
 export type IssueListItem = Get<'/api/v1/projects/{projectId}/issues'>['data'][number];

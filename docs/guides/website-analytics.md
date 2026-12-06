@@ -15,6 +15,17 @@
 - **Funnels**: up to 8 ordered steps (`path:/pricing`, `event:signup`) completed within a time window.
 - **Journeys** (API: `GET /api/v1/projects/{id}/analytics/journeys`): the most common page-to-page transitions.
 
+## Sessions
+**Analytics → Sessions** lists single visits, newest first, in the selected range and filters: entry and exit page,
+referrer, pages viewed, custom events, duration, country, browser, OS and device. Search finds visits by page, event,
+referrer, country, browser or OS. Click a visit for its timeline: each page with the time spent on it, custom events
+with their properties, and JavaScript errors reported in that visit, linked to their issues.
+
+A session is one browser tab until 30 minutes without activity. Visits are anonymous and never linked to each other
+(no cookies, no user ids, nothing kept across days). Organization administrators can turn this view off under
+**Settings → Organization → Show individual sessions in Analytics**; Analytics then shows totals only
+([ADR 0042](../adr/0042-analytics-sessions-view.md)).
+
 ## Country lookup
 Download a free country database (MaxMind GeoLite2-Country or DB-IP Lite, `.mmdb`), mount it into the container and set
 `GEOIP_DB_PATH`. Lookups are local; nothing is sent to third parties. Without it, countries are simply unknown.

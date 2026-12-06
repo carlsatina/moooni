@@ -32,6 +32,8 @@ export const Organization = Type.Object({
   slug: Type.String(),
   createdAt: DateTime,
   role: Type.Optional(OrgRoleSchema),
+  /** Analytics → Sessions may list individual visits (ADR 0042). */
+  analyticsSessions: Type.Boolean(),
 });
 
 export const Project = Type.Object({

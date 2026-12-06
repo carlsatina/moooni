@@ -84,4 +84,39 @@ describe('AnalyticsStore contract', () => {
     const exit = await ctx.s.analytics.breakdown(f(), 'exit', 10);
     expect(Object.fromEntries(exit.map((r) => [r.value, r.sessions]))).toMatchObject({ '/b': 1, '/a': 1, '/c': 2, '/b%_x/1': 1 });
   });
+
+  it('lists sessions newest first, whole, with search, filters and paging', async () => {
+    const page = async (extra: object = {}) => ctx.s.analytics.sessions({ ...f(), limit: 10, ...extra });
+    const all = await page();
+    expect(all.total).toBe(5);
+    // Ordered by last activity; B and E both end at +1 min: the tie is broken by session id, descending.
+    expect(all.items.map((x) => x.sessionId)).toEqual(['A', 'D', 'C', 'E', 'B']);
+    expect(all.items[0]).toMatchObject({ pageviews: 3, events: 0, entry: '/a', exit: '/b', durationSec: 25 * 60, firstSeen: new Date(t0).toISOString(), lastSeen: new Date(t0 + 25 * min).toISOString() });
+    expect(all.items[1]).toMatchObject({ sessionId: 'D', pageviews: 4, events: 1, entry: '/a', exit: '/c', durationSec: 9 * 60, country: null, browser: null });
+
+    const p1 = await page({ limit: 2 });
+    expect(p1.items.map((x) => x.sessionId)).toEqual(['A', 'D']);
+    const last = p1.items.at(-1)!;
+    const p2 = await page({ limit: 2, after: { lastSeen: new Date(last.lastSeen), sessionId: last.sessionId } });
+    expect(p2.items.map((x) => x.sessionId)).toEqual(['C', 'E']);
+    const e = p2.items.at(-1)!;
+    expect((await page({ limit: 2, after: { lastSeen: new Date(e.lastSeen), sessionId: e.sessionId } })).items.map((x) => x.sessionId)).toEqual(['B']);
+
+    // A filter selects sessions with a matching event, but each session is shown whole.
+    const withC = await page({ path: '/c' });
+    expect(withC.total).toBe(2);
+    expect(withC.items.map((x) => [x.sessionId, x.pageviews])).toEqual([['D', 4], ['C', 3]]);
+    expect((await page({ search: 'SIGNUP' })).items.map((x) => x.sessionId)).toEqual(['D']); // event name, any case
+    expect((await page({ search: '%_' })).items.map((x) => x.sessionId)).toEqual(['E']); // literal, not a pattern
+    expect(await page({ search: 'nothing like this' })).toEqual({ items: [], total: 0 });
+  });
+
+  it("returns a session's events in order", async () => {
+    const events = await ctx.s.analytics.sessionEvents({ organizationId: org, projectId: project, from: f().from, to: f().to }, 'D');
+    expect(events.map((x) => [x.type, x.path, x.name])).toEqual([
+      ['pageview', '/a', null], ['pageview', '/c', null], ['pageview', '/b', null], ['pageview', '/c', null], ['event', '/a', 'signup'],
+    ]);
+    expect(events[0]!.ts).toBe(new Date(t0).toISOString());
+    expect(await ctx.s.analytics.sessionEvents({ organizationId: randomUUID(), projectId: project, from: f().from, to: f().to }, 'D')).toEqual([]); // tenant-scoped
+  });
 });

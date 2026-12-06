@@ -9,6 +9,10 @@ import {
   type AnalyticsSummary,
   type BreakdownRow,
   type FunnelStep,
+  type SessionEvent,
+  type SessionQuery,
+  type SessionRow,
+  MAX_SESSION_EVENTS,
 } from '../analytics-types.ts';
 import { COL, FILTER_COL, canUseRollup } from '../pg/analytics-store.ts';
 import { type ClickHouseClient, Params, chTime, iso, rows } from './client.ts';
@@ -274,6 +278,85 @@ export class ChAnalyticsStore implements AnalyticsStore {
       p,
     );
     return r.map((x) => ({ from: x.src, to: x.dst, sessions: Number(x.n) }));
+  }
+
+  async sessions(q: SessionQuery): Promise<{ items: SessionRow[]; total: number }> {
+    const p = new Params();
+    let match = where(q, p);
+    if (q.search) {
+      const needle = p.add(q.search, 'String');
+      match += ` AND (${['path', 'title', 'event_name', 'referrer_domain', 'country', 'browser', 'os', 'device'].map((c) => `positionCaseInsensitiveUTF8(${c}, ${needle}) > 0`).join(' OR ')})`;
+    }
+    const base = [`organization_id = ${p.add(q.organizationId, 'UUID')}`, `project_id = ${p.add(q.projectId, 'UUID')}`, `ts >= ${p.time(q.from)}`, `ts < ${p.time(q.to)}`];
+    if (q.applicationId) base.push(`application_id = ${p.add(q.applicationId, 'UUID')}`);
+    const having = q.after
+      ? `HAVING last_seen < ${p.time(q.after.lastSeen)} OR (last_seen = ${p.time(q.after.lastSeen)} AND session_id < ${p.add(q.after.sessionId, 'String')})`
+      : '';
+    const limit = Math.min(Math.max(q.limit, 1), 200);
+    const nz = (c: string) => `nullIf(${c}, '')`;
+    const [items, [count]] = await Promise.all([
+      rows<Record<string, unknown>>(
+        this.#ch,
+        `SELECT session_id, toUnixTimestamp64Milli(min(ts)) first_ms, max(ts) last_seen, toUnixTimestamp64Milli(last_seen) last_ms,
+           countIf(event_type = 1) pv, countIf(event_type = 2) ev,
+           ${nz('argMinIf(path, ts, event_type = 1)')} entry, ${nz('argMaxIf(path, ts, event_type = 1)')} exit,
+           ${nz("argMinIf(referrer_domain, ts, referrer_domain != '')")} referrer,
+           ${nz('argMin(country, ts)')} country, ${nz('argMin(browser, ts)')} browser, ${nz('argMin(os, ts)')} os, ${nz('argMin(device, ts)')} device
+         FROM analytics_events
+         WHERE ${base.join(' AND ')} AND session_id IN (SELECT session_id FROM analytics_events WHERE ${match})
+         GROUP BY session_id ${having}
+         ORDER BY last_seen DESC, session_id DESC LIMIT ${limit}`,
+        p,
+      ),
+      rows<{ n: number }>(this.#ch, `SELECT uniqExact(session_id) n FROM analytics_events WHERE ${match}`, p),
+    ]);
+    return {
+      total: Number(count?.n ?? 0),
+      items: items.map((r) => ({
+        sessionId: r.session_id as string,
+        firstSeen: new Date(Number(r.first_ms)).toISOString(),
+        lastSeen: new Date(Number(r.last_ms)).toISOString(),
+        pageviews: Number(r.pv),
+        events: Number(r.ev),
+        durationSec: Math.round((Number(r.last_ms) - Number(r.first_ms)) / 1000),
+        entry: (r.entry as string | null) ?? null,
+        exit: (r.exit as string | null) ?? null,
+        referrer: (r.referrer as string | null) ?? null,
+        country: (r.country as string | null) ?? null,
+        browser: (r.browser as string | null) ?? null,
+        os: (r.os as string | null) ?? null,
+        device: (r.device as string | null) ?? null,
+      })),
+    };
+  }
+
+  async sessionEvents(scope: TenantScope & { from: Date; to: Date }, sessionId: string): Promise<SessionEvent[]> {
+    const p = new Params();
+    const r = await rows<Record<string, unknown>>(
+      this.#ch,
+      `SELECT toUnixTimestamp64Milli(ts) ms, event_type, path, title, event_name, referrer_domain, properties FROM analytics_events
+       WHERE organization_id = ${p.add(scope.organizationId, 'UUID')} AND project_id = ${p.add(scope.projectId, 'UUID')}
+         AND session_id = ${p.add(sessionId, 'String')} AND ts >= ${p.time(scope.from)} AND ts < ${p.time(scope.to)}
+       ORDER BY ts, event_id LIMIT 1 BY event_id LIMIT ${MAX_SESSION_EVENTS}`,
+      p,
+    );
+    return r.map((x) => {
+      let properties: Record<string, unknown> | null;
+      try {
+        properties = x.properties ? (JSON.parse(x.properties as string) as Record<string, unknown>) : null;
+      } catch {
+        properties = null;
+      }
+      return {
+        ts: new Date(Number(x.ms)).toISOString(),
+        type: Number(x.event_type) === 1 ? ('pageview' as const) : ('event' as const),
+        path: x.path as string,
+        title: (x.title as string) || null,
+        name: (x.event_name as string) || null,
+        referrer: (x.referrer_domain as string) || null,
+        properties,
+      };
+    });
   }
 
   async goals(f: AnalyticsFilter, goals: { id: string; type: 'PATH' | 'EVENT'; value: string }[]) {

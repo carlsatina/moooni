@@ -10,6 +10,10 @@ import {
   type AnalyticsSummary,
   type BreakdownRow,
   type FunnelStep,
+  type SessionEvent,
+  type SessionQuery,
+  type SessionRow,
+  MAX_SESSION_EVENTS,
 } from '../analytics-types.ts';
 
 const NIL = '00000000-0000-0000-0000-000000000000';
@@ -394,6 +398,78 @@ export class PgAnalyticsStore implements AnalyticsStore {
       p.values,
     );
     return rows as { from: string; to: string; sessions: number }[];
+  }
+
+  async sessions(q: SessionQuery): Promise<{ items: SessionRow[]; total: number }> {
+    const p = new Params();
+    let match = where(q, p);
+    if (q.search) {
+      const like = p.add(`%${q.search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+      match += ` AND (${['path', 'title', 'event_name', 'referrer_domain', 'country', 'browser', 'os', 'device'].map((c) => `${c} ILIKE ${like}`).join(' OR ')})`;
+    }
+    const matchParams = p.values.length;
+    // Whole sessions (every event in the range), for the sessions that have a matching event.
+    const base = [`a.organization_id = ${p.add(q.organizationId)}`, `a.project_id = ${p.add(q.projectId)}`, `a.ts >= ${p.add(q.from)}`, `a.ts < ${p.add(q.to)}`];
+    if (q.applicationId) base.push(`a.application_id = ${p.add(q.applicationId)}`);
+    const after = q.after ? `WHERE (last_seen, session_id) < (${p.add(q.after.lastSeen)}::timestamptz, ${p.add(q.after.sessionId)})` : '';
+    const limit = Math.min(Math.max(q.limit, 1), 200);
+    const { rows } = await this.#pool.query(
+      `WITH m AS (SELECT DISTINCT session_id FROM telemetry.analytics_events WHERE ${match}),
+       s AS (
+         SELECT a.session_id, min(a.ts) AS first_seen, max(a.ts) AS last_seen,
+           count(*) FILTER (WHERE a.event_type = 1)::int AS pageviews, count(*) FILTER (WHERE a.event_type = 2)::int AS events,
+           (array_agg(a.path ORDER BY a.ts) FILTER (WHERE a.event_type = 1))[1] AS entry,
+           (array_agg(a.path ORDER BY a.ts DESC) FILTER (WHERE a.event_type = 1))[1] AS exit,
+           (array_agg(a.referrer_domain ORDER BY a.ts) FILTER (WHERE a.referrer_domain IS NOT NULL))[1] AS referrer,
+           (array_agg(a.country ORDER BY a.ts))[1] AS country, (array_agg(a.browser ORDER BY a.ts))[1] AS browser,
+           (array_agg(a.os ORDER BY a.ts))[1] AS os, (array_agg(a.device ORDER BY a.ts))[1] AS device
+         FROM telemetry.analytics_events a JOIN m USING (session_id)
+         WHERE ${base.join(' AND ')}
+         GROUP BY a.session_id)
+       SELECT *, (SELECT count(*) FROM m)::int AS total FROM s ${after} ORDER BY last_seen DESC, session_id DESC LIMIT ${limit}`,
+      p.values,
+    );
+    let total = (rows[0]?.total as number | undefined) ?? 0;
+    if (!rows.length) {
+      const { rows: c } = await this.#pool.query(`SELECT count(DISTINCT session_id)::int n FROM telemetry.analytics_events WHERE ${match}`, p.values.slice(0, matchParams));
+      total = c[0]?.n ?? 0;
+    }
+    return {
+      total,
+      items: rows.map((r) => ({
+        sessionId: r.session_id,
+        firstSeen: (r.first_seen as Date).toISOString(),
+        lastSeen: (r.last_seen as Date).toISOString(),
+        pageviews: r.pageviews,
+        events: r.events,
+        durationSec: Math.round(((r.last_seen as Date).getTime() - (r.first_seen as Date).getTime()) / 1000),
+        entry: r.entry ?? null,
+        exit: r.exit ?? null,
+        referrer: r.referrer ?? null,
+        country: r.country ?? null,
+        browser: r.browser ?? null,
+        os: r.os ?? null,
+        device: r.device ?? null,
+      })),
+    };
+  }
+
+  async sessionEvents(scope: TenantScope & { from: Date; to: Date }, sessionId: string): Promise<SessionEvent[]> {
+    const { rows } = await this.#pool.query(
+      `SELECT ts, event_type, path, title, event_name, referrer_domain, properties FROM telemetry.analytics_events
+       WHERE organization_id = $1 AND project_id = $2 AND session_id = $3 AND ts >= $4 AND ts < $5
+       ORDER BY ts, event_id LIMIT ${MAX_SESSION_EVENTS}`,
+      [scope.organizationId, scope.projectId, sessionId, scope.from, scope.to],
+    );
+    return rows.map((r) => ({
+      ts: (r.ts as Date).toISOString(),
+      type: r.event_type === 1 ? 'pageview' : 'event',
+      path: r.path,
+      title: r.title ?? null,
+      name: r.event_name ?? null,
+      referrer: r.referrer_domain ?? null,
+      properties: (r.properties as Record<string, unknown> | null) ?? null,
+    }));
   }
 
   async goals(f: AnalyticsFilter, goals: { id: string; type: 'PATH' | 'EVENT'; value: string }[]) {

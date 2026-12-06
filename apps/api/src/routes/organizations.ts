@@ -130,7 +130,13 @@ export async function organizationRoutes(app: App, s: Services): Promise<void> {
       schema: {
         tags: ['organizations'],
         params: OrgParams,
-        body: Type.Object({ name: Type.String({ minLength: 1, maxLength: 100 }) }),
+        body: Type.Object(
+          {
+            name: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+            analyticsSessions: Type.Optional(Type.Boolean({ description: 'Analytics → Sessions may list individual visits (ADR 0042)' })),
+          },
+          { minProperties: 1 },
+        ),
         response: { 200: DataOf(Organization), ...errorResponses },
       },
     },
@@ -138,14 +144,14 @@ export async function organizationRoutes(app: App, s: Services): Promise<void> {
       const role = await orgAccess(req, s, req.params.orgId, 'org:update');
       const org = await s.prisma.organization.update({
         where: { id: req.params.orgId },
-        data: { name: req.body.name },
+        data: { name: req.body.name, analyticsSessions: req.body.analyticsSessions },
       });
       await audit(s.prisma, req, {
         organizationId: org.id,
         action: 'organization.updated',
         targetType: 'organization',
         targetId: org.id,
-        metadata: { name: org.name },
+        metadata: { ...(req.body.name !== undefined ? { name: org.name } : {}), ...(req.body.analyticsSessions !== undefined ? { analyticsSessions: org.analyticsSessions } : {}) },
       });
       return { data: { ...iso(org), role } };
     },

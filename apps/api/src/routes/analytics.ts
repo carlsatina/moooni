@@ -1,5 +1,5 @@
 import { Type, type Static } from '@fastify/type-provider-typebox';
-import { AppError, notFound } from '@moooni/shared';
+import { AppError, decodeCursor, encodeCursor, forbidden, notFound } from '@moooni/shared';
 import { ANALYTICS_DIMENSIONS, type AnalyticsFilter, type AnalyticsSummary, type FunnelStep } from '@moooni/telemetry-storage';
 import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
@@ -87,9 +87,104 @@ function parseStep(raw: string): FunnelStep {
   return { type, value };
 }
 
+const SessionRow = Type.Object({
+  sessionId: Type.String(),
+  firstSeen: DateTime,
+  lastSeen: DateTime,
+  pageviews: Type.Integer(),
+  events: Type.Integer(),
+  durationSec: Type.Integer(),
+  entry: Nullable(Type.String()),
+  exit: Nullable(Type.String()),
+  referrer: Nullable(Type.String()),
+  country: Nullable(Type.String()),
+  browser: Nullable(Type.String()),
+  os: Nullable(Type.String()),
+  device: Nullable(Type.String()),
+});
+const SessionDetail = Type.Object({
+  sessionId: Type.String(),
+  events: Type.Array(
+    Type.Object({
+      ts: DateTime,
+      type: Type.Union([Type.Literal('pageview'), Type.Literal('event')]),
+      path: Type.String(),
+      title: Nullable(Type.String()),
+      name: Nullable(Type.String()),
+      referrer: Nullable(Type.String()),
+      properties: Nullable(Type.Record(Type.String(), Type.Unknown())),
+    }),
+  ),
+  errors: Type.Array(Type.Object({ eventId: Uuid, issueId: Uuid, ts: DateTime, title: Type.String(), level: Type.String() })),
+});
+const SESSIONS_OFF = 'Individual sessions are turned off for this organization (Settings → Organization)';
+
 export async function analyticsRoutes(app: App, s: Services): Promise<void> {
   const access = async (req: Parameters<typeof projectAccess>[0], projectId: string) =>
     (await projectAccess(req, s, projectId, 'telemetry:read')).project;
+  /** ADR 0042: organizations can turn the per-session views off; totals stay available. */
+  const sessionsAllowed = async (organizationId: string) =>
+    (await s.prisma.organization.findUnique({ where: { id: organizationId }, select: { analyticsSessions: true } }))?.analyticsSessions ?? false;
+
+  app.get(
+    '/projects/:projectId/analytics/sessions',
+    {
+      schema: {
+        tags: ['analytics'],
+        description:
+          'Visits (cookie-free sessions: one browser tab, ended by 30 minutes without activity), newest first. A filter or search selects sessions with a matching event; each session is shown whole. 403 when the organization turned individual sessions off.',
+        params: IdParams('projectId'),
+        querystring: Type.Object({
+          ...Filters.properties,
+          search: Str(200),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, default: 50 })),
+          cursor: Type.Optional(Type.String({ maxLength: 512 })),
+        }),
+        response: { 200: Type.Object({ data: Type.Array(SessionRow), total: Type.Integer(), nextCursor: Nullable(Type.String()) }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const p = await access(req, req.params.projectId);
+      if (!(await sessionsAllowed(p.organizationId))) throw forbidden(SESSIONS_OFF);
+      const limit = req.query.limit ?? 50;
+      let after: { lastSeen: Date; sessionId: string } | undefined;
+      if (req.query.cursor) {
+        const [t, id] = decodeCursor(req.query.cursor, 2);
+        if (typeof t !== 'number' || typeof id !== 'string') throw new AppError('BAD_REQUEST', 'Invalid cursor');
+        after = { lastSeen: new Date(t), sessionId: id };
+      }
+      const r = await s.analytics.sessions({ ...toFilter(p.organizationId, p.id, req.query), search: req.query.search, limit: limit + 1, after });
+      const items = r.items.slice(0, limit);
+      const last = items.at(-1);
+      return { data: items, total: r.total, nextCursor: r.items.length > limit && last ? encodeCursor([Date.parse(last.lastSeen), last.sessionId]) : null };
+    },
+  );
+
+  app.get(
+    '/projects/:projectId/analytics/sessions/:sessionId',
+    {
+      schema: {
+        tags: ['analytics'],
+        description: "A session's page views and custom events in order, and the errors the browser SDK reported in it. `from`/`to` bound the search (default: the last 30 days).",
+        params: Type.Object({ projectId: Uuid, sessionId: Type.String({ minLength: 1, maxLength: 128 }) }),
+        querystring: Type.Object({ from: Type.Optional(DateTime), to: Type.Optional(DateTime) }),
+        response: { 200: Type.Object({ data: SessionDetail }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const p = await access(req, req.params.projectId);
+      if (!(await sessionsAllowed(p.organizationId))) throw forbidden(SESSIONS_OFF);
+      const { from, to } = range(req.query, 30);
+      const scope = { organizationId: p.organizationId, projectId: p.id };
+      // A day on either side: a visit that started before the range or went on after it is shown whole.
+      const events = await s.analytics.sessionEvents({ ...scope, from: new Date(from.getTime() - DAY), to: new Date(to.getTime() + DAY) }, req.params.sessionId);
+      if (!events.length) throw notFound('Session');
+      const first = Date.parse(events[0]!.ts);
+      const last = Date.parse(events.at(-1)!.ts);
+      const errors = await s.issues.sessionErrors(scope, req.params.sessionId, new Date(first - 5 * 60_000), new Date(last + 30 * 60_000));
+      return { data: { sessionId: req.params.sessionId, events, errors } };
+    },
+  );
 
   app.get(
     '/projects/:projectId/analytics/summary',

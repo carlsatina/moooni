@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { decodeCursor, encodeCursor, uuidv7 } from '@moooni/shared';
 import type { TenantScope } from '../types.ts';
-import type { ErrorEventRecord, GroupedErrorEvent, Issue, IssueActivity, IssueListQuery, IssueStatus, IssueStore } from '../issue-types.ts';
+import type { ErrorEventRecord, GroupedErrorEvent, Issue, IssueActivity, IssueListQuery, IssueStatus, IssueStore, SessionError } from '../issue-types.ts';
 
 const HOUR = 3_600_000;
 const ISSUE_COLS = `id, project_id, fingerprint, title, culprit, exception_type, level, status, grouping, first_seen, last_seen,
@@ -426,6 +426,16 @@ export class PgIssueStore implements IssueStore {
       [projectIds, from, to],
     );
     return new Map(rows.map((r) => [r.project_id as string, Number(r.n)]));
+  }
+
+  async sessionErrors(scope: TenantScope, sessionId: string, from: Date, to: Date): Promise<SessionError[]> {
+    if (this.#claims) return []; // occurrences live in ClickHouse (ChIssueStore)
+    const { rows } = await this.#pool.query(
+      `SELECT event_id, issue_id, ts, title, level FROM telemetry.error_events
+       WHERE organization_id = $1 AND project_id = $2 AND session_id = $3 AND ts >= $4 AND ts < $5 ORDER BY ts LIMIT 100`,
+      [scope.organizationId, scope.projectId, sessionId, from, to],
+    );
+    return rows.map((r) => ({ eventId: r.event_id, issueId: r.issue_id, ts: (r.ts as Date).toISOString(), title: r.title, level: r.level }));
   }
 
   async countSince(organizationId: string, since: Date) {

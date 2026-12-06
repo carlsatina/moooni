@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { call, createCtx, createKey, createProject, drain, ingest, setupAdmin, telemetryRows, type Ctx, type Session } from './helpers.ts';
+import { PASSWORD, call, createCtx, createKey, createProject, drain, ingest, login, setupAdmin, telemetryRows, type Ctx, type Session } from './helpers.ts';
 import { buildMmdb } from '../../apps/ingestion/test/mmdb-fixture.ts';
 
 let ctx: Ctx;
@@ -179,6 +179,64 @@ describe('website analytics', () => {
     expect(bad.statusCode).toBe(400);
     const tz = await call(ctx, s, 'GET', `/api/v1/projects/${project}/analytics/timeseries?tz=Mars/Base`);
     expect(tz.statusCode).toBe(400);
+  });
+
+  it('lists sessions and shows one visit with its events and errors; organizations can turn this off', async () => {
+    const t = Date.now() - 20 * 60_000;
+    await send([pv('s-1', '/', t), pv('s-1', '/pricing', t + 30_000), ev('s-1', 'Signup clicked', t + 45_000, { plan: 'pro' }), pv('s-1', '/checkout', t + 60_000)]);
+    await send([pv('s-2', '/blog', t + 5 * 60_000, { referrer: 'https://news.example.org/x' })], IPHONE, '198.51.100.4');
+    // A browser error during s-1 (same session id) shows in its timeline.
+    const err = await ingest(ctx, token, [{
+      event_type: 'ERROR', session_id: 's-1', timestamp: new Date(t + 61_000).toISOString(),
+      data: { exceptions: [{ type: 'TypeError', value: "Cannot read properties of undefined (reading 'total')", stacktrace: { frames: [{ filename: 'https://shop.example.com/assets/app.js', function: 'renderCart', lineno: 1, colno: 2, in_app: true }] } }] },
+    }], { headers: { 'user-agent': CHROME, 'x-forwarded-for': '203.0.113.7' } });
+    expect(err.statusCode).toBe(202);
+    await drain(ctx);
+
+    const list = await get('sessions');
+    expect(list.total).toBe(2);
+    expect(list.data.map((x: { sessionId: string }) => x.sessionId)).toEqual(['s-2', 's-1']);
+    expect(list.data[1]).toMatchObject({ pageviews: 3, events: 1, entry: '/', exit: '/checkout', durationSec: 60, country: 'NL', browser: 'Chrome', os: 'Windows', device: 'desktop' });
+    expect(list.data[0]).toMatchObject({ entry: '/blog', referrer: 'news.example.org', country: 'JP', device: 'mobile' });
+    expect(JSON.stringify(list)).not.toMatch(/203\.0\.113|198\.51\.100|visitor/i); // no addresses, no visitor hash
+    const first = await get('sessions?limit=1');
+    expect(first.data.map((x: { sessionId: string }) => x.sessionId)).toEqual(['s-2']);
+    const next = await get(`sessions?limit=1&cursor=${first.nextCursor}`);
+    expect(next.data.map((x: { sessionId: string }) => x.sessionId)).toEqual(['s-1']);
+    expect(next.nextCursor).toBeNull();
+    expect((await get('sessions?search=pricing')).data.map((x: { sessionId: string }) => x.sessionId)).toEqual(['s-1']);
+    expect((await get('sessions?country=jp')).data.map((x: { sessionId: string }) => x.sessionId)).toEqual(['s-2']);
+
+    const detail = (await get('sessions/s-1')).data;
+    expect(detail.events.map((e: { type: string; path: string; name: string | null }) => [e.type, e.path, e.name])).toEqual([
+      ['pageview', '/', null], ['pageview', '/pricing', null], ['event', '/checkout', 'Signup clicked'], ['pageview', '/checkout', null],
+    ]);
+    expect(detail.events[2].properties).toEqual({ plan: 'pro' });
+    expect(detail.errors).toHaveLength(1);
+    expect(detail.errors[0]).toMatchObject({ title: "TypeError: Cannot read properties of undefined (reading 'total')", level: 'error' });
+    const issue = (await call(ctx, s, 'GET', `/api/v1/issues/${detail.errors[0].issueId}`)).json().data;
+    expect(issue.projectId).toBe(project);
+    expect((await call(ctx, s, 'GET', `/api/v1/projects/${project}/analytics/sessions/nope`)).statusCode).toBe(404);
+
+    // A viewer may see sessions but not change the setting; an owner turns them off: totals stay, sessions are refused.
+    const viewer = await call(ctx, s, 'POST', `/api/v1/organizations/${s.orgId}/members`, { email: 'viewer@example.com', name: 'Viewer', password: PASSWORD, role: 'VIEWER' });
+    expect(viewer.statusCode, viewer.body).toBe(201);
+    const vs = await login(ctx, 'viewer@example.com');
+    expect((await call(ctx, vs, 'GET', `/api/v1/projects/${project}/analytics/sessions`)).statusCode).toBe(200);
+    expect((await call(ctx, vs, 'PATCH', `/api/v1/organizations/${s.orgId}`, { analyticsSessions: false })).statusCode).toBe(403);
+    const off = await call(ctx, s, 'PATCH', `/api/v1/organizations/${s.orgId}`, { analyticsSessions: false });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(off.json().data).toMatchObject({ analyticsSessions: false, name: expect.any(String) });
+    expect((await call(ctx, s, 'GET', '/api/v1/auth/me')).json().organizations[0].analyticsSessions).toBe(false);
+    for (const path of ['sessions', 'sessions/s-1']) {
+      const r = await call(ctx, s, 'GET', `/api/v1/projects/${project}/analytics/${path}`);
+      expect(r.statusCode).toBe(403);
+      expect(r.json().error.message).toMatch(/turned off/);
+    }
+    expect((await get('summary')).data.sessions).toBe(2);
+    const audit = (await call(ctx, s, 'GET', `/api/v1/organizations/${s.orgId}/audit-logs`)).json().data;
+    expect(audit[0]).toMatchObject({ action: 'organization.updated', metadata: { analyticsSessions: false } });
+    expect((await call(ctx, s, 'PATCH', `/api/v1/organizations/${s.orgId}`, {})).statusCode).toBe(400);
   });
 
   it('deleting a project removes its analytics data', async () => {

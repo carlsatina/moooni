@@ -46,3 +46,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0039 | Named dashboards and an organization default | Accepted |
 | 0040 | API rate limits shared through Redis | Accepted |
 | 0041 | OpenTelemetry exceptions become errors | Accepted |
+| 0042 | Analytics → Sessions: individual visits | Accepted |

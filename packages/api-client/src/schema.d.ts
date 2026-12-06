@@ -96,6 +96,7 @@ export interface paths {
                                 createdAt: string;
                                 /** @enum {unknown} */
                                 role?: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                analyticsSessions: boolean;
                             }[];
                         };
                     };
@@ -241,6 +242,7 @@ export interface paths {
                                 createdAt: string;
                                 /** @enum {unknown} */
                                 role?: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                analyticsSessions: boolean;
                             }[];
                         } | {
                             /** @enum {boolean} */
@@ -412,6 +414,7 @@ export interface paths {
                                 createdAt: string;
                                 /** @enum {unknown} */
                                 role?: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                analyticsSessions: boolean;
                             }[];
                         };
                     };
@@ -1553,6 +1556,7 @@ export interface paths {
                                     createdAt: string;
                                     /** @enum {unknown} */
                                     role?: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                    analyticsSessions: boolean;
                                 }[];
                             };
                         };
@@ -2283,6 +2287,7 @@ export interface paths {
                                 createdAt: string;
                                 /** @enum {unknown} */
                                 role?: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                analyticsSessions: boolean;
                             }[];
                         };
                     };
@@ -2912,6 +2917,7 @@ export interface paths {
                                 createdAt: string;
                                 /** @enum {unknown} */
                                 role?: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                analyticsSessions: boolean;
                             }[];
                             nextCursor: string | null;
                         };
@@ -3016,6 +3022,7 @@ export interface paths {
                                 createdAt: string;
                                 /** @enum {unknown} */
                                 role?: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                analyticsSessions: boolean;
                             };
                         };
                     };
@@ -3126,6 +3133,7 @@ export interface paths {
                                 createdAt: string;
                                 /** @enum {unknown} */
                                 role?: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                analyticsSessions: boolean;
                             };
                         };
                     };
@@ -3296,7 +3304,9 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        name: string;
+                        name?: string;
+                        /** @description Analytics → Sessions may list individual visits (ADR 0042) */
+                        analyticsSessions?: boolean;
                     };
                 };
             };
@@ -3317,6 +3327,7 @@ export interface paths {
                                 createdAt: string;
                                 /** @enum {unknown} */
                                 role?: "ORGANIZATION_OWNER" | "ADMIN" | "DEVELOPER" | "OPERATOR" | "VIEWER";
+                                analyticsSessions: boolean;
                             };
                         };
                     };
@@ -6222,6 +6233,278 @@ export interface paths {
                                 [key: string]: number;
                             };
                             logs24hTotal: number;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/analytics/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Visits (cookie-free sessions: one browser tab, ended by 30 minutes without activity), newest first. A filter or search selects sessions with a matching event; each session is shown whole. 403 when the organization turned individual sessions off. */
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    applicationId?: string;
+                    environment?: string;
+                    path?: string;
+                    referrer?: string;
+                    utmSource?: string;
+                    utmMedium?: string;
+                    utmCampaign?: string;
+                    country?: string;
+                    browser?: string;
+                    os?: string;
+                    device?: string;
+                    event?: string;
+                    search?: string;
+                    limit?: number;
+                    cursor?: string;
+                };
+                header?: never;
+                path: {
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                sessionId: string;
+                                /** Format: date-time */
+                                firstSeen: string;
+                                /** Format: date-time */
+                                lastSeen: string;
+                                pageviews: number;
+                                events: number;
+                                durationSec: number;
+                                entry: string | null;
+                                exit: string | null;
+                                referrer: string | null;
+                                country: string | null;
+                                browser: string | null;
+                                os: string | null;
+                                device: string | null;
+                            }[];
+                            total: number;
+                            nextCursor: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/analytics/sessions/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A session's page views and custom events in order, and the errors the browser SDK reported in it. `from`/`to` bound the search (default: the last 30 days). */
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                };
+                header?: never;
+                path: {
+                    projectId: string;
+                    sessionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                sessionId: string;
+                                events: {
+                                    /** Format: date-time */
+                                    ts: string;
+                                    type: "pageview" | "event";
+                                    path: string;
+                                    title: string | null;
+                                    name: string | null;
+                                    referrer: string | null;
+                                    properties: {
+                                        [key: string]: unknown;
+                                    } | null;
+                                }[];
+                                errors: {
+                                    /** Format: uuid */
+                                    eventId: string;
+                                    /** Format: uuid */
+                                    issueId: string;
+                                    /** Format: date-time */
+                                    ts: string;
+                                    title: string;
+                                    level: string;
+                                }[];
+                            };
                         };
                     };
                 };

@@ -15,6 +15,7 @@ import RetentionEditor from '@/components/app/RetentionEditor.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 
 const auth = useAuth();
 const router = useRouter();
@@ -34,6 +35,10 @@ const changePw = useMutation({
 const orgName = ref('');
 const renameOrg = useMutation({
   mutationFn: () => unwrap(api.PATCH('/api/v1/organizations/{orgId}', { params: { path: { orgId: org.value.id } }, body: { name: orgName.value } })),
+  onSuccess: () => auth.refresh(),
+});
+const sessionsSetting = useMutation({
+  mutationFn: (on: boolean) => unwrap(api.PATCH('/api/v1/organizations/{orgId}', { params: { path: { orgId: org.value.id } }, body: { analyticsSessions: on } })),
   onSuccess: () => auth.refresh(),
 });
 const deleteOrg = async () => {
@@ -75,6 +80,24 @@ const mgmtKeys = useQuery({
         <ErrorState v-if="renameOrg.error.value" :error="renameOrg.error.value" />
         <Button type="submit" :disabled="renameOrg.isPending.value">Rename</Button>
       </form>
+      <div class="mt-6 border-t pt-4">
+        <div class="flex items-start gap-3">
+          <Checkbox
+            id="analytics-sessions"
+            :model-value="org.analyticsSessions"
+            :disabled="sessionsSetting.isPending.value"
+            @update:model-value="(v) => sessionsSetting.mutate(v === true)"
+          />
+          <div>
+            <Label for="analytics-sessions">Show individual sessions in Analytics</Label>
+            <p class="mt-1 text-sm text-muted-foreground">
+              Lists single visits (pages, events and errors of one browser tab) under Analytics → Sessions. They are anonymous: no IP
+              addresses, cookies or user ids, and visits are never linked to each other. Off: Analytics shows totals only.
+            </p>
+            <ErrorState v-if="sessionsSetting.error.value" :error="sessionsSetting.error.value" class="mt-2" />
+          </div>
+        </div>
+      </div>
       <div v-if="auth.can('org:delete')" class="mt-6 border-t pt-4">
         <div class="text-sm font-medium">Delete organization</div>
         <p class="mt-1 text-sm text-muted-foreground">Deletes all projects, keys, members and stored telemetry.</p>

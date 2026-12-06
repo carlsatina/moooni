@@ -1,7 +1,7 @@
 import { decodeCursor, encodeCursor } from '@moooni/shared';
 import type { NormalizedEvent } from '@moooni/telemetry-schema';
 import type { TenantScope } from '../types.ts';
-import type { ErrorEventRecord, GroupedErrorEvent, IssueStatus, IssueStore, IssueListQuery } from '../issue-types.ts';
+import type { ErrorEventRecord, GroupedErrorEvent, IssueStatus, IssueStore, IssueListQuery, SessionError } from '../issue-types.ts';
 import type { PgIssueStore } from '../pg/issue-store.ts';
 import { type ClickHouseClient, Params, chTime, iso, nz, rows } from './client.ts';
 import { dedupToken, freshEvents } from './dedup.ts';
@@ -129,6 +129,19 @@ export class ChIssueStore implements IssueStore {
     const r = await rows<{ pid: string; n: number }>(this.#ch, `SELECT toString(project_id) pid, count() n FROM error_events
       WHERE project_id IN ${p.add(projectIds, 'Array(UUID)')} AND ts >= ${p.time(from)} AND ts < ${p.time(to)} GROUP BY project_id`, p);
     return new Map(r.map((x) => [x.pid, Number(x.n)]));
+  }
+
+  async sessionErrors(scope: TenantScope, sessionId: string, from: Date, to: Date): Promise<SessionError[]> {
+    const p = new Params();
+    const r = await rows<Record<string, unknown>>(
+      this.#ch,
+      `SELECT toString(event_id) eid, toString(issue_id) iid, toUnixTimestamp64Milli(ts) ms, title, level FROM error_events
+       WHERE organization_id = ${p.add(scope.organizationId, 'UUID')} AND project_id = ${p.add(scope.projectId, 'UUID')}
+         AND session_id = ${p.add(sessionId, 'String')} AND ts >= ${p.time(from)} AND ts < ${p.time(to)}
+       ORDER BY ts LIMIT 1 BY event_id LIMIT 100`,
+      p,
+    );
+    return r.map((x) => ({ eventId: x.eid as string, issueId: x.iid as string, ts: new Date(Number(x.ms)).toISOString(), title: x.title as string, level: x.level as string }));
   }
 
   async countSince(organizationId: string, since: Date) {
