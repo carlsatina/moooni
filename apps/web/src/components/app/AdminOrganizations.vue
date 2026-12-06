@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { api, unwrap } from '@/lib/api';
 import { formatNumber, timeAgo } from '@/lib/format';
 import ErrorState from '@/components/app/ErrorState.vue';
+import CreateOrgDialog from '@/components/app/CreateOrgDialog.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -45,7 +46,10 @@ const quotaValid = () => form.quota.trim() === '' || (/^\d+$/.test(form.quota.tr
 
 <template>
   <section class="mt-6 rounded-xl border bg-card" aria-labelledby="orgs-title">
-    <h2 id="orgs-title" class="border-b px-4 py-3 text-sm font-semibold">Organizations</h2>
+    <div class="flex items-center justify-between border-b px-4 py-2">
+      <h2 id="orgs-title" class="text-sm font-semibold">Organizations</h2>
+      <CreateOrgDialog><Button size="sm" variant="outline">New organization</Button></CreateOrgDialog>
+    </div>
     <ErrorState v-if="q.error.value" :error="q.error.value" class="m-4" />
     <Table v-else>
       <TableHeader>

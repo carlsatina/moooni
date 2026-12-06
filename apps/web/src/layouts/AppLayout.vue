@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
-import { Activity, BarChart3, Bug, Building2, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Server, Settings, Sun, Users, X, History, HardDrive, BellRing, Siren, Gauge } from '@lucide/vue';
+import { Activity, BarChart3, Bug, Building2, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Server, Settings, Sun, Users, X, History, HardDrive, BellRing, Siren, Gauge, Plus } from '@lucide/vue';
 import { useAuth } from '@/stores/auth';
 import NotificationBell from '@/components/app/NotificationBell.vue';
 import ProjectSwitcher from '@/components/app/ProjectSwitcher.vue';
+import CreateOrgDialog from '@/components/app/CreateOrgDialog.vue';
 import { useTheme } from '@/composables/useTheme';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -76,9 +77,9 @@ async function logout() {
         <span class="truncate font-semibold tracking-tight">{{ brand.branding.productName }}</span>
         <Button variant="ghost" size="icon" class="ml-auto lg:hidden" aria-label="Close menu" @click="mobileOpen = false"><X class="size-4" /></Button>
       </div>
-      <div class="px-3 pb-3">
+      <div class="flex gap-1.5 px-3 pb-3">
         <Select v-model="orgModel">
-          <SelectTrigger class="w-full bg-background" aria-label="Organization">
+          <SelectTrigger class="w-full min-w-0 bg-background" aria-label="Organization">
             <Building2 class="size-4 text-muted-foreground" />
             <SelectValue placeholder="Organization" />
           </SelectTrigger>
@@ -86,6 +87,9 @@ async function logout() {
             <SelectItem v-for="o in auth.me?.organizations ?? []" :key="o.id" :value="o.id">{{ o.name }}</SelectItem>
           </SelectContent>
         </Select>
+        <CreateOrgDialog v-if="auth.me?.user.isSuperAdmin">
+          <Button variant="outline" size="icon" class="shrink-0 bg-background" aria-label="New organization" title="New organization"><Plus class="size-4" /></Button>
+        </CreateOrgDialog>
       </div>
       <nav class="flex-1 space-y-5 overflow-y-auto px-3 pb-4">
         <template v-for="group in nav" :key="group.section ?? 'main'">
