@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { BarChart3, Plus, Trash2, X } from '@lucide/vue';
 import { api, errorMessage, unwrap, type AnalyticsQuery } from '@/lib/api';
+import { useProjectSelection } from '@/composables/useProjectSelection';
 import { useAuth } from '@/stores/auth';
 import { formatDuration, formatNumber, formatPercent } from '@/lib/format';
 import PageHeader from '@/components/app/PageHeader.vue';
@@ -33,24 +34,17 @@ const FILTER_LABELS: Record<FilterKey, string> = {
 };
 
 const qs = (k: string) => (typeof route.query[k] === 'string' ? (route.query[k] as string) : '');
-const projectId = ref(qs('project'));
 const applicationId = ref(qs('app') || 'all');
 const range = ref<RangeKey>(qs('range') in RANGES ? (qs('range') as RangeKey) : '7d');
 const filters = reactive<Partial<Record<FilterKey, string>>>(Object.fromEntries(FILTER_KEYS.filter((k) => qs(k)).map((k) => [k, qs(k)])));
 const anchor = ref(Date.now());
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-const projects = useQuery({
-  queryKey: ['projects', orgId],
-  queryFn: () => unwrap(api.GET('/api/v1/organizations/{orgId}/projects', { params: { path: { orgId } } })),
+const { projectId, projects } = useProjectSelection(orgId);
+// Applications belong to one project: a new project starts with all of its applications.
+watch(projectId, (_, before) => {
+  if (before) applicationId.value = 'all';
 });
-watch(
-  () => projects.data.value,
-  (d) => {
-    if (d && !d.data.some((p) => p.id === projectId.value)) projectId.value = d.data[0]?.id ?? '';
-  },
-  { immediate: true },
-);
 const applications = useQuery({
   queryKey: ['applications', projectId],
   queryFn: () => unwrap(api.GET('/api/v1/projects/{projectId}/applications', { params: { path: { projectId: projectId.value } } })),
@@ -241,10 +235,6 @@ const funnel = useQuery({
   <EmptyState v-if="projects.data.value && projects.data.value.data.length === 0" :icon="BarChart3" title="No projects" description="Create a project, add a website application and install the browser SDK." />
   <template v-else>
     <div class="mb-3 flex flex-wrap items-center gap-2">
-      <Select v-model="projectId">
-        <SelectTrigger class="w-48" aria-label="Project"><SelectValue placeholder="Project" /></SelectTrigger>
-        <SelectContent><SelectItem v-for="p in projects.data.value?.data ?? []" :key="p.id" :value="p.id">{{ p.name }}</SelectItem></SelectContent>
-      </Select>
       <Select v-model="applicationId">
         <SelectTrigger class="w-48" aria-label="Application"><SelectValue /></SelectTrigger>
         <SelectContent>

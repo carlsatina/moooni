@@ -145,11 +145,7 @@ const projectName = (id: string | null) => (id ? (projects.data.value?.data.find
     </TabsList>
 
     <TabsContent value="rules" class="mt-4">
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <Select v-model="projectId">
-          <SelectTrigger class="w-48" aria-label="Project"><SelectValue placeholder="Project" /></SelectTrigger>
-          <SelectContent><SelectItem v-for="p in projects.data.value?.data ?? []" :key="p.id" :value="p.id">{{ p.name }}</SelectItem></SelectContent>
-        </Select>
+      <div class="mb-4 flex flex-wrap items-center justify-end gap-2">
         <Button v-if="canManage && projectId" @click="openRule(null)"><Plus class="size-4" /> New rule</Button>
       </div>
       <ErrorState v-if="rules.error.value" :error="rules.error.value" class="mb-3" />

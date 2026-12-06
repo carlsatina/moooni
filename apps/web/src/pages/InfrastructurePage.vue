@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { computed } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { Box, Server } from '@lucide/vue';
 import { api, unwrap } from '@/lib/api';
+import { useProjectSelection } from '@/composables/useProjectSelection';
 import { useAuth } from '@/stores/auth';
 import { formatBytes, formatRate, formatUptime, timeAgo } from '@/lib/format';
 import PageHeader from '@/components/app/PageHeader.vue';
@@ -12,28 +12,13 @@ import ErrorState from '@/components/app/ErrorState.vue';
 import StatCard from '@/components/app/StatCard.vue';
 import UsageBar from '@/components/app/UsageBar.vue';
 import CopyButton from '@/components/app/CopyButton.vue';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useBranding } from '@/stores/branding';
 
 const brand = useBranding();
 const auth = useAuth();
-const route = useRoute();
-const router = useRouter();
 const orgId = auth.currentOrg!.id;
-const projectId = ref(typeof route.query.project === 'string' ? route.query.project : '');
 
-const projects = useQuery({
-  queryKey: ['projects', orgId],
-  queryFn: () => unwrap(api.GET('/api/v1/organizations/{orgId}/projects', { params: { path: { orgId } } })),
-});
-watch(
-  () => projects.data.value,
-  (d) => {
-    if (d && !d.data.some((p) => p.id === projectId.value)) projectId.value = d.data[0]?.id ?? '';
-  },
-  { immediate: true },
-);
-watch(projectId, () => router.replace({ query: projectId.value ? { project: projectId.value } : {} }));
+const { projectId, projects } = useProjectSelection(orgId);
 
 const servers = useQuery({
   queryKey: ['servers', projectId],
@@ -66,12 +51,6 @@ const install = computed(
 
   <EmptyState v-if="projects.data.value && projects.data.value.data.length === 0" :icon="Server" title="No projects" description="Create a project, then install the agent with an Agent key." />
   <template v-else>
-    <div class="mb-4 flex flex-wrap items-center gap-2">
-      <Select v-model="projectId">
-        <SelectTrigger class="w-48" aria-label="Project"><SelectValue placeholder="Project" /></SelectTrigger>
-        <SelectContent><SelectItem v-for="p in projects.data.value?.data ?? []" :key="p.id" :value="p.id">{{ p.name }}</SelectItem></SelectContent>
-      </Select>
-    </div>
 
     <ErrorState v-if="servers.error.value" :error="servers.error.value" class="mb-3" />
 

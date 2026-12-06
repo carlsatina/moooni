@@ -6,6 +6,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual';
 import { refDebounced } from '@vueuse/core';
 import { Bookmark, Download, RefreshCw, ScrollText, Search, Trash2, X } from '@lucide/vue';
 import { api, errorMessage, unwrap, type LogItem } from '@/lib/api';
+import { useProjectSelection } from '@/composables/useProjectSelection';
 import { useAuth } from '@/stores/auth';
 import { formatDateTime, formatNumber, formatTime } from '@/lib/format';
 import PageHeader from '@/components/app/PageHeader.vue';
@@ -31,7 +32,6 @@ const SEVERITIES = ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL'] as const
 const SEV_COLORS: Record<string, string> = { TRACE: '#a1a1aa', DEBUG: '#71717a', INFO: '#38bdf8', WARN: '#f59e0b', ERROR: '#ef4444', FATAL: '#991b1b' };
 
 const qs = (k: string) => (typeof route.query[k] === 'string' ? (route.query[k] as string) : '');
-const projectId = ref(qs('project'));
 const range = ref<RangeKey>((qs('range') as RangeKey) in RANGES ? (qs('range') as RangeKey) : '1h');
 const minSeverity = ref(qs('severity') || 'all');
 const service = ref(qs('service') || 'all');
@@ -43,17 +43,7 @@ const live = ref(false);
 const anchor = ref(Date.now());
 const selected = ref<LogItem | null>(null);
 
-const projects = useQuery({
-  queryKey: ['projects', orgId],
-  queryFn: () => unwrap(api.GET('/api/v1/organizations/{orgId}/projects', { params: { path: { orgId } } })),
-});
-watch(
-  () => projects.data.value,
-  (d) => {
-    if (d && !d.data.some((p) => p.id === projectId.value)) projectId.value = d.data[0]?.id ?? '';
-  },
-  { immediate: true },
-);
+const { projectId, projects } = useProjectSelection(orgId);
 
 // Keep filters in the URL so views can be shared and survive reloads.
 watch([projectId, range, minSeverity, service, searchDebounced, traceDebounced], () => {
@@ -240,10 +230,6 @@ function filterTrace(id: string) {
   <EmptyState v-if="projects.data.value && projects.data.value.data.length === 0" :icon="ScrollText" title="No projects" description="Create a project and an ingestion key to start sending logs." />
   <template v-else>
     <div class="mb-3 flex flex-wrap items-center gap-2">
-      <Select v-model="projectId">
-        <SelectTrigger class="w-48" aria-label="Project"><SelectValue placeholder="Project" /></SelectTrigger>
-        <SelectContent><SelectItem v-for="p in projects.data.value?.data ?? []" :key="p.id" :value="p.id">{{ p.name }}</SelectItem></SelectContent>
-      </Select>
       <Select v-model="range">
         <SelectTrigger class="w-28" aria-label="Time range"><SelectValue /></SelectTrigger>
         <SelectContent><SelectItem v-for="(_, k) in RANGES" :key="k" :value="k">Last {{ k }}</SelectItem></SelectContent>

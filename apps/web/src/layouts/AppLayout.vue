@@ -4,6 +4,7 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
 import { Activity, BarChart3, Bug, Building2, FolderKanban, LayoutDashboard, LogOut, Menu, Moon, ScrollText, Server, Settings, Sun, Users, X, History, HardDrive, BellRing, Siren, Gauge } from '@lucide/vue';
 import { useAuth } from '@/stores/auth';
 import NotificationBell from '@/components/app/NotificationBell.vue';
+import ProjectSwitcher from '@/components/app/ProjectSwitcher.vue';
 import { useTheme } from '@/composables/useTheme';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -117,6 +118,7 @@ async function logout() {
     <div class="flex min-w-0 flex-1 flex-col lg:pl-60">
       <header class="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background/85 px-4 backdrop-blur">
         <Button variant="ghost" size="icon" class="lg:hidden" aria-label="Open menu" @click="mobileOpen = true"><Menu class="size-4" /></Button>
+        <ProjectSwitcher v-if="auth.currentOrg && route.meta.projectPicker" :key="auth.currentOrg.id" />
         <div class="ml-auto flex items-center gap-1">
           <NotificationBell />
           <Button variant="ghost" size="icon" :aria-label="theme.dark.value ? 'Light theme' : 'Dark theme'" @click="theme.toggle()">

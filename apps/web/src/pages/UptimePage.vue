@@ -95,12 +95,6 @@ const monitorName = (id: string) => rows.value.find((m) => m.id === id)?.name ??
 
   <EmptyState v-if="projects.data.value && projects.data.value.data.length === 0" :icon="Activity" title="No projects" description="Create a project first." />
   <template v-else>
-    <div class="mb-4 flex flex-wrap items-center gap-2">
-      <Select v-model="projectId">
-        <SelectTrigger class="w-48" aria-label="Project"><SelectValue placeholder="Project" /></SelectTrigger>
-        <SelectContent><SelectItem v-for="p in projects.data.value?.data ?? []" :key="p.id" :value="p.id">{{ p.name }}</SelectItem></SelectContent>
-      </Select>
-    </div>
     <ErrorState v-if="monitors.error.value" :error="monitors.error.value" class="mb-3" />
 
     <Tabs default-value="monitors">

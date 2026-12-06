@@ -14,7 +14,6 @@ import StatCard from '@/components/app/StatCard.vue';
 import PerfChart from '@/components/app/PerfChart.vue';
 import PerfFilters from '@/components/app/PerfFilters.vue';
 import RuntimePanel from '@/components/app/RuntimePanel.vue';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 const auth = useAuth();
@@ -69,10 +68,6 @@ const showVital = (k: VitalKey, v: number | null) => (v === null ? '—' : k ===
   <EmptyState v-if="projects.data.value && projects.data.value.data.length === 0" :icon="Gauge" title="No projects" description="Create a project first." />
   <template v-else>
     <div class="mb-4 flex flex-wrap items-center gap-2">
-      <Select v-model="projectId">
-        <SelectTrigger class="w-48" aria-label="Project"><SelectValue placeholder="Project" /></SelectTrigger>
-        <SelectContent><SelectItem v-for="p in projects.data.value?.data ?? []" :key="p.id" :value="p.id">{{ p.name }}</SelectItem></SelectContent>
-      </Select>
       <PerfFilters v-model:range="range" v-model:kind="kind" v-model:environment="environment" />
       <span v-if="stats && !stats.exact" class="text-xs text-muted-foreground" title="Long ranges use hourly histograms: percentiles are within about 5 %.">≈ percentiles from hourly rollups</span>
     </div>

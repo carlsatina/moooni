@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useInfiniteQuery, useQuery } from '@tanstack/vue-query';
+import { useInfiniteQuery } from '@tanstack/vue-query';
 import { refDebounced } from '@vueuse/core';
 import { Bug, Search } from '@lucide/vue';
 import { api, unwrap, type IssueStatus } from '@/lib/api';
+import { useProjectSelection } from '@/composables/useProjectSelection';
 import { useAuth } from '@/stores/auth';
 import { formatCompact, formatNumber, timeAgo } from '@/lib/format';
 import PageHeader from '@/components/app/PageHeader.vue';
@@ -27,7 +28,6 @@ const STATUSES: { value: IssueStatus | 'all'; label: string }[] = [
   { value: 'ignored', label: 'Ignored' },
   { value: 'all', label: 'All' },
 ];
-const projectId = ref(qs('project'));
 const status = ref<IssueStatus | 'all'>((qs('status') as IssueStatus) || 'unresolved');
 const period = ref(qs('period') || '14d');
 const sort = ref<'last_seen' | 'first_seen' | 'events'>((qs('sort') as 'last_seen') || 'last_seen');
@@ -35,17 +35,7 @@ const assignee = ref(qs('assignee') || 'any');
 const search = ref(qs('q'));
 const searchDebounced = refDebounced(search, 350);
 
-const projects = useQuery({
-  queryKey: ['projects', orgId],
-  queryFn: () => unwrap(api.GET('/api/v1/organizations/{orgId}/projects', { params: { path: { orgId } } })),
-});
-watch(
-  () => projects.data.value,
-  (d) => {
-    if (d && !d.data.some((p) => p.id === projectId.value)) projectId.value = d.data[0]?.id ?? '';
-  },
-  { immediate: true },
-);
+const { projectId, projects } = useProjectSelection(orgId);
 watch([projectId, status, period, sort, assignee, searchDebounced], () =>
   router.replace({
     query: {
@@ -89,10 +79,6 @@ const levelClass: Record<string, string> = { fatal: 'bg-red-600', error: 'bg-red
   <EmptyState v-if="projects.data.value && projects.data.value.data.length === 0" :icon="Bug" title="No projects" description="Create a project and send errors with an SDK." />
   <template v-else>
     <div class="mb-3 flex flex-wrap items-center gap-2">
-      <Select v-model="projectId">
-        <SelectTrigger class="w-48" aria-label="Project"><SelectValue placeholder="Project" /></SelectTrigger>
-        <SelectContent><SelectItem v-for="p in projects.data.value?.data ?? []" :key="p.id" :value="p.id">{{ p.name }}</SelectItem></SelectContent>
-      </Select>
       <div class="flex rounded-lg border p-0.5" role="tablist" aria-label="Status">
         <button
           v-for="st in STATUSES"
