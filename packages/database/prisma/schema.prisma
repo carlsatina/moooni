@@ -60,7 +60,8 @@ model User {
   mfaChallenges MfaChallenge[]
   passwordResets PasswordReset[]
   invitationsSent Invitation[]
-  dashboardLayouts DashboardLayout[]
+  dashboards      Dashboard[]
+  defaultDashboardsUpdated OrganizationDashboard[]
 
   @@map("users")
 }
@@ -187,7 +188,8 @@ model Organization {
   notificationChannels NotificationChannel[]
   billingReports       BillingReport[]
   invitations          Invitation[]
-  dashboardLayouts     DashboardLayout[]
+  dashboards           Dashboard[]
+  defaultDashboard     OrganizationDashboard?
 
   @@map("organizations")
 }
@@ -394,19 +396,33 @@ model SavedQuery {
   @@map("saved_queries")
 }
 
-/// A member's overview cards in one organization (ADR 0038).
-model DashboardLayout {
+/// A member's named overview dashboard (ADR 0039).
+model Dashboard {
   id             String       @id @default(uuid(7)) @db.Uuid
   organizationId String       @map("organization_id") @db.Uuid
   userId         String       @map("user_id") @db.Uuid
+  name           String
   cards          Json
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([organizationId, userId])
+  @@index([organizationId, userId])
   @@index([userId])
-  @@map("dashboard_layouts")
+  @@map("dashboards")
+}
+
+/// The organization's default overview, chosen by an administrator (ADR 0039).
+model OrganizationDashboard {
+  organizationId String       @id @map("organization_id") @db.Uuid
+  cards          Json
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedById    String?      @map("updated_by_id") @db.Uuid
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  updatedBy      User?        @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("organization_dashboards")
 }
 
 /// An uploaded source map for one release; `name` is the minified file it belongs to (`~/assets/app.js` or a full URL).

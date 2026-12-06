@@ -8659,14 +8659,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/organizations/{orgId}/dashboard": {
+    "/api/v1/organizations/{orgId}/dashboards": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** @description Your overview cards; the built-in default when you have not customized them. */
+        /** @description Your dashboards in this organization, oldest first, and the organization default. */
         get: {
             parameters: {
                 query?: never;
@@ -8686,6 +8686,9 @@ export interface paths {
                     content: {
                         "application/json": {
                             data: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
                                 cards: {
                                     id: string;
                                     /** @enum {unknown} */
@@ -8695,8 +8698,25 @@ export interface paths {
                                     period?: "24h" | "7d" | "30d";
                                     title?: string;
                                 }[];
-                                custom: boolean;
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: date-time */
+                                updatedAt: string;
+                            }[];
+                            default: {
+                                cards: {
+                                    id: string;
+                                    /** @enum {unknown} */
+                                    type: "org-summary" | "projects" | "log-severity" | "issues" | "error-trend" | "uptime" | "visitors" | "top-pages" | "web-vitals" | "slow-transactions" | "servers";
+                                    size: "sm" | "md" | "lg";
+                                    projectId?: string | null;
+                                    period?: "24h" | "7d" | "30d";
+                                    title?: string;
+                                }[];
+                                source: "organization" | "builtin";
                                 updatedAt: string | null;
+                                /** @description Whether the caller may change the organization default */
+                                canEdit: boolean;
                             };
                         };
                     };
@@ -8767,6 +8787,462 @@ export interface paths {
                 };
             };
         };
+        put?: never;
+        /** @description Creates a dashboard; without `cards` it starts as a copy of the organization default. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        cards?: {
+                            id: string;
+                            /** @enum {unknown} */
+                            type: "org-summary" | "projects" | "log-severity" | "issues" | "error-trend" | "uptime" | "visitors" | "top-pages" | "web-vitals" | "slow-transactions" | "servers";
+                            size: "sm" | "md" | "lg";
+                            projectId?: string | null;
+                            period?: "24h" | "7d" | "30d";
+                            title?: string;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                cards: {
+                                    id: string;
+                                    /** @enum {unknown} */
+                                    type: "org-summary" | "projects" | "log-severity" | "issues" | "error-trend" | "uptime" | "visitors" | "top-pages" | "web-vitals" | "slow-transactions" | "servers";
+                                    size: "sm" | "md" | "lg";
+                                    projectId?: string | null;
+                                    period?: "24h" | "7d" | "30d";
+                                    title?: string;
+                                }[];
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: date-time */
+                                updatedAt: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dashboards/{dashboardId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dashboardId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    dashboardId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        cards?: {
+                            id: string;
+                            /** @enum {unknown} */
+                            type: "org-summary" | "projects" | "log-severity" | "issues" | "error-trend" | "uptime" | "visitors" | "top-pages" | "web-vitals" | "slow-transactions" | "servers";
+                            size: "sm" | "md" | "lg";
+                            projectId?: string | null;
+                            period?: "24h" | "7d" | "30d";
+                            title?: string;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                cards: {
+                                    id: string;
+                                    /** @enum {unknown} */
+                                    type: "org-summary" | "projects" | "log-severity" | "issues" | "error-trend" | "uptime" | "visitors" | "top-pages" | "web-vitals" | "slow-transactions" | "servers";
+                                    size: "sm" | "md" | "lg";
+                                    projectId?: string | null;
+                                    period?: "24h" | "7d" | "30d";
+                                    title?: string;
+                                }[];
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: date-time */
+                                updatedAt: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/organizations/{orgId}/default-dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                cards: {
+                                    id: string;
+                                    /** @enum {unknown} */
+                                    type: "org-summary" | "projects" | "log-severity" | "issues" | "error-trend" | "uptime" | "visitors" | "top-pages" | "web-vitals" | "slow-transactions" | "servers";
+                                    size: "sm" | "md" | "lg";
+                                    projectId?: string | null;
+                                    period?: "24h" | "7d" | "30d";
+                                    title?: string;
+                                }[];
+                                source: "organization" | "builtin";
+                                updatedAt: string | null;
+                                /** @description Whether the caller may change the organization default */
+                                canEdit: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        /** @description Sets what members see on the Default tab (needs org:update). Project cards may name any project of the organization. */
         put: {
             parameters: {
                 query?: never;
@@ -8809,8 +9285,10 @@ export interface paths {
                                     period?: "24h" | "7d" | "30d";
                                     title?: string;
                                 }[];
-                                custom: boolean;
+                                source: "organization" | "builtin";
                                 updatedAt: string | null;
+                                /** @description Whether the caller may change the organization default */
+                                canEdit: boolean;
                             };
                         };
                     };
@@ -8882,7 +9360,7 @@ export interface paths {
             };
         };
         post?: never;
-        /** @description Back to the default cards. */
+        /** @description Back to the built-in default (needs org:update). */
         delete: {
             parameters: {
                 query?: never;
@@ -8911,8 +9389,10 @@ export interface paths {
                                     period?: "24h" | "7d" | "30d";
                                     title?: string;
                                 }[];
-                                custom: boolean;
+                                source: "organization" | "builtin";
                                 updatedAt: string | null;
+                                /** @description Whether the caller may change the organization default */
+                                canEdit: boolean;
                             };
                         };
                     };

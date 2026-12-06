@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, type Component } from 'vue';
+import { computed, defineAsyncComponent, ref, type Component } from 'vue';
 import { RouterLink } from 'vue-router';
-import { ArrowLeft, ArrowRight, Settings2, X } from '@lucide/vue';
+import { ArrowLeft, ArrowRight, GripVertical, Settings2, X } from '@lucide/vue';
 import type { DashboardCard, Project } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { CARDS, PERIOD_LABEL, SIZE_CLASS, periodOf, type CardType } from './catalog';
@@ -14,7 +14,28 @@ const props = defineProps<{
   first: boolean;
   last: boolean;
 }>();
-defineEmits<{ move: [delta: -1 | 1]; remove: []; configure: [] }>();
+const emit = defineEmits<{ move: [delta: -1 | 1]; remove: []; configure: []; dropCard: [draggedId: string] }>();
+
+// Drag and drop (ADR 0039 §4): the dragged card's id travels in a custom type, so other drags are ignored.
+const DRAG_TYPE = 'application/x-moooni-card';
+const dropTarget = ref(false);
+function onDragStart(e: DragEvent) {
+  e.dataTransfer?.setData(DRAG_TYPE, props.card.id);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+}
+function onDragOver(e: DragEvent) {
+  if (!props.editing || !e.dataTransfer?.types.includes(DRAG_TYPE)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  dropTarget.value = true;
+}
+function onDrop(e: DragEvent) {
+  dropTarget.value = false;
+  const id = e.dataTransfer?.getData(DRAG_TYPE);
+  if (!props.editing || !id) return;
+  e.preventDefault();
+  if (id !== props.card.id) emit('dropCard', id);
+}
 
 const bodies = new Map<CardType, Component>();
 const bodyOf = (t: CardType) => {
@@ -41,13 +62,20 @@ const link = computed(() =>
 <template>
   <section
     class="@container flex min-w-0 flex-col rounded-xl border bg-card p-4"
-    :class="[SIZE_CLASS[card.size], editing ? 'border-dashed border-primary/50' : '']"
+    :class="[SIZE_CLASS[card.size], editing ? 'border-dashed border-primary/50' : '', dropTarget ? 'ring-2 ring-primary' : '']"
+    :draggable="editing"
+    @dragstart="onDragStart"
+    @dragover="onDragOver"
+    @dragleave="dropTarget = false"
+    @drop="onDrop"
+    @dragend="dropTarget = false"
     :aria-label="card.title || info.label"
     data-testid="dashboard-card"
   >
     <header class="mb-3 flex items-start justify-between gap-2">
       <div class="min-w-0">
         <h2 class="flex items-center gap-1.5 truncate text-sm font-semibold">
+          <GripVertical v-if="editing" class="size-4 shrink-0 cursor-grab text-muted-foreground" aria-hidden="true" />
           <component :is="info.icon" class="size-4 shrink-0 text-muted-foreground" />
           {{ card.title || info.label }}
         </h2>
