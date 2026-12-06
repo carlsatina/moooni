@@ -15,13 +15,18 @@ import (
 
 // Container is one container in a METRIC event with kind "containers".
 type Container struct {
-	ID             string  `json:"id"`
-	Name           string  `json:"name"`
-	Image          string  `json:"image"`
-	State          string  `json:"state"`
-	Health         string  `json:"health,omitempty"`
-	Restarts       int     `json:"restarts"`
-	StartedAt      string  `json:"started_at,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Image     string `json:"image"`
+	State     string `json:"state"`
+	Health    string `json:"health,omitempty"`
+	Restarts  int    `json:"restarts"`
+	StartedAt string `json:"started_at,omitempty"`
+	// Last run's outcome, for containers that are not running (exited, dead): exit code, killed for running out of
+	// memory, and when it ended.
+	ExitCode       *int    `json:"exit_code,omitempty"`
+	OOMKilled      bool    `json:"oom_killed,omitempty"`
+	FinishedAt     string  `json:"finished_at,omitempty"`
 	ComposeProject string  `json:"compose_project,omitempty"`
 	ComposeService string  `json:"compose_service,omitempty"`
 	CPUPct         float64 `json:"cpu_pct"`
@@ -60,7 +65,15 @@ type inspectInfo struct {
 	state, health, startedAt string
 	restarts                 int
 	tty                      bool
+	exitCode                 int
+	oomKilled                bool
+	finishedAt               string
+	at                       time.Time // when it was inspected
 }
+
+// A stopped container can run and stop again between two samples without its listed state changing (for example a
+// one-off job), so its inspect data is refreshed after this long.
+const stoppedInspectTTL = 5 * time.Minute
 
 const maxContainers = 200
 
@@ -182,21 +195,25 @@ func (d *Docker) fill(ctx context.Context, c *Container, item listItem) {
 	d.mu.Lock()
 	info, ok := d.inspect[item.ID]
 	d.mu.Unlock()
-	if !ok || info.state != item.State {
+	if !ok || info.state != item.State || (item.State != "running" && time.Since(info.at) > stoppedInspectTTL) {
 		var in struct {
 			RestartCount int `json:"RestartCount"`
 			Config       struct {
 				Tty bool `json:"Tty"`
 			} `json:"Config"`
 			State struct {
-				StartedAt string `json:"StartedAt"`
-				Health    *struct {
+				StartedAt  string `json:"StartedAt"`
+				FinishedAt string `json:"FinishedAt"`
+				ExitCode   int    `json:"ExitCode"`
+				OOMKilled  bool   `json:"OOMKilled"`
+				Health     *struct {
 					Status string `json:"Status"`
 				} `json:"Health"`
 			} `json:"State"`
 		}
 		if err := d.get(ctx, "/containers/"+item.ID+"/json", &in); err == nil {
-			info = inspectInfo{state: item.State, restarts: in.RestartCount, startedAt: in.State.StartedAt, tty: in.Config.Tty}
+			info = inspectInfo{state: item.State, restarts: in.RestartCount, startedAt: in.State.StartedAt, tty: in.Config.Tty,
+				exitCode: in.State.ExitCode, oomKilled: in.State.OOMKilled, finishedAt: in.State.FinishedAt, at: time.Now()}
 			if in.State.Health != nil {
 				info.health = in.State.Health.Status
 			}
@@ -208,6 +225,10 @@ func (d *Docker) fill(ctx context.Context, c *Container, item listItem) {
 	c.Restarts = info.restarts
 	if item.State == "running" { // health and start time describe the current run only
 		c.StartedAt, c.Health = info.startedAt, info.health
+	}
+	if (item.State == "exited" || item.State == "dead") && inspected(info) { // the last run's outcome; created containers never ran
+		code := info.exitCode
+		c.ExitCode, c.OOMKilled, c.FinishedAt = &code, info.oomKilled, info.finishedAt
 	}
 	if item.State != "running" {
 		return
@@ -268,3 +289,6 @@ func first(s []string) string {
 	}
 	return s[0]
 }
+
+// inspected reports whether inspect data was read (a failed inspect leaves the zero value, which must not read as exit 0).
+func inspected(i inspectInfo) bool { return !i.at.IsZero() }

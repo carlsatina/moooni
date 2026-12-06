@@ -23861,6 +23861,9 @@
                                   "health",
                                   "restarts",
                                   "startedAt",
+                                  "exitCode",
+                                  "oomKilled",
+                                  "finishedAt",
                                   "firstSeenAt",
                                   "lastSeenAt",
                                   "current",
@@ -23917,6 +23920,30 @@
                                     "type": "integer"
                                   },
                                   "startedAt": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "date-time"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "exitCode": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "oomKilled": {
+                                    "type": "boolean"
+                                  },
+                                  "finishedAt": {
                                     "anyOf": [
                                       {
                                         "type": "string",

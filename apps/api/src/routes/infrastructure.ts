@@ -69,6 +69,10 @@ const ContainerInfo = Type.Object({
   health: Str,
   restarts: Type.Integer(),
   startedAt: Nullable(DateTime),
+  /** Last run's outcome while exited or dead; null while running or when the agent does not report it (< 0.1.2). */
+  exitCode: Nullable(Type.Integer()),
+  oomKilled: Type.Boolean(),
+  finishedAt: Nullable(DateTime),
   firstSeenAt: DateTime,
   lastSeenAt: DateTime,
   /** True when the agent reported the container in its last sample. */
@@ -234,6 +238,9 @@ export async function infrastructureRoutes(app: App, s: Services): Promise<void>
             health: r.health,
             restarts: r.restarts,
             startedAt: r.startedAt?.toISOString() ?? null,
+            exitCode: r.exitCode,
+            oomKilled: r.oomKilled,
+            finishedAt: r.finishedAt?.toISOString() ?? null,
             firstSeenAt: r.firstSeenAt.toISOString(),
             lastSeenAt: r.lastSeenAt.toISOString(),
             current,

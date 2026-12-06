@@ -107,6 +107,39 @@ describe('infrastructure ingestion and registry', () => {
     expect(d.containers).toEqual({ running: 1, total: 1 });
   });
 
+  it('keeps the last run\'s exit code, out-of-memory kill and finish time of stopped containers (agent 0.1.2+)', async () => {
+    const now = Date.now();
+    const finished = new Date(now - 3_600_000).toISOString();
+    const exited = (id: string, extra: object) => ({ ...container(id, id, 'exited', 0), ...extra });
+    await ingest(ctx, agentKey, [containerMetric(now - 60_000, [
+      exited('job', { exit_code: 1, finished_at: finished }),
+      exited('oom', { exit_code: 137, oom_killed: true, finished_at: finished }),
+      exited('never', { exit_code: 0, finished_at: '0001-01-01T00:00:00Z' }), // Docker's "never"
+      container('legacy', 'legacy', 'exited'), // an older agent: no outcome fields
+      container('web', 'web', 'running'),
+    ])], { path: 'metrics' });
+    await drain(ctx);
+    const [srv] = (await call(ctx, s, 'GET', `/api/v1/projects/${project}/servers`)).json().data;
+    const byId = async () =>
+      Object.fromEntries(
+        (await call(ctx, s, 'GET', `/api/v1/projects/${project}/servers/${srv.id}`)).json().data.containerList.map(
+          (c: { containerId: string; exitCode: number | null; oomKilled: boolean; finishedAt: string | null }) => [c.containerId, [c.exitCode, c.oomKilled, c.finishedAt]],
+        ),
+      );
+    expect(await byId()).toEqual({
+      job: [1, false, finished],
+      oom: [137, true, finished],
+      never: [0, false, null],
+      legacy: [null, false, null],
+      web: [null, false, null],
+    });
+    // The job runs again: while running it has no last outcome; an older replayed sample does not bring it back.
+    await ingest(ctx, agentKey, [containerMetric(now - 30_000, [container('job', 'job', 'running')])], { path: 'metrics' });
+    await ingest(ctx, agentKey, [containerMetric(now - 90_000, [exited('job', { exit_code: 1, finished_at: finished })])], { path: 'metrics' });
+    await drain(ctx);
+    expect((await byId()).job).toEqual([null, false, null]);
+  });
+
   it('does not let a replayed older heartbeat overwrite newer inventory, and dedups samples', async () => {
     const now = Date.now();
     const m = hostMetric(now - 10_000, 50);

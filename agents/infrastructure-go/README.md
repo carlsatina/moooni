@@ -5,6 +5,7 @@ Host and container metrics for Moooni. A single static Go binary (~6 MB, Linux a
 - **Host metrics** every `MOOONI_INTERVAL` (30 s): CPU (user/system/iowait/steal), load, memory, swap, disk usage per
   mount (+ inodes), disk I/O, network per interface, temperatures, process count, uptime.
 - **Container metrics** (Docker module): per container CPU, memory, network, block I/O, state, health, restarts,
+  exit code / out-of-memory kill / finish time of stopped containers,
   Compose project/service. Read-only Engine API calls (`/version`, `/containers/json`, `/containers/{id}/json`,
   one-shot `/stats`) over the Unix socket or a socket proxy.
 - **Heartbeats** every 60 s with the inventory (OS, kernel, CPU model, memory, boot time, agent and Docker state).

@@ -32,6 +32,10 @@ export const ContainerSampleSchema = Type.Object({
   health: Type.Optional(Str(32)),
   restarts: N,
   started_at: Type.Optional(Str(64)),
+  /** Last run's outcome, sent for exited and dead containers (agent ≥ 0.1.2). */
+  exit_code: Type.Optional(Type.Integer({ minimum: -2147483648, maximum: 2147483647 })),
+  oom_killed: Type.Optional(Type.Boolean()),
+  finished_at: Type.Optional(Str(64)),
   compose_project: Type.Optional(Str()),
   compose_service: Type.Optional(Str()),
   cpu_pct: Pct,

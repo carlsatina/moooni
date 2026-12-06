@@ -494,6 +494,10 @@ model Container {
   health         String?
   restarts       Int       @default(0)
   startedAt      DateTime? @map("started_at") @db.Timestamptz(3)
+  /// Last run's outcome while exited or dead (null while running, or from agents that do not send it).
+  exitCode       Int?      @map("exit_code")
+  oomKilled      Boolean   @default(false) @map("oom_killed")
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz(3)
   firstSeenAt    DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(3)
   lastSeenAt     DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
   project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)

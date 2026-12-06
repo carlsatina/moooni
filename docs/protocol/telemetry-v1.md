@@ -129,7 +129,9 @@ sample after start has no rates); arrays hold at most 64 entries.
 
 `METRIC` with `data.kind = "containers"`: `docker_version`, `containers[]` (≤ 500) with `id`, `name`, `image`, `state`,
 `health?`, `restarts`, `started_at?`, `compose_project?`, `compose_service?`, `cpu_pct` (100 = one core), `mem_used`,
-`mem_limit`, `mem_pct`, `net_rx_bps`, `net_tx_bps`, `blk_read_bps`, `blk_write_bps`.
+`mem_limit`, `mem_pct`, `net_rx_bps`, `net_tx_bps`, `blk_read_bps`, `blk_write_bps`, and for exited or dead containers the
+last run's outcome: `exit_code?` (integer), `oom_killed?` (boolean), `finished_at?` (RFC 3339; agent 0.1.2+, optional so
+older agents stay valid).
 
 `METRIC` with `data.kind = "process"` (Node SDK, `SERVER_INGEST` key; [ADR 0017](../adr/0017-application-process-metrics.md)):
 `runtime`, `runtime_version`, `pid`, `uptime_sec`, `cpu_pct` (share of one core over the interval), `rss`,

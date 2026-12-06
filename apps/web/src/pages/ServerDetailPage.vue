@@ -6,7 +6,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, Trash2 } from '@lucide/vue';
 import { api, unwrap, type ContainerInfo } from '@/lib/api';
 import { useAuth } from '@/stores/auth';
 import { formatBytes, formatDateTime, formatPct, formatRate, formatUptime, timeAgo } from '@/lib/format';
-import { hiddenCount, isProblem, listContainers } from '@/lib/containers';
+import { hiddenCount, isProblem, listContainers, stateLabel } from '@/lib/containers';
 import PageHeader from '@/components/app/PageHeader.vue';
 import ErrorState from '@/components/app/ErrorState.vue';
 import StatCard from '@/components/app/StatCard.vue';
@@ -239,7 +239,7 @@ async function remove() {
             <span class="block truncate font-medium">{{ c.name }}</span>
             <span class="block truncate text-xs text-muted-foreground">{{ c.image }}<template v-if="c.composeProject"> · {{ c.composeProject }}/{{ c.composeService }}</template></span>
           </span>
-          <span><span class="rounded px-1.5 py-0.5 text-xs capitalize" :class="stateClass(c)">{{ c.health && c.state === 'running' ? `${c.state} · ${c.health}` : c.state }}</span></span>
+          <span><span class="rounded px-1.5 py-0.5 text-xs capitalize" :class="stateClass(c)">{{ stateLabel(c) }}</span></span>
           <span class="max-lg:hidden"><UsageBar v-if="c.latest" :value="c.latest.cpuPct" :label="`CPU ${c.name}`" /></span>
           <span class="max-lg:hidden"><UsageBar v-if="c.latest" :value="c.latest.memPct" :label="`Memory ${c.name}`" /></span>
           <span class="text-xs tabular-nums text-muted-foreground max-lg:hidden">
@@ -253,6 +253,7 @@ async function remove() {
           <div class="mb-2 flex flex-wrap gap-x-4 text-xs text-muted-foreground">
             <span class="font-mono">{{ c.containerId.slice(0, 12) }}</span>
             <span v-if="c.startedAt">started {{ formatDateTime(c.startedAt) }}</span>
+            <span v-if="c.finishedAt && c.state !== 'running'">finished {{ formatDateTime(c.finishedAt) }}<template v-if="c.exitCode != null"> · exit code {{ c.exitCode }}</template></span>
             <span>first seen {{ formatDateTime(c.firstSeenAt) }}</span>
             <span>last seen {{ formatDateTime(c.lastSeenAt) }}</span>
             <span>{{ c.restarts }} restarts</span>

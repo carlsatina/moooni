@@ -10042,6 +10042,9 @@ export interface paths {
                                     health: string | null;
                                     restarts: number;
                                     startedAt: string | null;
+                                    exitCode: number | null;
+                                    oomKilled: boolean;
+                                    finishedAt: string | null;
                                     /** Format: date-time */
                                     firstSeenAt: string;
                                     /** Format: date-time */

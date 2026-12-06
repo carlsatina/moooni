@@ -136,10 +136,12 @@ export class InfraProcessor {
     const col = <T>(f: (r: (typeof rows)[number]) => T) => rows.map(f);
     await this.#prisma.$executeRawUnsafe(
       `INSERT INTO containers (id, organization_id, project_id, host_id, container_id, name, image, compose_project, compose_service,
-         state, health, restarts, started_at, first_seen_at, last_seen_at)
-       SELECT gen_random_uuid(), o, p, h, cid, n, img, cp, cs, st, hl, rs, to_timestamp(sa / 1000.0), to_timestamp(f / 1000.0), to_timestamp(t / 1000.0)
+         state, health, restarts, started_at, first_seen_at, last_seen_at, exit_code, oom_killed, finished_at)
+       SELECT gen_random_uuid(), o, p, h, cid, n, img, cp, cs, st, hl, rs, to_timestamp(sa / 1000.0), to_timestamp(f / 1000.0), to_timestamp(t / 1000.0),
+              ec, oom, to_timestamp(fa / 1000.0)
        FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
-                   $11::int[], $12::float8[], $13::float8[], $14::float8[]) AS u(o, p, h, cid, n, img, cp, cs, st, hl, rs, sa, f, t)
+                   $11::int[], $12::float8[], $13::float8[], $14::float8[], $15::int[], $16::bool[], $17::float8[])
+            AS u(o, p, h, cid, n, img, cp, cs, st, hl, rs, sa, f, t, ec, oom, fa)
        ON CONFLICT (project_id, host_id, container_id) DO UPDATE SET
          name = CASE WHEN excluded.last_seen_at >= containers.last_seen_at THEN excluded.name ELSE containers.name END,
          image = CASE WHEN excluded.last_seen_at >= containers.last_seen_at THEN excluded.image ELSE containers.image END,
@@ -147,6 +149,9 @@ export class InfraProcessor {
          health = CASE WHEN excluded.last_seen_at >= containers.last_seen_at THEN excluded.health ELSE containers.health END,
          restarts = CASE WHEN excluded.last_seen_at >= containers.last_seen_at THEN excluded.restarts ELSE containers.restarts END,
          started_at = CASE WHEN excluded.last_seen_at >= containers.last_seen_at THEN excluded.started_at ELSE containers.started_at END,
+         exit_code = CASE WHEN excluded.last_seen_at >= containers.last_seen_at THEN excluded.exit_code ELSE containers.exit_code END,
+         oom_killed = CASE WHEN excluded.last_seen_at >= containers.last_seen_at THEN excluded.oom_killed ELSE containers.oom_killed END,
+         finished_at = CASE WHEN excluded.last_seen_at >= containers.last_seen_at THEN excluded.finished_at ELSE containers.finished_at END,
          first_seen_at = LEAST(containers.first_seen_at, excluded.first_seen_at),
          last_seen_at = GREATEST(containers.last_seen_at, excluded.last_seen_at)`,
       col((r) => r.e.organizationId),
@@ -163,6 +168,9 @@ export class InfraProcessor {
       col((r) => iso(r.c.started_at)?.getTime() ?? null),
       col((r) => r.first),
       col((r) => r.e.ts),
+      col((r) => r.c.exit_code ?? null),
+      col((r) => r.c.oom_killed ?? false),
+      col((r) => iso(r.c.finished_at)?.getTime() ?? null),
     );
   }
 }
