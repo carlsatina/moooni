@@ -91,13 +91,14 @@ export class ChIssueStore implements IssueStore {
     const w = this.#scope(scope, issueId, p);
     const [base, users, releases, envs] = await Promise.all([
       this.#pg.stats(scope, issueId, from),
-      rows<{ n: number }>(this.#ch, `SELECT uniqExactIf(user_id, user_id != '') n FROM error_events WHERE ${w}`, p),
+      rows<{ n: number; s: number }>(this.#ch, `SELECT uniqExactIf(user_id, user_id != '') n, uniqExactIf(session_id, session_id != '') s FROM error_events WHERE ${w}`, p),
       rows<{ v: string; n: number }>(this.#ch, `SELECT release v, count() n FROM error_events WHERE ${w} AND release != '' GROUP BY v ORDER BY n DESC LIMIT 10`, p),
       rows<{ v: string; n: number }>(this.#ch, `SELECT environment v, count() n FROM error_events WHERE ${w} AND environment != '' GROUP BY v ORDER BY n DESC LIMIT 10`, p),
     ]);
     return {
       series: base.series,
       users: Number(users[0]?.n ?? 0),
+      sessions: Number(users[0]?.s ?? 0),
       releases: releases.map((r) => ({ release: r.v, count: Number(r.n) })),
       environments: envs.map((r) => ({ environment: r.v, count: Number(r.n) })),
     };
@@ -142,6 +143,18 @@ export class ChIssueStore implements IssueStore {
       p,
     );
     return r.map((x) => ({ eventId: x.eid as string, issueId: x.iid as string, ts: new Date(Number(x.ms)).toISOString(), title: x.title as string, level: x.level as string }));
+  }
+
+  async issueSessions(scope: TenantScope, issueId: string, limit: number) {
+    const p = new Params();
+    const r = await rows<{ sid: string; ms: string }>(
+      this.#ch,
+      `SELECT session_id sid, toUnixTimestamp64Milli(max(ts)) ms FROM error_events
+       WHERE ${this.#scope(scope, issueId, p)} AND session_id != ''
+       GROUP BY session_id ORDER BY max(ts) DESC LIMIT ${p.add(limit, 'UInt32')}`,
+      p,
+    );
+    return r.map((x) => ({ sessionId: x.sid, lastTs: new Date(Number(x.ms)) }));
   }
 
   async countSince(organizationId: string, since: Date) {

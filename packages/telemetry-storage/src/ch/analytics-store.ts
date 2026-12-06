@@ -330,6 +330,22 @@ export class ChAnalyticsStore implements AnalyticsStore {
     };
   }
 
+  async sessionSpans(scope: TenantScope & { from: Date; to: Date }, sessionIds: string[]) {
+    const out = new Map<string, { first: Date; last: Date }>();
+    if (!sessionIds.length) return out;
+    const p = new Params();
+    const r = await rows<{ sid: string; a: string; b: string }>(
+      this.#ch,
+      `SELECT session_id sid, toUnixTimestamp64Milli(min(ts)) a, toUnixTimestamp64Milli(max(ts)) b FROM analytics_events
+       WHERE organization_id = ${p.add(scope.organizationId, 'UUID')} AND project_id = ${p.add(scope.projectId, 'UUID')}
+         AND session_id IN ${p.add(sessionIds, 'Array(String)')} AND ts >= ${p.time(scope.from)} AND ts < ${p.time(scope.to)}
+       GROUP BY session_id`,
+      p,
+    );
+    for (const x of r) out.set(x.sid, { first: new Date(Number(x.a)), last: new Date(Number(x.b)) });
+    return out;
+  }
+
   async sessionEvents(scope: TenantScope & { from: Date; to: Date }, sessionId: string): Promise<SessionEvent[]> {
     const p = new Params();
     const r = await rows<Record<string, unknown>>(

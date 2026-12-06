@@ -66,6 +66,29 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
     const users = await s.prisma.user.findMany({ where: { id: { in: unique } }, select: { id: true, name: true, email: true } });
     return new Map(users.map((u) => [u.id, u]));
   }
+  /**
+   * Of the most recent sessions this issue happened in, how many had website analytics and how many of those ended at
+   * the error (no page view or custom event after its last occurrence in the visit). ADR 0042.
+   */
+  async function sessionOutcome(scope: { organizationId: string; projectId: string }, issueId: string) {
+    const recent = await s.issues.issueSessions(scope, issueId, 1000);
+    if (!recent.length) return null;
+    const times = recent.map((r) => r.lastTs.getTime());
+    const spans = await s.analytics.sessionSpans(
+      { ...scope, from: new Date(Math.min(...times) - DAY), to: new Date(Math.max(...times) + DAY) },
+      recent.map((r) => r.sessionId),
+    );
+    let tracked = 0;
+    let ended = 0;
+    for (const r of recent) {
+      const span = spans.get(r.sessionId);
+      if (!span) continue;
+      tracked++;
+      if (span.last.getTime() <= r.lastTs.getTime()) ended++;
+    }
+    return tracked ? { sampled: recent.length, tracked, ended } : null;
+  }
+
   async function withAssignees<T extends { assigneeId: string | null }>(items: T[]) {
     const map = await people(items.map((i) => i.assigneeId));
     return items.map(({ assigneeId, ...rest }) => ({ ...rest, assignee: assigneeId ? (map.get(assigneeId) ?? null) : null }));
@@ -144,6 +167,17 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
             stats: Type.Object({
               series: Type.Array(Type.Object({ ts: DateTime, count: Type.Integer() }), { description: 'hourly, last 14 days' }),
               users: Type.Integer(),
+              sessions: Type.Integer({ description: 'Distinct sessions (browser SDK: visits) the error happened in' }),
+              sessionOutcome: Nullable(
+                Type.Object(
+                  {
+                    sampled: Type.Integer({ description: 'Most recent sessions looked at (at most 1,000)' }),
+                    tracked: Type.Integer({ description: 'Of those, sessions with website analytics' }),
+                    ended: Type.Integer({ description: 'Of the tracked, visits with no page view or custom event after the error' }),
+                  },
+                  { description: 'Whether visitors carried on after the error; null when no session has analytics data' },
+                ),
+              ),
               releases: Type.Array(Type.Object({ release: Type.String(), count: Type.Integer() })),
               environments: Type.Array(Type.Object({ environment: Type.String(), count: Type.Integer() })),
             }),
@@ -156,8 +190,8 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
       const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
       const issue = await s.issues.get(scope, req.params.issueId);
       if (!issue) throw notFound('Issue');
-      const stats = await s.issues.stats(scope, issue.id, new Date(Date.now() - 14 * DAY));
-      return { data: (await withAssignees([issue]))[0]!, stats };
+      const [stats, outcome] = await Promise.all([s.issues.stats(scope, issue.id, new Date(Date.now() - 14 * DAY)), sessionOutcome(scope, issue.id)]);
+      return { data: (await withAssignees([issue]))[0]!, stats: { ...stats, sessionOutcome: outcome } };
     },
   );
 

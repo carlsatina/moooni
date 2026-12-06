@@ -297,7 +297,10 @@ export class PgIssueStore implements IssueStore {
     const args = [issueId, scope.organizationId, scope.projectId];
     const [series, users, releases, envs] = await Promise.all([
       this.#pool.query(`SELECT hour, count FROM telemetry.issue_hourly WHERE issue_id = $1 AND hour >= $4 AND ${own} ORDER BY hour`, [...args, from]),
-      this.#pool.query(`SELECT count(DISTINCT user_id)::int n FROM telemetry.error_events WHERE issue_id = $1 AND project_id = $3 AND user_id IS NOT NULL AND ${own}`, args),
+      this.#pool.query(
+        `SELECT count(DISTINCT user_id)::int n, count(DISTINCT session_id)::int s FROM telemetry.error_events WHERE issue_id = $1 AND project_id = $3 AND ${own}`,
+        args,
+      ),
       this.#pool.query(
         `SELECT release, count(*)::int n FROM telemetry.error_events WHERE issue_id = $1 AND project_id = $3 AND release IS NOT NULL AND ${own}
          GROUP BY 1 ORDER BY 2 DESC LIMIT 10`,
@@ -312,6 +315,7 @@ export class PgIssueStore implements IssueStore {
     return {
       series: series.rows.map((r) => ({ ts: (r.hour as Date).toISOString(), count: Number(r.count) })),
       users: users.rows[0]?.n ?? 0,
+      sessions: users.rows[0]?.s ?? 0,
       releases: releases.rows.map((r) => ({ release: r.release as string, count: r.n as number })),
       environments: envs.rows.map((r) => ({ environment: r.environment as string, count: r.n as number })),
     };
@@ -436,6 +440,17 @@ export class PgIssueStore implements IssueStore {
       [scope.organizationId, scope.projectId, sessionId, from, to],
     );
     return rows.map((r) => ({ eventId: r.event_id, issueId: r.issue_id, ts: (r.ts as Date).toISOString(), title: r.title, level: r.level }));
+  }
+
+  async issueSessions(scope: TenantScope, issueId: string, limit: number) {
+    if (this.#claims) return [];
+    const { rows } = await this.#pool.query(
+      `SELECT session_id, max(ts) last_ts FROM telemetry.error_events
+       WHERE organization_id = $1 AND project_id = $2 AND issue_id = $3 AND session_id IS NOT NULL
+       GROUP BY session_id ORDER BY last_ts DESC LIMIT $4`,
+      [scope.organizationId, scope.projectId, issueId, limit],
+    );
+    return rows.map((r) => ({ sessionId: r.session_id as string, lastTs: r.last_ts as Date }));
   }
 
   async countSince(organizationId: string, since: Date) {

@@ -185,11 +185,13 @@ describe('website analytics', () => {
     const t = Date.now() - 20 * 60_000;
     await send([pv('s-1', '/', t), pv('s-1', '/pricing', t + 30_000), ev('s-1', 'Signup clicked', t + 45_000, { plan: 'pro' }), pv('s-1', '/checkout', t + 60_000)]);
     await send([pv('s-2', '/blog', t + 5 * 60_000, { referrer: 'https://news.example.org/x' })], IPHONE, '198.51.100.4');
-    // A browser error during s-1 (same session id) shows in its timeline.
-    const err = await ingest(ctx, token, [{
-      event_type: 'ERROR', session_id: 's-1', timestamp: new Date(t + 61_000).toISOString(),
+    // A browser error during s-1 (same session id) shows in its timeline. The same error also hits s-2, which carries
+    // on browsing afterwards, and s-3, a session without analytics.
+    const crash = (session: string, at: number) => ({
+      event_type: 'ERROR', session_id: session, timestamp: new Date(at).toISOString(),
       data: { exceptions: [{ type: 'TypeError', value: "Cannot read properties of undefined (reading 'total')", stacktrace: { frames: [{ filename: 'https://shop.example.com/assets/app.js', function: 'renderCart', lineno: 1, colno: 2, in_app: true }] } }] },
-    }], { headers: { 'user-agent': CHROME, 'x-forwarded-for': '203.0.113.7' } });
+    });
+    const err = await ingest(ctx, token, [crash('s-1', t + 61_000), crash('s-2', t + 5 * 60_000 - 1000), crash('s-3', t + 6 * 60_000)], { headers: { 'user-agent': CHROME, 'x-forwarded-for': '203.0.113.7' } });
     expect(err.statusCode).toBe(202);
     await drain(ctx);
 
@@ -216,6 +218,9 @@ describe('website analytics', () => {
     expect(detail.errors[0]).toMatchObject({ title: "TypeError: Cannot read properties of undefined (reading 'total')", level: 'error' });
     const issue = (await call(ctx, s, 'GET', `/api/v1/issues/${detail.errors[0].issueId}`)).json().data;
     expect(issue.projectId).toBe(project);
+    // Impact: 3 sessions; of the 2 with analytics, s-1 ended at the error and s-2 carried on.
+    const stats = (await call(ctx, s, 'GET', `/api/v1/issues/${detail.errors[0].issueId}`)).json().stats;
+    expect(stats).toMatchObject({ sessions: 3, users: 0, sessionOutcome: { sampled: 3, tracked: 2, ended: 1 } });
     expect((await call(ctx, s, 'GET', `/api/v1/projects/${project}/analytics/sessions/nope`)).statusCode).toBe(404);
 
     // A viewer may see sessions but not change the setting; an owner turns them off: totals stay, sessions are refused.

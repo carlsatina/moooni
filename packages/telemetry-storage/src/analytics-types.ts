@@ -144,6 +144,8 @@ export interface AnalyticsStore {
   sessions(q: SessionQuery): Promise<{ items: SessionRow[]; total: number }>;
   /** A session's page views and custom events in time order (at most MAX_SESSION_EVENTS). */
   sessionEvents(scope: TenantScope & { from: Date; to: Date }, sessionId: string): Promise<SessionEvent[]>;
+  /** First and last analytics event of each of these sessions within the range; sessions without any are left out. */
+  sessionSpans(scope: TenantScope & { from: Date; to: Date }, sessionIds: string[]): Promise<Map<string, { first: Date; last: Date }>>;
   /** Recompute daily rollups for the given UTC day (idempotent). */
   rollupDay(day: Date): Promise<number>;
 }

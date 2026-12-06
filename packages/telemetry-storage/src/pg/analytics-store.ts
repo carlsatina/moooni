@@ -472,6 +472,19 @@ export class PgAnalyticsStore implements AnalyticsStore {
     }));
   }
 
+  async sessionSpans(scope: TenantScope & { from: Date; to: Date }, sessionIds: string[]) {
+    const out = new Map<string, { first: Date; last: Date }>();
+    if (!sessionIds.length) return out;
+    const { rows } = await this.#pool.query(
+      `SELECT session_id, min(ts) first_ts, max(ts) last_ts FROM telemetry.analytics_events
+       WHERE organization_id = $1 AND project_id = $2 AND session_id = ANY($3::text[]) AND ts >= $4 AND ts < $5
+       GROUP BY session_id`,
+      [scope.organizationId, scope.projectId, sessionIds, scope.from, scope.to],
+    );
+    for (const r of rows) out.set(r.session_id as string, { first: r.first_ts as Date, last: r.last_ts as Date });
+    return out;
+  }
+
   async goals(f: AnalyticsFilter, goals: { id: string; type: 'PATH' | 'EVENT'; value: string }[]) {
     if (goals.length === 0) return [];
     const p = new Params();

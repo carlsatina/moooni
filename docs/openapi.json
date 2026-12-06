@@ -18097,6 +18097,8 @@
                       "required": [
                         "series",
                         "users",
+                        "sessions",
+                        "sessionOutcome",
                         "releases",
                         "environments"
                       ],
@@ -18123,6 +18125,40 @@
                         },
                         "users": {
                           "type": "integer"
+                        },
+                        "sessions": {
+                          "type": "integer",
+                          "description": "Distinct sessions (browser SDK: visits) the error happened in"
+                        },
+                        "sessionOutcome": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "sampled",
+                                "tracked",
+                                "ended"
+                              ],
+                              "properties": {
+                                "sampled": {
+                                  "type": "integer",
+                                  "description": "Most recent sessions looked at (at most 1,000)"
+                                },
+                                "tracked": {
+                                  "type": "integer",
+                                  "description": "Of those, sessions with website analytics"
+                                },
+                                "ended": {
+                                  "type": "integer",
+                                  "description": "Of the tracked, visits with no page view or custom event after the error"
+                                }
+                              },
+                              "description": "Whether visitors carried on after the error; null when no session has analytics data"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         },
                         "releases": {
                           "type": "array",

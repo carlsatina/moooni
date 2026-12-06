@@ -7898,6 +7898,16 @@ export interface paths {
                                     count: number;
                                 }[];
                                 users: number;
+                                /** @description Distinct sessions (browser SDK: visits) the error happened in */
+                                sessions: number;
+                                sessionOutcome: {
+                                    /** @description Most recent sessions looked at (at most 1,000) */
+                                    sampled: number;
+                                    /** @description Of those, sessions with website analytics */
+                                    tracked: number;
+                                    /** @description Of the tracked, visits with no page view or custom event after the error */
+                                    ended: number;
+                                } | null;
                                 releases: {
                                     release: string;
                                     count: number;

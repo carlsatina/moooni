@@ -26,6 +26,10 @@ to the error (time relative to it), the error in place, what the visitor did nex
 and a link to the full session. It needs the browser SDK's analytics on the same site; errors from other apps have no
 journey.
 
+The issue itself shows **Sessions affected** (distinct visits the error happened in) instead of users, which are
+usually 0 on a public site, and **% left right after**: of the most recent 1,000 such visits that have analytics, the
+share with no page view or custom event after the error. A high share means the error drives visitors away.
+
 A session is one browser tab until 30 minutes without activity. Visits are anonymous and never linked to each other
 (no cookies, no user ids, nothing kept across days). Organization administrators can turn this view off under
 **Settings → Organization → Show individual sessions in Analytics**; Analytics then shows totals only
