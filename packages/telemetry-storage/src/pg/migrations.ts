@@ -464,4 +464,18 @@ CREATE TABLE telemetry.usage_daily (
 );
 `,
   },
+  {
+    name: '0011_issue_workflow',
+    sql: `
+-- Issue workflow (ADR 0043): resolve in the next release, ignore until a time or a number of events, merge issues.
+ALTER TABLE telemetry.issues DROP CONSTRAINT issues_status_check;
+ALTER TABLE telemetry.issues ADD CONSTRAINT issues_status_check CHECK (status IN ('unresolved', 'resolved', 'ignored', 'merged'));
+ALTER TABLE telemetry.issues
+  ADD COLUMN resolved_releases  text[],
+  ADD COLUMN ignore_until       timestamptz,
+  ADD COLUMN ignore_until_count bigint,
+  ADD COLUMN merged_into        uuid REFERENCES telemetry.issues (id) ON DELETE CASCADE;
+CREATE INDEX issues_merged_into_idx ON telemetry.issues (merged_into) WHERE merged_into IS NOT NULL;
+`,
+  },
 ];

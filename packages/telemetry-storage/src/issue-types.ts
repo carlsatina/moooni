@@ -3,6 +3,22 @@ import type { TenantScope } from './types.ts';
 
 export const ISSUE_STATUSES = ['unresolved', 'resolved', 'ignored'] as const;
 export type IssueStatus = (typeof ISSUE_STATUSES)[number];
+/** Stored statuses: the settable ones, plus `merged` (folded into another issue, ADR 0043). */
+export type StoredIssueStatus = IssueStatus | 'merged';
+
+/** Status changes with their options (ADR 0043). */
+export interface IssueStatusPatch {
+  status?: IssueStatus;
+  assigneeId?: string | null;
+  /** With `resolved`: reopen only when the error happens in a release it was not seen in before (these). */
+  resolvedReleases?: string[];
+  /** With `ignored`: reopen when it happens after this time. */
+  ignoreUntil?: Date;
+  /** With `ignored`: reopen after this many more events. */
+  ignoreForEvents?: number;
+  /** Why the assignee changed (an ownership rule), recorded in the activity. */
+  reason?: string;
+}
 
 /** An error occurrence after grouping (and symbolication), ready to store. */
 export interface GroupedErrorEvent {
@@ -24,7 +40,7 @@ export interface Issue {
   culprit: string | null;
   exceptionType: string;
   level: string;
-  status: IssueStatus;
+  status: StoredIssueStatus;
   grouping: string;
   firstSeen: string;
   lastSeen: string;
@@ -35,6 +51,14 @@ export interface Issue {
   resolvedAt: string | null;
   regressedAt: string | null;
   assigneeId: string | null;
+  /** Resolved in the next release: reopens only for a release not in this list (null: any new event reopens it). */
+  resolvedReleases: string[] | null;
+  /** Ignored until it happens after this time. */
+  ignoreUntil: string | null;
+  /** Ignored until `timesSeen` reaches this. */
+  ignoreUntilTimesSeen: number | null;
+  /** Merged into this issue (status `merged`). */
+  mergedInto: string | null;
 }
 
 export interface IssueListQuery extends TenantScope {
@@ -73,7 +97,7 @@ export interface IssueActivity {
   id: string;
   ts: string;
   userId: string | null;
-  kind: 'first_seen' | 'regressed' | 'status' | 'assigned' | 'comment';
+  kind: 'first_seen' | 'regressed' | 'unignored' | 'status' | 'assigned' | 'comment' | 'merged';
   data: Record<string, unknown>;
 }
 
@@ -87,7 +111,7 @@ export interface SessionError {
 
 export interface IssueStore {
   /** Idempotent: re-recording an already stored event changes nothing. Returns events newly stored. */
-  record(events: GroupedErrorEvent[]): Promise<{ stored: number; newIssues: string[]; regressed: string[] }>;
+  record(events: GroupedErrorEvent[]): Promise<{ stored: number; newIssues: string[]; regressed: string[]; issueIds: Map<string, string> }>;
   list(q: IssueListQuery): Promise<{ items: (Issue & { hourly: number[] })[]; nextCursor: string | null }>;
   get(scope: TenantScope, issueId: string): Promise<Issue | null>;
   /** Looks an issue up by id alone (for routes addressed by issue id); callers must then authorize its project. */
@@ -95,12 +119,14 @@ export interface IssueStore {
   stats(scope: TenantScope, issueId: string, from: Date): Promise<{ series: { ts: string; count: number }[]; users: number; sessions: number; releases: { release: string; count: number }[]; environments: { environment: string; count: number }[] }>;
   events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number): Promise<{ items: ErrorEventRecord[]; nextCursor: string | null }>;
   event(scope: TenantScope, issueId: string, eventId: string): Promise<ErrorEventRecord | null>;
-  update(
-    scope: TenantScope,
-    issueId: string,
-    actorId: string | null,
-    patch: { status?: IssueStatus; assigneeId?: string | null },
-  ): Promise<Issue | null>;
+  update(scope: TenantScope, issueId: string, actorId: string | null, patch: IssueStatusPatch): Promise<Issue | null>;
+  /**
+   * Folds `sourceIds` into `targetId` (same project): counters and hourly counts move, occurrences stay and are read
+   * with the target, new occurrences go to the target. Returns the target, or null when an id is not in the project.
+   */
+  merge(scope: TenantScope, targetId: string, sourceIds: string[], actorId: string | null): Promise<Issue | null>;
+  /** Distinct releases the issue (with merged issues) was seen in, at most 1,000. */
+  releasesOf(scope: TenantScope, issueId: string): Promise<string[]>;
   comment(scope: TenantScope, issueId: string, actorId: string, text: string): Promise<IssueActivity>;
   activity(scope: TenantScope, issueId: string): Promise<IssueActivity[]>;
   /** Error events of one analytics session (browser SDK session id) in [from, to), oldest first, at most 100. */

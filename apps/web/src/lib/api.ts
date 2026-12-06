@@ -55,7 +55,8 @@ export type IssueListItem = Get<'/api/v1/projects/{projectId}/issues'>['data'][n
 export type IssueDetail = Get<'/api/v1/issues/{issueId}'>;
 export type ErrorEventItem = Get<'/api/v1/issues/{issueId}/events'>['data'][number];
 export type IssueActivityItem = Get<'/api/v1/issues/{issueId}/activity'>['data'][number];
-export type IssueStatus = IssueListItem['status'];
+/** Statuses that can be set or filtered on (an issue's own status may also be `merged`). */
+export type IssueStatus = Exclude<IssueListItem['status'], 'merged'>;
 
 export type Monitor = Get<'/api/v1/projects/{projectId}/monitors'>['data'][number];
 export type MonitorDetail = Get<'/api/v1/projects/{projectId}/monitors/{monitorId}'>['data'];

@@ -40,7 +40,7 @@ describe('IssueStore contract', () => {
     expect(first.stored).toBe(3);
     expect(first.newIssues).toHaveLength(2);
     const again = await ctx.s.issues.record([...batch, batch[0]!]);
-    expect(again).toEqual({ stored: 0, newIssues: [], regressed: [] });
+    expect(again).toMatchObject({ stored: 0, newIssues: [], regressed: [] });
     const { items } = await ctx.s.issues.list({ organizationId: org, projectId: project, sort: 'events', limit: 10 });
     expect(items.map((i) => [i.fingerprint, i.timesSeen])).toEqual([['a', 2], ['b', 1]]);
     const a = items[0]!;
@@ -48,6 +48,85 @@ describe('IssueStore contract', () => {
     const stats = await ctx.s.issues.stats({ organizationId: org, projectId: project }, a.id, new Date(now - 3_600_000));
     expect(stats).toMatchObject({ users: 1, releases: [{ release: '1.0.0', count: 2 }], environments: [{ environment: 'prod', count: 2 }] });
     expect(await ctx.s.issues.countSince(org, new Date(now - 60_000))).toBe(3);
+  });
+
+  const scope = () => ({ organizationId: org, projectId: project });
+  const withRelease = (g: GroupedErrorEvent, release: string | null): GroupedErrorEvent => ({ ...g, event: { ...g.event, release } });
+  const issueOf = async (fingerprint: string) =>
+    (await ctx.s.issues.list({ ...scope(), sort: 'last_seen', limit: 100, status: undefined })).items.find((i) => i.fingerprint === fingerprint)
+    ?? (await ctx.s.issues.list({ ...scope(), sort: 'last_seen', limit: 100, status: 'resolved' })).items.find((i) => i.fingerprint === fingerprint)!;
+
+  it('resolved in the next release: reopens only in a release the error was not seen in (ADR 0043)', async () => {
+    const now = Date.now();
+    await ctx.s.issues.record([withRelease(occurrence('nr', now - 60_000), '1.0'), withRelease(occurrence('nr', now - 50_000), '1.1')]);
+    const id = (await issueOf('nr')).id;
+    expect((await ctx.s.issues.releasesOf(scope(), id)).sort()).toEqual(['1.0', '1.1']);
+    const resolved = await ctx.s.issues.update(scope(), id, null, { status: 'resolved', resolvedReleases: ['1.0', '1.1'] });
+    expect(resolved).toMatchObject({ status: 'resolved', resolvedReleases: ['1.0', '1.1'] });
+    // Old releases still running, and events without a release, do not reopen it.
+    const old = await ctx.s.issues.record([withRelease(occurrence('nr', now + 1000), '1.0'), withRelease(occurrence('nr', now + 2000), null)]);
+    expect(old.regressed).toEqual([]);
+    expect((await ctx.s.issues.get(scope(), id))!.status).toBe('resolved');
+    // A release it was not seen in does.
+    const fresh = await ctx.s.issues.record([withRelease(occurrence('nr', now + 3000), '1.2')]);
+    expect(fresh.regressed).toEqual([id]);
+    expect(await ctx.s.issues.get(scope(), id)).toMatchObject({ status: 'unresolved', resolvedReleases: null, timesSeen: 5 });
+    expect((await ctx.s.issues.activity(scope(), id)).at(-1)).toMatchObject({ kind: 'regressed', data: { release: '1.2' } });
+    // A plain resolve reopens on any newer event, whatever its release.
+    await ctx.s.issues.update(scope(), id, null, { status: 'resolved' });
+    expect((await ctx.s.issues.record([withRelease(occurrence('nr', now + 4000), '1.0')])).regressed).toEqual([id]);
+  });
+
+  it('ignored for a number of events or until a time, then reopened (ADR 0043)', async () => {
+    const now = Date.now();
+    await ctx.s.issues.record([occurrence('ign', now - 60_000)]);
+    const id = (await issueOf('ign')).id;
+    expect(await ctx.s.issues.update(scope(), id, null, { status: 'ignored', ignoreForEvents: 3 })).toMatchObject({ status: 'ignored', ignoreUntilTimesSeen: 4 });
+    expect((await ctx.s.issues.record([occurrence('ign', now + 1000), occurrence('ign', now + 2000)])).regressed).toEqual([]);
+    expect((await ctx.s.issues.get(scope(), id))!.status).toBe('ignored');
+    expect((await ctx.s.issues.record([occurrence('ign', now + 3000)])).regressed).toEqual([id]);
+    expect(await ctx.s.issues.get(scope(), id)).toMatchObject({ status: 'unresolved', ignoreUntilTimesSeen: null });
+    expect((await ctx.s.issues.activity(scope(), id)).at(-1)).toMatchObject({ kind: 'unignored', data: { reason: 'count', count: 4 } });
+
+    const until = new Date(now + 60_000);
+    expect(await ctx.s.issues.update(scope(), id, null, { status: 'ignored', ignoreUntil: until })).toMatchObject({ status: 'ignored', ignoreUntil: until.toISOString() });
+    expect((await ctx.s.issues.record([occurrence('ign', now + 30_000)])).regressed).toEqual([]);
+    expect((await ctx.s.issues.record([occurrence('ign', now + 61_000)])).regressed).toEqual([id]);
+    expect((await ctx.s.issues.activity(scope(), id)).at(-1)).toMatchObject({ kind: 'unignored', data: { reason: 'time' } });
+    // Ignored forever: never reopened by events.
+    await ctx.s.issues.update(scope(), id, null, { status: 'ignored' });
+    expect((await ctx.s.issues.record([occurrence('ign', now + 120_000)])).regressed).toEqual([]);
+  });
+
+  it('merges issues: counts, events and new occurrences go to the target (ADR 0043)', async () => {
+    const now = Date.now();
+    await ctx.s.issues.record([occurrence('m-a', now - 50_000), occurrence('m-a', now - 40_000)]);
+    await ctx.s.issues.record([withRelease(occurrence('m-b', now - 90_000), '0.9'), occurrence('m-b', now - 30_000), occurrence('m-b', now - 20_000)]);
+    await ctx.s.issues.record([occurrence('m-c', now - 10_000)]);
+    const [a, b, c] = [await issueOf('m-a'), await issueOf('m-b'), await issueOf('m-c')];
+    // c was merged into b earlier; merging b into a moves c along.
+    expect(await ctx.s.issues.merge(scope(), b.id, [c.id], null)).toMatchObject({ timesSeen: 4 });
+    const merged = await ctx.s.issues.merge(scope(), a.id, [b.id], null);
+    expect(merged).toMatchObject({ id: a.id, timesSeen: 6, firstSeen: new Date(now - 90_000).toISOString(), firstRelease: '0.9' });
+    expect(await ctx.s.issues.get(scope(), b.id)).toMatchObject({ status: 'merged', mergedInto: a.id });
+    expect(await ctx.s.issues.get(scope(), c.id)).toMatchObject({ status: 'merged', mergedInto: a.id });
+    const listed = (await ctx.s.issues.list({ ...scope(), sort: 'last_seen', limit: 100 })).items.map((i) => i.id);
+    expect(listed).toContain(a.id);
+    expect(listed).not.toContain(b.id);
+    expect((await ctx.s.issues.events(scope(), a.id, undefined, 100)).items).toHaveLength(6);
+    // Hourly buckets: start well before the oldest event, which may sit in the previous hour.
+    const stats = await ctx.s.issues.stats(scope(), a.id, new Date(now - 3 * 3_600_000));
+    expect(stats.series.reduce((n, p) => n + p.count, 0)).toBe(6);
+    expect(stats.releases.map((r) => r.release).sort()).toEqual(['0.9', '1.0.0']);
+    // New occurrences of a merged fingerprint are counted on the target.
+    const later = await ctx.s.issues.record([occurrence('m-c', now + 1000)]);
+    expect(later.issueIds.get(`${project}|m-c`)).toBe(a.id);
+    expect((await ctx.s.issues.get(scope(), a.id))!.timesSeen).toBe(7);
+    expect((await ctx.s.issues.events(scope(), a.id, undefined, 100)).items).toHaveLength(7);
+    expect((await ctx.s.issues.activity(scope(), a.id)).at(-1)).toMatchObject({ kind: 'merged', data: { issues: [{ id: b.id }] } });
+    // A merged issue cannot be changed or merged again.
+    expect(await ctx.s.issues.update(scope(), b.id, null, { status: 'resolved' })).toBeNull();
+    expect(await ctx.s.issues.merge(scope(), a.id, [b.id], null)).toBeNull();
   });
 
   it('counts an event id seen again under another timestamp once (OTLP exception as span event and log, ADR 0041)', async () => {

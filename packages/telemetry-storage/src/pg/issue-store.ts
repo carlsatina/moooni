@@ -1,11 +1,14 @@
 import type pg from 'pg';
 import { decodeCursor, encodeCursor, uuidv7 } from '@moooni/shared';
 import type { TenantScope } from '../types.ts';
-import type { ErrorEventRecord, GroupedErrorEvent, Issue, IssueActivity, IssueListQuery, IssueStatus, IssueStore, SessionError } from '../issue-types.ts';
+import type { ErrorEventRecord, GroupedErrorEvent, Issue, IssueActivity, IssueListQuery, IssueStatusPatch, IssueStore, SessionError, StoredIssueStatus } from '../issue-types.ts';
 
 const HOUR = 3_600_000;
 const ISSUE_COLS = `id, project_id, fingerprint, title, culprit, exception_type, level, status, grouping, first_seen, last_seen,
-  times_seen, first_release, last_release, environments, resolved_at, regressed_at, assignee_id`;
+  times_seen, first_release, last_release, environments, resolved_at, regressed_at, assignee_id, resolved_releases, ignore_until,
+  ignore_until_count, merged_into`;
+/** The issue and the issues merged into it (ADR 0043); `$n` is the issue id. */
+const withMerged = (n: number) => `(SELECT id FROM telemetry.issues WHERE id = $${n} OR merged_into = $${n})`;
 const EVENT_COLS = `event_id, issue_id, ts, level, application_id, environment, release, service, host_id, session_id, request_id,
   trace_id, span_id, user_id, title, data, attributes`;
 
@@ -19,7 +22,7 @@ function toIssue(r: Record<string, unknown>): Issue {
     culprit: r.culprit as string | null,
     exceptionType: r.exception_type as string,
     level: r.level as string,
-    status: r.status as IssueStatus,
+    status: r.status as StoredIssueStatus,
     grouping: r.grouping as string,
     firstSeen: iso(r.first_seen as Date)!,
     lastSeen: iso(r.last_seen as Date)!,
@@ -30,6 +33,10 @@ function toIssue(r: Record<string, unknown>): Issue {
     resolvedAt: iso(r.resolved_at as Date | null),
     regressedAt: iso(r.regressed_at as Date | null),
     assigneeId: r.assignee_id as string | null,
+    resolvedReleases: (r.resolved_releases as string[] | null) ?? null,
+    ignoreUntil: iso(r.ignore_until as Date | null),
+    ignoreUntilTimesSeen: r.ignore_until_count == null ? null : Number(r.ignore_until_count),
+    mergedInto: (r.merged_into as string | null) ?? null,
   };
 }
 function toEvent(r: Record<string, unknown>): ErrorEventRecord {
@@ -80,8 +87,8 @@ export class PgIssueStore implements IssueStore {
   }
 
   async record(events: GroupedErrorEvent[]) {
-    const { stored, newIssues, regressed } = await this.recordWithIssueIds(events);
-    return { stored, newIssues, regressed };
+    const { stored, newIssues, regressed, issueIds } = await this.recordWithIssueIds(events);
+    return { stored, newIssues, regressed, issueIds };
   }
 
   /** record(), plus the issue id of every (project|fingerprint) in the batch (ChIssueStore writes occurrences with it). */
@@ -133,13 +140,24 @@ export class PgIssueStore implements IssueStore {
           firsts.map((g) => g.event.release),
         ],
       );
-      const { rows: issues } = await client.query<{ id: string; project_id: string; fingerprint: string }>(
-        `SELECT i.id, i.project_id, i.fingerprint FROM telemetry.issues i
-         JOIN unnest($1::uuid[], $2::text[]) AS k(project_id, fingerprint) USING (project_id, fingerprint)
-         ORDER BY i.id FOR UPDATE`,
+      // An issue merged into another (ADR 0043) sends its new occurrences to that one. The final issues are locked in id
+      // order in one statement; a merge committed in between is followed once more.
+      const { rows: issues } = await client.query<{ id: string; project_id: string; fingerprint: string; target: string }>(
+        `SELECT i.id, i.project_id, i.fingerprint, coalesce(i.merged_into, i.id) AS target FROM telemetry.issues i
+         JOIN unnest($1::uuid[], $2::text[]) AS k(project_id, fingerprint) USING (project_id, fingerprint)`,
         [firsts.map((g) => g.event.projectId), firsts.map((g) => g.fingerprint)],
       );
-      const issueId = new Map(issues.map((i) => [`${i.project_id}|${i.fingerprint}`, i.id]));
+      const target = new Map(issues.map((i) => [i.id, i.target]));
+      for (let round = 0; round < 2; round++) {
+        const { rows: locked } = await client.query<{ id: string; merged_into: string | null }>(
+          `SELECT id, merged_into FROM telemetry.issues WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
+          [[...new Set(target.values())]],
+        );
+        const moved = new Map(locked.filter((l) => l.merged_into).map((l) => [l.id, l.merged_into!]));
+        if (!moved.size) break;
+        for (const [k, v] of target) if (moved.has(v)) target.set(k, moved.get(v)!);
+      }
+      const issueId = new Map(issues.map((i) => [`${i.project_id}|${i.fingerprint}`, target.get(i.id)!]));
 
       // Already stored under another timestamp (within a day)? Checked after the issue rows are locked, so a concurrent
       // batch with the same occurrence (same fingerprint) has committed by now. Exact retries (same timestamp) are
@@ -184,11 +202,12 @@ export class PgIssueStore implements IssueStore {
       );
 
       // 3. Counters, regression detection, hourly counts, timeline.
-      const per = new Map<string, { n: number; min: Date; max: Date; maxRelease: string | null; envs: Set<string>; hours: Map<number, number> }>();
+      const per = new Map<string, { n: number; min: Date; max: Date; maxRelease: string | null; envs: Set<string>; releases: Set<string>; hours: Map<number, number> }>();
       for (const r of inserted) {
         let a = per.get(r.issue_id);
-        if (!a) per.set(r.issue_id, (a = { n: 0, min: r.ts, max: r.ts, maxRelease: r.release, envs: new Set(), hours: new Map() }));
+        if (!a) per.set(r.issue_id, (a = { n: 0, min: r.ts, max: r.ts, maxRelease: r.release, envs: new Set(), releases: new Set(), hours: new Map() }));
         a.n++;
+        if (r.release) a.releases.add(r.release);
         if (r.ts < a.min) a.min = r.ts;
         if (r.ts >= a.max) {
           a.max = r.ts;
@@ -200,8 +219,17 @@ export class PgIssueStore implements IssueStore {
       }
       const regressed: string[] = [];
       for (const [id, a] of [...per].sort(([x], [y]) => x.localeCompare(y))) {
-        const { rows } = await client.query<{ regressed: boolean; release: string | null }>(
-          `WITH prev AS (SELECT status, resolved_at FROM telemetry.issues WHERE id = $1)
+        // Reopen (ADR 0043): a resolved issue on a newer event (when resolved in the next release: only in a release it
+        // was not seen in before); an ignored one when its time has passed or its event count is reached.
+        const { rows } = await client.query<{ reopen: boolean; unignore: boolean; release: string | null; was_ignored_until: Date | null; was_count: string | null }>(
+          `WITH f AS (
+             SELECT
+               (status = 'resolved' AND $4 > resolved_at
+                 AND (resolved_releases IS NULL OR EXISTS (SELECT 1 FROM unnest($7::text[]) r WHERE NOT (r = ANY (resolved_releases))))) AS reopen,
+               (status = 'ignored' AND ((ignore_until IS NOT NULL AND $4 > ignore_until)
+                 OR (ignore_until_count IS NOT NULL AND times_seen + $2 >= ignore_until_count))) AS unignore,
+               ignore_until AS was_ignored_until, ignore_until_count AS was_count
+             FROM telemetry.issues WHERE id = $1)
            UPDATE telemetry.issues i SET
              times_seen = i.times_seen + $2,
              first_seen = least(i.first_seen, $3),
@@ -209,17 +237,26 @@ export class PgIssueStore implements IssueStore {
              last_release = CASE WHEN $4 >= i.last_seen THEN coalesce($5, i.last_release) ELSE i.last_release END,
              first_release = coalesce(i.first_release, $5),
              environments = ARRAY(SELECT DISTINCT unnest(i.environments || $6::text[]) ORDER BY 1),
-             status = CASE WHEN i.status = 'resolved' AND $4 > i.resolved_at THEN 'unresolved' ELSE i.status END,
-             regressed_at = CASE WHEN i.status = 'resolved' AND $4 > i.resolved_at THEN now() ELSE i.regressed_at END,
-             resolved_at = CASE WHEN i.status = 'resolved' AND $4 > i.resolved_at THEN NULL ELSE i.resolved_at END
-           FROM prev WHERE i.id = $1
-           RETURNING (prev.status = 'resolved' AND i.status = 'unresolved') AS regressed, i.last_release AS release`,
-          [id, a.n, a.min, a.max, a.maxRelease, [...a.envs]],
+             status = CASE WHEN f.reopen OR f.unignore THEN 'unresolved' ELSE i.status END,
+             regressed_at = CASE WHEN f.reopen OR f.unignore THEN now() ELSE i.regressed_at END,
+             resolved_at = CASE WHEN f.reopen THEN NULL ELSE i.resolved_at END,
+             resolved_releases = CASE WHEN f.reopen THEN NULL ELSE i.resolved_releases END,
+             ignore_until = CASE WHEN f.unignore THEN NULL ELSE i.ignore_until END,
+             ignore_until_count = CASE WHEN f.unignore THEN NULL ELSE i.ignore_until_count END
+           FROM f WHERE i.id = $1
+           RETURNING f.reopen, f.unignore, i.last_release AS release, f.was_ignored_until, f.was_count::text`,
+          [id, a.n, a.min, a.max, a.maxRelease, [...a.envs], [...a.releases]],
         );
-        if (rows[0]?.regressed) {
+        const row = rows[0];
+        if (row?.reopen || row?.unignore) {
           regressed.push(id);
-          await client.query(`INSERT INTO telemetry.issue_activity (id, issue_id, kind, data) VALUES ($1, $2, 'regressed', $3)`, [
-            uuidv7(), id, JSON.stringify({ release: rows[0].release }),
+          const data = row.reopen
+            ? { release: row.release }
+            : row.was_count !== null && row.was_ignored_until === null
+              ? { reason: 'count', count: Number(row.was_count) }
+              : { reason: 'time', until: row.was_ignored_until?.toISOString() ?? null };
+          await client.query(`INSERT INTO telemetry.issue_activity (id, issue_id, kind, data) VALUES ($1, $2, $3, $4)`, [
+            uuidv7(), id, row.reopen ? 'regressed' : 'unignored', JSON.stringify(data),
           ]);
         }
         const hours = [...a.hours];
@@ -248,6 +285,7 @@ export class PgIssueStore implements IssueStore {
     const add = (v: unknown) => `$${p.push(v)}`;
     const where = ['i.organization_id = $1', 'i.project_id = $2'];
     if (q.status) where.push(`i.status = ${add(q.status)}`);
+    else where.push(`i.status <> 'merged'`);
     if (q.environment) where.push(`${add(q.environment)} = ANY (i.environments)`);
     if (q.assigneeId === null) where.push('i.assignee_id IS NULL');
     else if (q.assigneeId) where.push(`i.assignee_id = ${add(q.assigneeId)}`);
@@ -294,20 +332,21 @@ export class PgIssueStore implements IssueStore {
 
   async stats(scope: TenantScope, issueId: string, from: Date) {
     const own = `EXISTS (SELECT 1 FROM telemetry.issues WHERE id = $1 AND organization_id = $2 AND project_id = $3)`;
+    const ids = `issue_id IN ${withMerged(1)}`;
     const args = [issueId, scope.organizationId, scope.projectId];
     const [series, users, releases, envs] = await Promise.all([
       this.#pool.query(`SELECT hour, count FROM telemetry.issue_hourly WHERE issue_id = $1 AND hour >= $4 AND ${own} ORDER BY hour`, [...args, from]),
       this.#pool.query(
-        `SELECT count(DISTINCT user_id)::int n, count(DISTINCT session_id)::int s FROM telemetry.error_events WHERE issue_id = $1 AND project_id = $3 AND ${own}`,
+        `SELECT count(DISTINCT user_id)::int n, count(DISTINCT session_id)::int s FROM telemetry.error_events WHERE ${ids} AND project_id = $3 AND ${own}`,
         args,
       ),
       this.#pool.query(
-        `SELECT release, count(*)::int n FROM telemetry.error_events WHERE issue_id = $1 AND project_id = $3 AND release IS NOT NULL AND ${own}
+        `SELECT release, count(*)::int n FROM telemetry.error_events WHERE ${ids} AND project_id = $3 AND release IS NOT NULL AND ${own}
          GROUP BY 1 ORDER BY 2 DESC LIMIT 10`,
         args,
       ),
       this.#pool.query(
-        `SELECT environment, count(*)::int n FROM telemetry.error_events WHERE issue_id = $1 AND project_id = $3 AND environment IS NOT NULL AND ${own}
+        `SELECT environment, count(*)::int n FROM telemetry.error_events WHERE ${ids} AND project_id = $3 AND environment IS NOT NULL AND ${own}
          GROUP BY 1 ORDER BY 2 DESC LIMIT 10`,
         args,
       ),
@@ -332,7 +371,7 @@ export class PgIssueStore implements IssueStore {
     const lim = Math.min(Math.max(limit, 1), 100);
     const { rows } = await this.#pool.query(
       `SELECT ${EVENT_COLS} FROM telemetry.error_events
-       WHERE organization_id = $1 AND project_id = $2 AND issue_id = $3 ${keyset}
+       WHERE organization_id = $1 AND project_id = $2 AND issue_id IN ${withMerged(3)} ${keyset}
        ORDER BY ts DESC, event_id DESC LIMIT ${lim + 1}`,
       p,
     );
@@ -343,37 +382,56 @@ export class PgIssueStore implements IssueStore {
 
   async event(scope: TenantScope, issueId: string, eventId: string) {
     const { rows } = await this.#pool.query(
-      `SELECT ${EVENT_COLS} FROM telemetry.error_events WHERE organization_id = $1 AND project_id = $2 AND issue_id = $3 AND event_id = $4 LIMIT 1`,
+      `SELECT ${EVENT_COLS} FROM telemetry.error_events WHERE organization_id = $1 AND project_id = $2 AND issue_id IN ${withMerged(3)} AND event_id = $4 LIMIT 1`,
       [scope.organizationId, scope.projectId, issueId, eventId],
     );
     return rows[0] ? toEvent(rows[0]) : null;
   }
 
-  async update(scope: TenantScope, issueId: string, actorId: string | null, patch: { status?: IssueStatus; assigneeId?: string | null }) {
+  async update(scope: TenantScope, issueId: string, actorId: string | null, patch: IssueStatusPatch) {
     const client = await this.#pool.connect();
     try {
       await client.query('BEGIN');
       const { rows: before } = await client.query(
-        `SELECT status, assignee_id FROM telemetry.issues WHERE organization_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE`,
+        `SELECT status, assignee_id, times_seen, resolved_releases, ignore_until, ignore_until_count FROM telemetry.issues
+         WHERE organization_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE`,
         [scope.organizationId, scope.projectId, issueId],
       );
-      if (!before[0]) {
+      const b = before[0];
+      if (!b || b.status === 'merged') {
         await client.query('ROLLBACK');
         return null;
       }
-      if (patch.status && patch.status !== before[0].status) {
-        await client.query(
-          `UPDATE telemetry.issues SET status = $2, resolved_at = CASE WHEN $2 = 'resolved' THEN now() ELSE NULL END WHERE id = $1`,
-          [issueId, patch.status],
-        );
-        await client.query(`INSERT INTO telemetry.issue_activity (id, issue_id, user_id, kind, data) VALUES ($1, $2, $3, 'status', $4)`, [
-          uuidv7(), issueId, actorId, JSON.stringify({ from: before[0].status, to: patch.status }),
-        ]);
+      if (patch.status) {
+        const releases = patch.status === 'resolved' && patch.resolvedReleases ? patch.resolvedReleases : null;
+        const until = patch.status === 'ignored' ? (patch.ignoreUntil ?? null) : null;
+        const count = patch.status === 'ignored' && patch.ignoreForEvents ? Number(b.times_seen) + patch.ignoreForEvents : null;
+        const same =
+          patch.status === b.status &&
+          JSON.stringify(releases) === JSON.stringify(b.resolved_releases ?? null) &&
+          (until?.getTime() ?? null) === ((b.ignore_until as Date | null)?.getTime() ?? null) &&
+          count === (b.ignore_until_count === null ? null : Number(b.ignore_until_count));
+        if (!same) {
+          await client.query(
+            `UPDATE telemetry.issues SET status = $2,
+               resolved_at = CASE WHEN $2 = 'resolved' THEN coalesce(CASE WHEN status = 'resolved' THEN resolved_at END, now()) ELSE NULL END,
+               resolved_releases = $3, ignore_until = $4, ignore_until_count = $5
+             WHERE id = $1`,
+            [issueId, patch.status, releases, until, count],
+          );
+          const data: Record<string, unknown> = { from: b.status, to: patch.status };
+          if (releases) data.nextRelease = true;
+          if (until) data.until = until.toISOString();
+          if (patch.ignoreForEvents) data.forEvents = patch.ignoreForEvents;
+          await client.query(`INSERT INTO telemetry.issue_activity (id, issue_id, user_id, kind, data) VALUES ($1, $2, $3, 'status', $4)`, [
+            uuidv7(), issueId, actorId, JSON.stringify(data),
+          ]);
+        }
       }
-      if (patch.assigneeId !== undefined && patch.assigneeId !== before[0].assignee_id) {
+      if (patch.assigneeId !== undefined && patch.assigneeId !== b.assignee_id) {
         await client.query(`UPDATE telemetry.issues SET assignee_id = $2 WHERE id = $1`, [issueId, patch.assigneeId]);
         await client.query(`INSERT INTO telemetry.issue_activity (id, issue_id, user_id, kind, data) VALUES ($1, $2, $3, 'assigned', $4)`, [
-          uuidv7(), issueId, actorId, JSON.stringify({ assigneeId: patch.assigneeId }),
+          uuidv7(), issueId, actorId, JSON.stringify({ assigneeId: patch.assigneeId, ...(patch.reason ? { reason: patch.reason } : {}) }),
         ]);
       }
       await client.query('COMMIT');
@@ -384,6 +442,86 @@ export class PgIssueStore implements IssueStore {
       client.release();
     }
     return this.get(scope, issueId);
+  }
+
+  async merge(scope: TenantScope, targetId: string, sourceIds: string[], actorId: string | null) {
+    const sources = [...new Set(sourceIds)].filter((id) => id !== targetId);
+    if (!sources.length) return this.get(scope, targetId);
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Everything already merged into a source moves with it; all rows locked in id order (as record() does).
+      const { rows: locked } = await client.query<{ id: string; status: string; merged_into: string | null; title: string }>(
+        `SELECT id, status, merged_into, title FROM telemetry.issues
+         WHERE organization_id = $1 AND project_id = $2 AND (id = ANY($3::uuid[]) OR merged_into = ANY($4::uuid[]))
+         ORDER BY id FOR UPDATE`,
+        [scope.organizationId, scope.projectId, [targetId, ...sources], sources],
+      );
+      const byId = new Map(locked.map((l) => [l.id, l]));
+      const t = byId.get(targetId);
+      if (!t || t.status === 'merged' || sources.some((id) => !byId.has(id) || byId.get(id)!.status === 'merged')) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      const moving = locked.filter((l) => l.id !== targetId).map((l) => l.id);
+      await client.query(
+        `WITH src AS (SELECT * FROM telemetry.issues WHERE id = ANY($2::uuid[]))
+         UPDATE telemetry.issues i SET
+           -- issues already merged into a source are counted in it
+           times_seen = i.times_seen + (SELECT coalesce(sum(times_seen), 0) FROM src WHERE status <> 'merged'),
+           first_seen = least(i.first_seen, (SELECT min(first_seen) FROM src)),
+           last_seen = greatest(i.last_seen, (SELECT max(last_seen) FROM src)),
+           first_release = CASE WHEN (SELECT min(first_seen) FROM src) < i.first_seen
+             THEN coalesce((SELECT first_release FROM src ORDER BY first_seen LIMIT 1), i.first_release) ELSE i.first_release END,
+           last_release = CASE WHEN (SELECT max(last_seen) FROM src) > i.last_seen
+             THEN coalesce((SELECT last_release FROM src ORDER BY last_seen DESC LIMIT 1), i.last_release) ELSE i.last_release END,
+           environments = ARRAY(SELECT DISTINCT e FROM (SELECT unnest(i.environments) e UNION SELECT unnest(environments) FROM src) x ORDER BY 1)
+         WHERE i.id = $1`,
+        [targetId, moving],
+      );
+      await client.query(
+        `INSERT INTO telemetry.issue_hourly (issue_id, hour, count)
+         SELECT $1, hour, sum(count) FROM telemetry.issue_hourly WHERE issue_id = ANY($2::uuid[]) GROUP BY hour
+         ON CONFLICT (issue_id, hour) DO UPDATE SET count = telemetry.issue_hourly.count + excluded.count`,
+        [targetId, moving],
+      );
+      await client.query(`DELETE FROM telemetry.issue_hourly WHERE issue_id = ANY($1::uuid[])`, [moving]);
+      await client.query(
+        `UPDATE telemetry.issues SET status = 'merged', merged_into = $1, resolved_at = NULL, resolved_releases = NULL,
+           ignore_until = NULL, ignore_until_count = NULL WHERE id = ANY($2::uuid[])`,
+        [targetId, moving],
+      );
+      await client.query(`INSERT INTO telemetry.issue_activity (id, issue_id, user_id, kind, data) VALUES ($1, $2, $3, 'merged', $4)`, [
+        uuidv7(), targetId, actorId, JSON.stringify({ issues: sources.map((id) => ({ id, title: byId.get(id)!.title })) }),
+      ]);
+      for (const id of sources)
+        await client.query(`INSERT INTO telemetry.issue_activity (id, issue_id, user_id, kind, data) VALUES ($1, $2, $3, 'merged', $4)`, [
+          uuidv7(), id, actorId, JSON.stringify({ into: { id: targetId, title: t.title } }),
+        ]);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+    return this.get(scope, targetId);
+  }
+
+  /** The issue and the ids merged into it (ChIssueStore reads occurrences of all of them). */
+  async mergedIds(issueId: string): Promise<string[]> {
+    const { rows } = await this.#pool.query(`SELECT id FROM telemetry.issues WHERE id = $1 OR merged_into = $1`, [issueId]);
+    return rows.length ? rows.map((r) => r.id as string) : [issueId];
+  }
+
+  async releasesOf(scope: TenantScope, issueId: string) {
+    if (this.#claims) return [];
+    const { rows } = await this.#pool.query(
+      `SELECT DISTINCT release FROM telemetry.error_events
+       WHERE organization_id = $1 AND project_id = $2 AND issue_id IN ${withMerged(3)} AND release IS NOT NULL LIMIT 1000`,
+      [scope.organizationId, scope.projectId, issueId],
+    );
+    return rows.map((r) => r.release as string);
   }
 
   async comment(scope: TenantScope, issueId: string, actorId: string, text: string) {
@@ -446,7 +584,7 @@ export class PgIssueStore implements IssueStore {
     if (this.#claims) return [];
     const { rows } = await this.#pool.query(
       `SELECT session_id, max(ts) last_ts FROM telemetry.error_events
-       WHERE organization_id = $1 AND project_id = $2 AND issue_id = $3 AND session_id IS NOT NULL
+       WHERE organization_id = $1 AND project_id = $2 AND issue_id IN ${withMerged(3)} AND session_id IS NOT NULL
        GROUP BY session_id ORDER BY last_ts DESC LIMIT $4`,
       [scope.organizationId, scope.projectId, issueId, limit],
     );

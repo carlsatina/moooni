@@ -121,6 +121,71 @@ describe('error monitoring', () => {
     expect((await patch({ assigneeId: randomUUID() })).statusCode).toBe(400);
   });
 
+  it('resolves in the next release, ignores for a number of events, and merges issues (ADR 0043)', async () => {
+    const other = (type: string, release = '1.0.0') =>
+      errorEvent({ release }, { exceptions: [{ type, value: 'boom', stacktrace: { frames: frames(`fn${type}`, 20) } }] });
+    await send([errorEvent({ timestamp: new Date(Date.now() - 60_000).toISOString() }), other('RefundError'), other('VoidError')]);
+    await drain(ctx);
+    const byType = new Map<string, string>((await issues()).data.map((i: { exceptionType: string; id: string }) => [i.exceptionType, i.id]));
+    const card = byType.get('CardDeclinedError')!;
+    const patch = (id: string, body: unknown) => call(ctx, s, 'PATCH', `/api/v1/issues/${id}`, body);
+
+    // Resolve in the next release: 1.0.0 keeps sending it, 1.1.0 brings it back.
+    expect((await patch(card, { inNextRelease: true })).statusCode).toBe(400);
+    expect((await patch(card, { status: 'resolved', inNextRelease: true })).json().data).toMatchObject({ status: 'resolved', resolvedInNextRelease: true });
+    await send([errorEvent()]);
+    await drain(ctx);
+    expect((await call(ctx, s, 'GET', `/api/v1/issues/${card}`)).json().data.status).toBe('resolved');
+    await send([errorEvent({ release: '1.1.0' })]);
+    await drain(ctx);
+    expect((await call(ctx, s, 'GET', `/api/v1/issues/${card}`)).json().data).toMatchObject({ status: 'unresolved', resolvedInNextRelease: false });
+
+    // Without release information it cannot be resolved in the next release.
+    await send([errorEvent({ release: undefined }, { exceptions: [{ type: 'NoReleaseError', value: 'x', stacktrace: { frames: frames('nr', 30) } }] })]);
+    await drain(ctx);
+    const noRelease = (await issues('?q=NoReleaseError')).data[0].id;
+    const nr = await patch(noRelease, { status: 'resolved', inNextRelease: true });
+    expect(nr.statusCode).toBe(400);
+    expect(nr.json().error.message).toMatch(/no release information/);
+
+    // Ignore for 2 more events.
+    const refund = byType.get('RefundError')!;
+    expect((await patch(refund, { status: 'unresolved', ignoreForEvents: 2 })).statusCode).toBe(400);
+    expect((await patch(refund, { status: 'ignored', ignoreUntil: new Date(Date.now() - 1000).toISOString() })).statusCode).toBe(400);
+    expect((await patch(refund, { status: 'ignored', ignoreForEvents: 2 })).json().data).toMatchObject({ status: 'ignored', ignoreUntilTimesSeen: 3 });
+    await send([other('RefundError')]);
+    await drain(ctx);
+    expect((await call(ctx, s, 'GET', `/api/v1/issues/${refund}`)).json().data.status).toBe('ignored');
+    await send([other('RefundError')]);
+    await drain(ctx);
+    expect((await call(ctx, s, 'GET', `/api/v1/issues/${refund}`)).json().data.status).toBe('unresolved');
+    const act = (await call(ctx, s, 'GET', `/api/v1/issues/${refund}/activity`)).json().data;
+    expect(act.at(-1)).toMatchObject({ kind: 'unignored', data: { reason: 'count' } });
+    expect(act.at(-2)).toMatchObject({ kind: 'status', data: { to: 'ignored', forEvents: 2 } });
+
+    // Merge VoidError into RefundError.
+    const voidId = byType.get('VoidError')!;
+    const merge = (body: unknown, as = s) => call(ctx, as, 'POST', `/api/v1/projects/${project}/issues/merge`, body);
+    expect((await merge({ into: refund, issueIds: [refund] })).statusCode).toBe(400);
+    expect((await merge({ into: refund, issueIds: [randomUUID()] })).statusCode).toBe(404);
+    const merged = await merge({ into: refund, issueIds: [voidId] });
+    expect(merged.statusCode, merged.body).toBe(200);
+    expect(merged.json().data).toMatchObject({ id: refund, timesSeen: 4 });
+    expect((await call(ctx, s, 'GET', `/api/v1/issues/${voidId}`)).json().data).toMatchObject({ status: 'merged', mergedInto: refund });
+    expect((await issues()).data.map((i: { id: string }) => i.id)).not.toContain(voidId);
+    expect((await call(ctx, s, 'GET', `/api/v1/issues/${refund}/events?limit=100`)).json().data).toHaveLength(4);
+    expect((await patch(voidId, { status: 'resolved' })).statusCode).toBe(404);
+    // Another project's issue cannot be merged in.
+    const project2 = await createProject(ctx, s, s.orgId, 'Other');
+    const t2 = (await createKey(ctx, s, { type: 'SERVER_INGEST', projectId: project2 })).token;
+    await ingest(ctx, t2, [errorEvent()], { path: 'errors' });
+    await drain(ctx);
+    const foreign = (await call(ctx, s, 'GET', `/api/v1/projects/${project2}/issues`)).json().data[0].id;
+    expect((await merge({ into: refund, issueIds: [foreign] })).statusCode).toBe(404);
+    const audit = (await call(ctx, s, 'GET', `/api/v1/organizations/${s.orgId}/audit-logs`)).json().data;
+    expect(audit.find((a: { action: string }) => a.action === 'issue.merged')).toMatchObject({ metadata: { issueIds: [voidId] } });
+  });
+
   it('rejects malformed errors per event and searches issues', async () => {
     const r = await send([{ event_type: 'ERROR', data: { exceptions: [] } }, errorEvent()]);
     expect(r.rejected).toEqual([expect.objectContaining({ index: 0, reason: expect.stringMatching(/^invalid_data/) })]);

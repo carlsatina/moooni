@@ -7737,7 +7737,7 @@ export interface paths {
                                 culprit: string | null;
                                 exceptionType: string;
                                 level: string;
-                                status: "unresolved" | "resolved" | "ignored";
+                                status: "unresolved" | "resolved" | "ignored" | "merged";
                                 /** @description custom | stacktrace | message */
                                 grouping: string;
                                 /** Format: date-time */
@@ -7756,6 +7756,11 @@ export interface paths {
                                     name: string;
                                     email: string;
                                 } | null;
+                                /** @description Resolved: reopens only when the error happens in a release it was not seen in before */
+                                resolvedInNextRelease: boolean;
+                                ignoreUntil: string | null;
+                                ignoreUntilTimesSeen: number | null;
+                                mergedInto: string | null;
                                 hourly: number[];
                             }[];
                             nextCursor: string | null;
@@ -7870,7 +7875,7 @@ export interface paths {
                                 culprit: string | null;
                                 exceptionType: string;
                                 level: string;
-                                status: "unresolved" | "resolved" | "ignored";
+                                status: "unresolved" | "resolved" | "ignored" | "merged";
                                 /** @description custom | stacktrace | message */
                                 grouping: string;
                                 /** Format: date-time */
@@ -7889,6 +7894,11 @@ export interface paths {
                                     name: string;
                                     email: string;
                                 } | null;
+                                /** @description Resolved: reopens only when the error happens in a release it was not seen in before */
+                                resolvedInNextRelease: boolean;
+                                ignoreUntil: string | null;
+                                ignoreUntilTimesSeen: number | null;
+                                mergedInto: string | null;
                             };
                             stats: {
                                 /** @description hourly, last 14 days */
@@ -7991,7 +8001,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Change status and/or assignee. Resolved issues that occur again are reopened automatically (regression). */
+        /** @description Change status and/or assignee. Resolved issues that occur again are reopened automatically (regression); with `inNextRelease` only when they occur in a release they were not seen in before. Ignored issues reopen after `ignoreUntil` or `ignoreForEvents` more events (ADR 0043). */
         patch: {
             parameters: {
                 query?: never;
@@ -8006,6 +8016,12 @@ export interface paths {
                     "application/json": {
                         status?: "unresolved" | "resolved" | "ignored";
                         assigneeId?: string | null;
+                        /** @description With status resolved */
+                        inNextRelease?: boolean;
+                        /** Format: date-time */
+                        ignoreUntil?: string;
+                        /** @description With status ignored */
+                        ignoreForEvents?: number;
                     };
                 };
             };
@@ -8026,7 +8042,7 @@ export interface paths {
                                 culprit: string | null;
                                 exceptionType: string;
                                 level: string;
-                                status: "unresolved" | "resolved" | "ignored";
+                                status: "unresolved" | "resolved" | "ignored" | "merged";
                                 /** @description custom | stacktrace | message */
                                 grouping: string;
                                 /** Format: date-time */
@@ -8045,6 +8061,11 @@ export interface paths {
                                     name: string;
                                     email: string;
                                 } | null;
+                                /** @description Resolved: reopens only when the error happens in a release it was not seen in before */
+                                resolvedInNextRelease: boolean;
+                                ignoreUntil: string | null;
+                                ignoreUntilTimesSeen: number | null;
+                                mergedInto: string | null;
                             };
                         };
                     };
@@ -8372,6 +8393,151 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/issues/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Merge issues that are the same bug into `into` (ADR 0043). Their events, counts and history are shown with it, and new events of the merged issues are counted there. Merging cannot be undone. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        into: string;
+                        issueIds: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                title: string;
+                                culprit: string | null;
+                                exceptionType: string;
+                                level: string;
+                                status: "unresolved" | "resolved" | "ignored" | "merged";
+                                /** @description custom | stacktrace | message */
+                                grouping: string;
+                                /** Format: date-time */
+                                firstSeen: string;
+                                /** Format: date-time */
+                                lastSeen: string;
+                                timesSeen: number;
+                                firstRelease: string | null;
+                                lastRelease: string | null;
+                                environments: string[];
+                                resolvedAt: string | null;
+                                regressedAt: string | null;
+                                assignee: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    email: string;
+                                } | null;
+                                /** @description Resolved: reopens only when the error happens in a release it was not seen in before */
+                                resolvedInNextRelease: boolean;
+                                ignoreUntil: string | null;
+                                ignoreUntilTimesSeen: number | null;
+                                mergedInto: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;

@@ -7,6 +7,7 @@ import { audit } from '../services/audit.ts';
 
 const DAY = 86_400_000;
 const Status = Type.Union([Type.Literal('unresolved'), Type.Literal('resolved'), Type.Literal('ignored')]);
+const StoredStatus = Type.Union([Type.Literal('unresolved'), Type.Literal('resolved'), Type.Literal('ignored'), Type.Literal('merged')]);
 const Person = Type.Object({ id: Uuid, name: Type.String(), email: Type.String() });
 
 const Issue = Type.Object({
@@ -16,7 +17,7 @@ const Issue = Type.Object({
   culprit: Nullable(Type.String()),
   exceptionType: Type.String(),
   level: Type.String(),
-  status: Status,
+  status: StoredStatus,
   grouping: Type.String({ description: 'custom | stacktrace | message' }),
   firstSeen: DateTime,
   lastSeen: DateTime,
@@ -27,6 +28,10 @@ const Issue = Type.Object({
   resolvedAt: Nullable(DateTime),
   regressedAt: Nullable(DateTime),
   assignee: Nullable(Person),
+  resolvedInNextRelease: Type.Boolean({ description: 'Resolved: reopens only when the error happens in a release it was not seen in before' }),
+  ignoreUntil: Nullable(DateTime),
+  ignoreUntilTimesSeen: Nullable(Type.Integer({ description: 'Ignored: reopens when timesSeen reaches this' })),
+  mergedInto: Nullable(Uuid),
 });
 
 const ErrorEvent = Type.Object({
@@ -89,9 +94,13 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
     return tracked ? { sampled: recent.length, tracked, ended } : null;
   }
 
-  async function withAssignees<T extends { assigneeId: string | null }>(items: T[]) {
+  async function withAssignees<T extends { assigneeId: string | null; resolvedReleases: string[] | null }>(items: T[]) {
     const map = await people(items.map((i) => i.assigneeId));
-    return items.map(({ assigneeId, ...rest }) => ({ ...rest, assignee: assigneeId ? (map.get(assigneeId) ?? null) : null }));
+    return items.map(({ assigneeId, resolvedReleases, ...rest }) => ({
+      ...rest,
+      resolvedInNextRelease: resolvedReleases !== null,
+      assignee: assigneeId ? (map.get(assigneeId) ?? null) : null,
+    }));
   }
   /** Resolves an issue id to its project and checks the caller's permission there (404 when not visible). */
   async function issueAccess(req: Parameters<typeof projectAccess>[0], issueId: string, perm: 'telemetry:read' | 'issue:manage') {
@@ -237,9 +246,19 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
     {
       schema: {
         tags: ['issues'],
-        description: 'Change status and/or assignee. Resolved issues that occur again are reopened automatically (regression).',
+        description:
+          'Change status and/or assignee. Resolved issues that occur again are reopened automatically (regression); with `inNextRelease` only when they occur in a release they were not seen in before. Ignored issues reopen after `ignoreUntil` or `ignoreForEvents` more events (ADR 0043).',
         params: IdParams('issueId'),
-        body: Type.Object({ status: Type.Optional(Status), assigneeId: Type.Optional(Nullable(Uuid)) }, { minProperties: 1 }),
+        body: Type.Object(
+          {
+            status: Type.Optional(Status),
+            assigneeId: Type.Optional(Nullable(Uuid)),
+            inNextRelease: Type.Optional(Type.Boolean({ description: 'With status resolved' })),
+            ignoreUntil: Type.Optional(DateTime),
+            ignoreForEvents: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000, description: 'With status ignored' })),
+          },
+          { minProperties: 1 },
+        ),
         response: { 200: Type.Object({ data: Issue }), ...errorResponses },
       },
     },
@@ -251,10 +270,26 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
         });
         if (!m) throw new AppError('VALIDATION_FAILED', 'The assignee must be a member of this organization');
       }
+      const b = req.body;
+      if (b.inNextRelease && b.status !== 'resolved') throw new AppError('VALIDATION_FAILED', '`inNextRelease` needs status resolved');
+      if ((b.ignoreUntil || b.ignoreForEvents) && b.status !== 'ignored') throw new AppError('VALIDATION_FAILED', '`ignoreUntil` and `ignoreForEvents` need status ignored');
+      if (b.ignoreUntil && b.ignoreForEvents) throw new AppError('VALIDATION_FAILED', 'Use either `ignoreUntil` or `ignoreForEvents`');
+      if (b.ignoreUntil && Date.parse(b.ignoreUntil) <= Date.now()) throw new AppError('VALIDATION_FAILED', '`ignoreUntil` must be in the future');
+      let resolvedReleases: string[] | undefined;
+      if (b.inNextRelease) {
+        const issue = await s.issues.get(scope, req.params.issueId);
+        if (!issue) throw notFound('Issue');
+        resolvedReleases = [...new Set([...(await s.issues.releasesOf(scope, issue.id)), ...(issue.lastRelease ? [issue.lastRelease] : [])])].sort();
+        if (!resolvedReleases.length)
+          throw new AppError('VALIDATION_FAILED', 'This error has no release information, so it cannot be resolved in the next release. Set `release` in the SDK, or resolve it now.');
+      }
       const actor = req.principal?.kind === 'user' ? req.principal.userId : null;
       const updated = await s.issues.update(scope, req.params.issueId, actor, {
-        ...(req.body.status ? { status: req.body.status } : {}),
-        ...(req.body.assigneeId !== undefined ? { assigneeId: req.body.assigneeId } : {}),
+        ...(b.status ? { status: b.status } : {}),
+        ...(b.assigneeId !== undefined ? { assigneeId: b.assigneeId } : {}),
+        ...(resolvedReleases ? { resolvedReleases } : {}),
+        ...(b.ignoreUntil ? { ignoreUntil: new Date(b.ignoreUntil) } : {}),
+        ...(b.ignoreForEvents ? { ignoreForEvents: b.ignoreForEvents } : {}),
       });
       if (!updated) throw notFound('Issue');
       await audit(s.prisma, req, {
@@ -265,6 +300,37 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
         metadata: req.body,
       });
       return { data: (await withAssignees([updated]))[0]! };
+    },
+  );
+
+  app.post(
+    '/projects/:projectId/issues/merge',
+    {
+      schema: {
+        tags: ['issues'],
+        description:
+          'Merge issues that are the same bug into `into` (ADR 0043). Their events, counts and history are shown with it, and new events of the merged issues are counted there. Merging cannot be undone.',
+        params: IdParams('projectId'),
+        body: Type.Object({ into: Uuid, issueIds: Type.Array(Uuid, { minItems: 1, maxItems: 50 }) }),
+        response: { 200: Type.Object({ data: Issue }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const { project } = await projectAccess(req, s, req.params.projectId, 'issue:manage');
+      const scope = { organizationId: project.organizationId, projectId: project.id };
+      const sources = req.body.issueIds.filter((id) => id !== req.body.into);
+      if (!sources.length) throw new AppError('VALIDATION_FAILED', 'Choose at least one other issue to merge');
+      const actor = req.principal?.kind === 'user' ? req.principal.userId : null;
+      const merged = await s.issues.merge(scope, req.body.into, sources, actor);
+      if (!merged) throw notFound('Issue');
+      await audit(s.prisma, req, {
+        organizationId: scope.organizationId,
+        action: 'issue.merged',
+        targetType: 'issue',
+        targetId: merged.id,
+        metadata: { issueIds: sources },
+      });
+      return { data: (await withAssignees([merged]))[0]! };
     },
   );
 

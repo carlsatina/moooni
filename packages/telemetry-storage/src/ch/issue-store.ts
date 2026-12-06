@@ -1,7 +1,7 @@
 import { decodeCursor, encodeCursor } from '@moooni/shared';
 import type { NormalizedEvent } from '@moooni/telemetry-schema';
 import type { TenantScope } from '../types.ts';
-import type { ErrorEventRecord, GroupedErrorEvent, IssueStatus, IssueStore, IssueListQuery, SessionError } from '../issue-types.ts';
+import type { ErrorEventRecord, GroupedErrorEvent, IssueStatusPatch, IssueStore, IssueListQuery, SessionError } from '../issue-types.ts';
 import type { PgIssueStore } from '../pg/issue-store.ts';
 import { type ClickHouseClient, Params, chTime, iso, nz, rows } from './client.ts';
 import { dedupToken, freshEvents } from './dedup.ts';
@@ -34,7 +34,7 @@ export class ChIssueStore implements IssueStore {
   }
 
   async record(events: GroupedErrorEvent[]) {
-    if (events.length === 0) return { stored: 0, newIssues: [], regressed: [] };
+    if (events.length === 0) return { stored: 0, newIssues: [], regressed: [], issueIds: new Map<string, string>() };
     const res = await this.#pg.recordWithIssueIds(events);
     const byEvent = new Map(events.map((g) => [`${g.event.projectId}/${g.event.eventId}`, g]));
     // Occurrences PostgreSQL found under another timestamp are not written again (ADR 0041).
@@ -53,7 +53,7 @@ export class ChIssueStore implements IssueStore {
     });
     if (values.length)
       await this.#ch.insert({ table: 'error_events', values, format: 'JSONEachRow', clickhouse_settings: { insert_deduplication_token: dedupToken(fresh) } });
-    return { stored: res.stored, newIssues: res.newIssues, regressed: res.regressed };
+    return { stored: res.stored, newIssues: res.newIssues, regressed: res.regressed, issueIds: res.issueIds };
   }
 
   list(q: IssueListQuery) {
@@ -65,8 +65,17 @@ export class ChIssueStore implements IssueStore {
   findProject(issueId: string) {
     return this.#pg.findProject(issueId);
   }
-  update(scope: TenantScope, issueId: string, actorId: string | null, patch: { status?: IssueStatus; assigneeId?: string | null }) {
+  update(scope: TenantScope, issueId: string, actorId: string | null, patch: IssueStatusPatch) {
     return this.#pg.update(scope, issueId, actorId, patch);
+  }
+  merge(scope: TenantScope, targetId: string, sourceIds: string[], actorId: string | null) {
+    return this.#pg.merge(scope, targetId, sourceIds, actorId);
+  }
+  async releasesOf(scope: TenantScope, issueId: string) {
+    const p = new Params();
+    const w = await this.#scope(scope, issueId, p);
+    const r = await rows<{ v: string }>(this.#ch, `SELECT DISTINCT release v FROM error_events WHERE ${w} AND release != '' LIMIT 1000`, p);
+    return r.map((x) => x.v);
   }
   comment(scope: TenantScope, issueId: string, actorId: string, text: string) {
     return this.#pg.comment(scope, issueId, actorId, text);
@@ -81,14 +90,16 @@ export class ChIssueStore implements IssueStore {
     return this.#pg.statuses(issueIds);
   }
 
-  #scope(scope: TenantScope, issueId: string, p: Params): string {
-    return `organization_id = ${p.add(scope.organizationId, 'UUID')} AND project_id = ${p.add(scope.projectId, 'UUID')} AND issue_id = ${p.add(issueId, 'UUID')}`;
+  /** Occurrences of the issue and of the issues merged into it (ADR 0043). */
+  async #scope(scope: TenantScope, issueId: string, p: Params): Promise<string> {
+    const ids = await this.#pg.mergedIds(issueId);
+    return `organization_id = ${p.add(scope.organizationId, 'UUID')} AND project_id = ${p.add(scope.projectId, 'UUID')} AND issue_id IN ${p.add(ids, 'Array(UUID)')}`;
   }
 
   async stats(scope: TenantScope, issueId: string, from: Date) {
     // The hourly series comes from PostgreSQL (issue_hourly); users, releases and environments from the occurrences.
     const p = new Params();
-    const w = this.#scope(scope, issueId, p);
+    const w = await this.#scope(scope, issueId, p);
     const [base, users, releases, envs] = await Promise.all([
       this.#pg.stats(scope, issueId, from),
       rows<{ n: number; s: number }>(this.#ch, `SELECT uniqExactIf(user_id, user_id != '') n, uniqExactIf(session_id, session_id != '') s FROM error_events WHERE ${w}`, p),
@@ -106,7 +117,7 @@ export class ChIssueStore implements IssueStore {
 
   async events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number) {
     const p = new Params();
-    let w = this.#scope(scope, issueId, p);
+    let w = await this.#scope(scope, issueId, p);
     if (cursor) {
       const [ts, id] = decodeCursor(cursor, 2);
       w += ` AND (ts, event_id) < (${p.time(Date.parse(String(ts)))}, ${p.add(String(id), 'UUID')})`;
@@ -120,7 +131,8 @@ export class ChIssueStore implements IssueStore {
 
   async event(scope: TenantScope, issueId: string, eventId: string) {
     const p = new Params();
-    const [r] = await rows(this.#ch, `SELECT ${EVENT_COLS} FROM error_events WHERE ${this.#scope(scope, issueId, p)} AND event_id = ${p.add(eventId, 'UUID')} LIMIT 1`, p);
+    const w = await this.#scope(scope, issueId, p);
+    const [r] = await rows(this.#ch, `SELECT ${EVENT_COLS} FROM error_events WHERE ${w} AND event_id = ${p.add(eventId, 'UUID')} LIMIT 1`, p);
     return r ? toEvent(r) : null;
   }
 
@@ -147,10 +159,11 @@ export class ChIssueStore implements IssueStore {
 
   async issueSessions(scope: TenantScope, issueId: string, limit: number) {
     const p = new Params();
+    const w = await this.#scope(scope, issueId, p);
     const r = await rows<{ sid: string; ms: string }>(
       this.#ch,
       `SELECT session_id sid, toUnixTimestamp64Milli(max(ts)) ms FROM error_events
-       WHERE ${this.#scope(scope, issueId, p)} AND session_id != ''
+       WHERE ${w} AND session_id != ''
        GROUP BY session_id ORDER BY max(ts) DESC LIMIT ${p.add(limit, 'UInt32')}`,
       p,
     );

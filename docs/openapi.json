@@ -17592,6 +17592,10 @@
                           "resolvedAt",
                           "regressedAt",
                           "assignee",
+                          "resolvedInNextRelease",
+                          "ignoreUntil",
+                          "ignoreUntilTimesSeen",
+                          "mergedInto",
                           "hourly"
                         ],
                         "properties": {
@@ -17640,6 +17644,12 @@
                                 "type": "string",
                                 "enum": [
                                   "ignored"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "merged"
                                 ]
                               }
                             ]
@@ -17728,6 +17738,43 @@
                                     "type": "string"
                                   }
                                 }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "resolvedInNextRelease": {
+                            "type": "boolean",
+                            "description": "Resolved: reopens only when the error happens in a release it was not seen in before"
+                          },
+                          "ignoreUntil": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "ignoreUntilTimesSeen": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "description": "Ignored: reopens when timesSeen reaches this"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "mergedInto": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "uuid"
                               },
                               {
                                 "type": "null"
@@ -17948,7 +17995,11 @@
                         "environments",
                         "resolvedAt",
                         "regressedAt",
-                        "assignee"
+                        "assignee",
+                        "resolvedInNextRelease",
+                        "ignoreUntil",
+                        "ignoreUntilTimesSeen",
+                        "mergedInto"
                       ],
                       "properties": {
                         "id": {
@@ -17996,6 +18047,12 @@
                               "type": "string",
                               "enum": [
                                 "ignored"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "merged"
                               ]
                             }
                           ]
@@ -18084,6 +18141,43 @@
                                   "type": "string"
                                 }
                               }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "resolvedInNextRelease": {
+                          "type": "boolean",
+                          "description": "Resolved: reopens only when the error happens in a release it was not seen in before"
+                        },
+                        "ignoreUntil": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "ignoreUntilTimesSeen": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "description": "Ignored: reopens when timesSeen reaches this"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "mergedInto": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid"
                             },
                             {
                               "type": "null"
@@ -18349,7 +18443,7 @@
         "tags": [
           "issues"
         ],
-        "description": "Change status and/or assignee. Resolved issues that occur again are reopened automatically (regression).",
+        "description": "Change status and/or assignee. Resolved issues that occur again are reopened automatically (regression); with `inNextRelease` only when they occur in a release they were not seen in before. Ignored issues reopen after `ignoreUntil` or `ignoreForEvents` more events (ADR 0043).",
         "requestBody": {
           "required": true,
           "content": {
@@ -18389,6 +18483,20 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "inNextRelease": {
+                    "type": "boolean",
+                    "description": "With status resolved"
+                  },
+                  "ignoreUntil": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "ignoreForEvents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000,
+                    "description": "With status ignored"
                   }
                 },
                 "minProperties": 1
@@ -18437,7 +18545,11 @@
                         "environments",
                         "resolvedAt",
                         "regressedAt",
-                        "assignee"
+                        "assignee",
+                        "resolvedInNextRelease",
+                        "ignoreUntil",
+                        "ignoreUntilTimesSeen",
+                        "mergedInto"
                       ],
                       "properties": {
                         "id": {
@@ -18485,6 +18597,12 @@
                               "type": "string",
                               "enum": [
                                 "ignored"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "merged"
                               ]
                             }
                           ]
@@ -18573,6 +18691,43 @@
                                   "type": "string"
                                 }
                               }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "resolvedInNextRelease": {
+                          "type": "boolean",
+                          "description": "Resolved: reopens only when the error happens in a release it was not seen in before"
+                        },
+                        "ignoreUntil": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "ignoreUntilTimesSeen": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "description": "Ignored: reopens when timesSeen reaches this"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "mergedInto": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid"
                             },
                             {
                               "type": "null"
@@ -19270,6 +19425,421 @@
                         "attributes": {
                           "type": "object",
                           "additionalProperties": {}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{projectId}/issues/merge": {
+      "post": {
+        "tags": [
+          "issues"
+        ],
+        "description": "Merge issues that are the same bug into `into` (ADR 0043). Their events, counts and history are shown with it, and new events of the merged issues are counted there. Merging cannot be undone.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "into",
+                  "issueIds"
+                ],
+                "properties": {
+                  "into": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "issueIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "projectId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "projectId",
+                        "title",
+                        "culprit",
+                        "exceptionType",
+                        "level",
+                        "status",
+                        "grouping",
+                        "firstSeen",
+                        "lastSeen",
+                        "timesSeen",
+                        "firstRelease",
+                        "lastRelease",
+                        "environments",
+                        "resolvedAt",
+                        "regressedAt",
+                        "assignee",
+                        "resolvedInNextRelease",
+                        "ignoreUntil",
+                        "ignoreUntilTimesSeen",
+                        "mergedInto"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "projectId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "culprit": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "exceptionType": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "unresolved"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "resolved"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "ignored"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "merged"
+                              ]
+                            }
+                          ]
+                        },
+                        "grouping": {
+                          "type": "string",
+                          "description": "custom | stacktrace | message"
+                        },
+                        "firstSeen": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "lastSeen": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "timesSeen": {
+                          "type": "integer"
+                        },
+                        "firstRelease": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "lastRelease": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "environments": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "resolvedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "regressedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "assignee": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "id",
+                                "name",
+                                "email"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "email": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "resolvedInNextRelease": {
+                          "type": "boolean",
+                          "description": "Resolved: reopens only when the error happens in a release it was not seen in before"
+                        },
+                        "ignoreUntil": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "ignoreUntilTimesSeen": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "description": "Ignored: reopens when timesSeen reaches this"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "mergedInto": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       }
                     }

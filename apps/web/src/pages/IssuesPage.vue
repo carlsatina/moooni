@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useInfiniteQuery } from '@tanstack/vue-query';
 import { refDebounced } from '@vueuse/core';
-import { Bug, Search } from '@lucide/vue';
+import { Bug, GitMerge, Search, X } from '@lucide/vue';
 import { api, unwrap, type IssueStatus } from '@/lib/api';
 import { useProjectSelection } from '@/composables/useProjectSelection';
 import { useAuth } from '@/stores/auth';
@@ -12,6 +12,8 @@ import PageHeader from '@/components/app/PageHeader.vue';
 import EmptyState from '@/components/app/EmptyState.vue';
 import ErrorState from '@/components/app/ErrorState.vue';
 import Sparkline from '@/components/app/Sparkline.vue';
+import MergeIssuesDialog from '@/components/app/MergeIssuesDialog.vue';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -70,6 +72,19 @@ const issues = useInfiniteQuery({
   refetchInterval: () => (document.hidden ? false : 30_000),
 });
 const rows = computed(() => issues.data.value?.pages.flatMap((p) => p.data) ?? []);
+// Selection for merging (ADR 0043); cleared when the list changes.
+const canManage = computed(() => auth.can('issue:manage'));
+const selected = ref<string[]>([]);
+watch([projectId, query], () => (selected.value = []));
+const toggle = (id: string, on: boolean) => (selected.value = on ? [...selected.value, id] : selected.value.filter((x) => x !== id));
+const selectedIssues = computed(() => rows.value.filter((i) => selected.value.includes(i.id)));
+const merging = ref(false);
+/** "Resolved in next release", "Ignored until …" (ADR 0043). */
+function statusLabel(i: (typeof rows.value)[number]): string {
+  if (i.status === 'resolved' && i.resolvedInNextRelease) return 'resolved in next release';
+  if (i.status === 'ignored' && (i.ignoreUntil || i.ignoreUntilTimesSeen !== null)) return 'ignored for now';
+  return i.status;
+}
 const levelClass: Record<string, string> = { fatal: 'bg-red-600', error: 'bg-red-500', warning: 'bg-amber-500' };
 </script>
 
@@ -115,6 +130,13 @@ const levelClass: Record<string, string> = { fatal: 'bg-red-600', error: 'bg-red
 
     <ErrorState v-if="issues.error.value" :error="issues.error.value" class="mb-3" />
     <div class="overflow-hidden rounded-xl border bg-card">
+      <div v-if="selected.length" class="flex items-center gap-3 border-b bg-accent/40 px-4 py-2 text-sm" data-testid="issue-selection">
+        <span class="font-medium">{{ selected.length }} selected</span>
+        <Button size="sm" variant="outline" :disabled="selected.length < 2" :title="selected.length < 2 ? 'Select at least two issues to merge' : undefined" @click="merging = true">
+          <GitMerge class="size-4" /> Merge…
+        </Button>
+        <Button size="sm" variant="ghost" class="ml-auto" @click="selected = []"><X class="size-4" /> Clear</Button>
+      </div>
       <div class="grid grid-cols-[1fr_7rem_6rem_8rem] gap-4 border-b px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground max-md:hidden">
         <span>Issue</span><span>Last 24 h</span><span class="text-right">Events</span><span>Assignee</span>
       </div>
@@ -127,6 +149,13 @@ const levelClass: Record<string, string> = { fatal: 'bg-red-600', error: 'bg-red
         class="grid grid-cols-[1fr_7rem_6rem_8rem] items-center gap-4 border-b px-4 py-3 last:border-b-0 hover:bg-accent/40 max-md:grid-cols-1 max-md:gap-1"
       >
         <div class="flex min-w-0 gap-3">
+          <span v-if="canManage" class="-my-1 -ml-1 flex items-start p-1" @click.stop.prevent>
+            <Checkbox
+              :model-value="selected.includes(i.id)"
+              :aria-label="`Select ${i.exceptionType}`"
+              @update:model-value="(v) => toggle(i.id, v === true)"
+            />
+          </span>
           <span class="mt-1.5 size-2 shrink-0 rounded-full" :class="levelClass[i.level] ?? 'bg-red-500'" :title="i.level" />
           <div class="min-w-0">
             <div class="truncate font-medium">
@@ -137,7 +166,7 @@ const levelClass: Record<string, string> = { fatal: 'bg-red-600', error: 'bg-red
               <span v-if="i.culprit" class="truncate font-mono">{{ i.culprit }}</span>
               <span>{{ timeAgo(i.lastSeen) }} · first {{ timeAgo(i.firstSeen) }}</span>
               <span v-if="i.regressedAt && i.status === 'unresolved'" class="rounded bg-amber-500/15 px-1.5 text-amber-700 dark:text-amber-300">Regressed</span>
-              <span v-if="i.status !== 'unresolved'" class="rounded bg-muted px-1.5 capitalize">{{ i.status }}</span>
+              <span v-if="i.status !== 'unresolved'" class="rounded bg-muted px-1.5 first-letter:uppercase">{{ statusLabel(i) }}</span>
               <span v-if="i.lastRelease">{{ i.lastRelease }}</span>
             </div>
           </div>
@@ -150,5 +179,6 @@ const levelClass: Record<string, string> = { fatal: 'bg-red-600', error: 'bg-red
         <Button variant="ghost" size="sm" :disabled="issues.isFetchingNextPage.value" @click="issues.fetchNextPage()">Load more</Button>
       </div>
     </div>
+    <MergeIssuesDialog v-if="projectId" v-model:open="merging" :project-id="projectId" :issues="selectedIssues" @merged="selected = []" />
   </template>
 </template>

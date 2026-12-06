@@ -48,7 +48,7 @@ test('error issue: appears grouped, resolve with a comment', async ({ page }) =>
   await page.getByLabel('Comment').fill('Gateway config fixed in 1.2.1');
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
   await expect(page.getByText('Gateway config fixed in 1.2.1')).toBeVisible();
-  await page.getByRole('button', { name: 'Resolve' }).click();
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reopen' })).toBeVisible();
   await page.screenshot({ path: 'test-results/issue-detail.png', fullPage: true });
 

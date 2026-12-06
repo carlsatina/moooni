@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, EyeOff, RotateCcw } from '@lucide/vue';
+import { ArrowLeft, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, EyeOff, GitMerge, RotateCcw } from '@lucide/vue';
+import { useRouter } from 'vue-router';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { api, errorMessage, unwrap, type IssueStatus } from '@/lib/api';
 import { useAuth } from '@/stores/auth';
 import { formatDateTime, formatNumber, formatPercent, timeAgo } from '@/lib/format';
@@ -54,8 +56,9 @@ const members = useQuery({
 });
 
 const actionError = ref('');
+type PatchBody = { status?: IssueStatus; assigneeId?: string | null; inNextRelease?: boolean; ignoreUntil?: string; ignoreForEvents?: number };
 const patch = useMutation({
-  mutationFn: (body: { status?: IssueStatus; assigneeId?: string | null }) =>
+  mutationFn: (body: PatchBody) =>
     unwrap(api.PATCH('/api/v1/issues/{issueId}', { params: { path: { issueId: props.issueId } }, body })),
   onSuccess: () => {
     actionError.value = '';
@@ -65,6 +68,29 @@ const patch = useMutation({
   },
   onError: (e) => (actionError.value = errorMessage(e)),
 });
+const HOUR = 3_600_000;
+const ignoreFor = (ms: number) => patch.mutate({ status: 'ignored', ignoreUntil: new Date(Date.now() + ms).toISOString() });
+const ignoreCount = (n: number) => patch.mutate({ status: 'ignored', ignoreForEvents: n });
+/** "Ignored until …" / "Resolved in next release" (ADR 0043). */
+const statusDetail = computed(() => {
+  const i = issue.data.value?.data;
+  if (!i) return null;
+  if (i.status === 'resolved' && i.resolvedInNextRelease) return `Resolved in next release${i.lastRelease ? ` (after ${i.lastRelease})` : ''}`;
+  if (i.status === 'ignored' && i.ignoreUntil) return `Ignored until ${formatDateTime(i.ignoreUntil)}`;
+  if (i.status === 'ignored' && i.ignoreUntilTimesSeen !== null) {
+    const left = Math.max(1, i.ignoreUntilTimesSeen - i.timesSeen);
+    return `Ignored for ${formatNumber(left)} more ${left === 1 ? 'event' : 'events'}`;
+  }
+  return null;
+});
+// A merged issue lives on in the one it was merged into.
+const router = useRouter();
+watch(
+  () => issue.data.value?.data,
+  (i) => {
+    if (i?.status === 'merged' && i.mergedInto) router.replace(`/issues/${i.mergedInto}`);
+  },
+);
 const assignee = ref('none');
 watch(() => issue.data.value?.data.assignee?.id, (id) => (assignee.value = id ?? 'none'), { immediate: true });
 function onAssign(v: unknown) {
@@ -106,7 +132,9 @@ const outcome = computed(() => {
   const scope = o.sampled < (issue.data.value?.stats.sessions ?? 0) ? `the ${formatNumber(o.sampled)} most recent sessions` : 'the sessions';
   return { share, title: `${formatNumber(o.ended)} of ${formatNumber(o.tracked)} visits with website analytics (of ${scope}) had no page view or event after this error` };
 });
-const statusLabel: Record<string, string> = { first_seen: 'First seen', regressed: 'Regressed', status: 'Status changed', assigned: 'Assigned', comment: 'Comment' };
+const statusLabel: Record<string, string> = {
+  first_seen: 'First seen', regressed: 'Regressed', unignored: 'Back after ignore', status: 'Status changed', assigned: 'Assigned', comment: 'Comment', merged: 'Merged',
+};
 </script>
 
 <template>
@@ -119,7 +147,7 @@ const statusLabel: Record<string, string> = { first_seen: 'First seen', regresse
         <h1 class="break-words text-xl font-semibold">{{ issue.data.value.data.title }}</h1>
         <p v-if="issue.data.value.data.culprit" class="mt-1 font-mono text-sm text-muted-foreground">{{ issue.data.value.data.culprit }}</p>
         <div class="mt-2 flex flex-wrap gap-2 text-xs">
-          <span class="rounded bg-muted px-2 py-0.5 capitalize">{{ issue.data.value.data.status }}</span>
+          <span class="rounded bg-muted px-2 py-0.5" :class="statusDetail ? '' : 'capitalize'" data-testid="issue-status">{{ statusDetail ?? issue.data.value.data.status }}</span>
           <span v-if="issue.data.value.data.regressedAt && issue.data.value.data.status === 'unresolved'" class="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700 dark:text-amber-300">Regressed {{ timeAgo(issue.data.value.data.regressedAt) }}</span>
           <span class="rounded bg-muted px-2 py-0.5 capitalize">{{ issue.data.value.data.level }}</span>
           <span class="rounded bg-muted px-2 py-0.5" title="How this issue was grouped">grouped by {{ issue.data.value.data.grouping }}</span>
@@ -135,8 +163,38 @@ const statusLabel: Record<string, string> = { first_seen: 'First seen', regresse
           </SelectContent>
         </Select>
         <template v-if="issue.data.value.data.status === 'unresolved'">
-          <Button @click="patch.mutate({ status: 'resolved' })"><CheckCircle2 class="size-4" /> Resolve</Button>
-          <Button variant="outline" @click="patch.mutate({ status: 'ignored' })"><EyeOff class="size-4" /> Ignore</Button>
+          <div class="flex">
+            <Button class="rounded-r-none" @click="patch.mutate({ status: 'resolved' })"><CheckCircle2 class="size-4" /> Resolve</Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger as-child>
+                <Button class="rounded-l-none border-l border-primary-foreground/20 px-2" aria-label="More ways to resolve"><ChevronDown class="size-4" /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" class="w-64">
+                <DropdownMenuItem @select="patch.mutate({ status: 'resolved' })">
+                  <div><div>Resolve now</div><div class="text-xs text-muted-foreground">Reopens if it happens again</div></div>
+                </DropdownMenuItem>
+                <DropdownMenuItem @select="patch.mutate({ status: 'resolved', inNextRelease: true })">
+                  <div><div>Resolve in next release</div><div class="text-xs text-muted-foreground">Reopens only in a release it was not seen in{{ issue.data.value.data.lastRelease ? ` (after ${issue.data.value.data.lastRelease})` : '' }}</div></div>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child>
+              <Button variant="outline"><EyeOff class="size-4" /> Ignore <ChevronDown class="size-4" /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" class="w-60">
+              <DropdownMenuItem @select="patch.mutate({ status: 'ignored' })">Ignore forever</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel class="text-xs font-normal text-muted-foreground">Until it happens after</DropdownMenuLabel>
+              <DropdownMenuItem @select="ignoreFor(HOUR)">1 hour</DropdownMenuItem>
+              <DropdownMenuItem @select="ignoreFor(24 * HOUR)">24 hours</DropdownMenuItem>
+              <DropdownMenuItem @select="ignoreFor(7 * 24 * HOUR)">7 days</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel class="text-xs font-normal text-muted-foreground">Until it happens again</DropdownMenuLabel>
+              <DropdownMenuItem v-for="n in [10, 100, 1000]" :key="n" @select="ignoreCount(n)">{{ formatNumber(n) }} more times</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </template>
         <Button v-else variant="outline" @click="patch.mutate({ status: 'unresolved' })"><RotateCcw class="size-4" /> Reopen</Button>
       </div>
@@ -224,6 +282,14 @@ const statusLabel: Record<string, string> = { first_seen: 'First seen', regresse
               <p v-if="a.kind === 'comment'" class="mt-0.5 whitespace-pre-wrap break-words">{{ a.data.text }}</p>
               <p v-else-if="a.kind === 'status'" class="mt-0.5">{{ a.data.from }} → {{ a.data.to }}</p>
               <p v-else-if="a.kind === 'regressed' && a.data.release" class="mt-0.5">in {{ a.data.release }}</p>
+              <p v-else-if="a.kind === 'unignored'" class="mt-0.5">{{ a.data.reason === 'count' ? 'reached its event count' : 'happened after the ignore period' }}</p>
+              <p v-else-if="a.kind === 'assigned' && a.data.reason" class="mt-0.5 text-xs text-muted-foreground">{{ a.data.reason }}</p>
+              <template v-else-if="a.kind === 'merged'">
+                <p v-if="a.data.into" class="mt-0.5">into <RouterLink :to="`/issues/${(a.data.into as { id: string }).id}`" class="text-primary hover:underline">{{ (a.data.into as { title: string }).title }}</RouterLink></p>
+                <ul v-else class="mt-0.5 space-y-0.5">
+                  <li v-for="m in a.data.issues as { id: string; title: string }[]" :key="m.id" class="flex items-start gap-1"><GitMerge class="mt-0.5 size-3 shrink-0 text-muted-foreground" />{{ m.title }}</li>
+                </ul>
+              </template>
             </li>
           </ol>
           <form v-if="canManage" class="mt-4 space-y-2" @submit.prevent="addComment.mutate()">
