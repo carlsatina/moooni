@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ArrowLeft, ChevronDown, ChevronRight, Trash2 } from '@lucide/vue';
 import { api, unwrap, type ContainerInfo } from '@/lib/api';
 import { useAuth } from '@/stores/auth';
 import { formatBytes, formatDateTime, formatPct, formatRate, formatUptime, timeAgo } from '@/lib/format';
+import { hiddenCount, isProblem, listContainers } from '@/lib/containers';
 import PageHeader from '@/components/app/PageHeader.vue';
 import ErrorState from '@/components/app/ErrorState.vue';
 import StatCard from '@/components/app/StatCard.vue';
@@ -69,7 +70,13 @@ const charts = computed(() => {
   ];
 });
 
-// Containers: expanding a row loads its series for the selected range.
+// Containers: running ones (and problems) by default, heaviest first; the choice is remembered in this browser.
+const SHOW_ALL_KEY = 'moooni.containers.showAll';
+const showAll = ref(localStorage.getItem(SHOW_ALL_KEY) === '1');
+watch(showAll, (v) => localStorage.setItem(SHOW_ALL_KEY, v ? '1' : '0'));
+const containers = computed(() => listContainers(s.value?.containerList ?? [], showAll.value));
+const hidden = computed(() => hiddenCount(s.value?.containerList ?? []));
+// Expanding a row loads its series for the selected range.
 const open = ref<string | null>(null);
 const containerSeries = useQuery({
   queryKey: ['container-metrics', path, open, range],
@@ -91,13 +98,13 @@ const containerCharts = computed(() => {
   ];
 });
 const stateClass = (c: ContainerInfo) =>
-  c.state === 'running'
-    ? c.health === 'unhealthy'
-      ? 'bg-red-500/15 text-red-700 dark:text-red-300'
-      : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-    : c.state === 'removed'
-      ? 'bg-muted text-muted-foreground'
-      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
+  isProblem(c)
+    ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+    : c.state === 'running'
+      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+      : c.state === 'removed'
+        ? 'bg-muted text-muted-foreground'
+        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
 
 async function remove() {
   await unwrap(api.DELETE('/api/v1/projects/{projectId}/servers/{serverId}', { params: { path: path.value } }));
@@ -205,16 +212,26 @@ async function remove() {
 
     <div class="mb-6 overflow-hidden rounded-xl border bg-card">
       <div class="flex items-center justify-between border-b px-4 py-3">
-        <h2 class="font-medium">Containers</h2>
-        <span class="text-xs text-muted-foreground">Seen in the last 24 h</span>
+        <div>
+          <h2 class="font-medium">Containers</h2>
+          <p class="text-xs text-muted-foreground">
+            {{ showAll ? 'Everything seen in the last 24 h' : 'Running and paused, heaviest first; problems always shown' }}
+          </p>
+        </div>
+        <Button v-if="hidden" variant="outline" size="sm" :aria-pressed="showAll" @click="showAll = !showAll">
+          {{ showAll ? 'Hide stopped' : `Show stopped (${hidden})` }}
+        </Button>
       </div>
       <p v-if="!s.containerList.length" class="p-6 text-center text-sm text-muted-foreground">
         {{ s.dockerEnabled ? (s.dockerAvailable ? 'No containers.' : 'The agent cannot reach Docker (socket permissions or socket proxy).') : 'The Docker module is turned off for this agent.' }}
       </p>
-      <template v-for="c in s.containerList" :key="c.id">
+      <p v-else-if="!containers.length" class="p-6 text-center text-sm text-muted-foreground">No running containers. {{ hidden }} stopped or removed in the last 24 h.</p>
+      <template v-for="c in containers" :key="c.id">
         <button
           class="grid w-full grid-cols-[1.25rem_minmax(10rem,1.5fr)_7rem_minmax(6rem,1fr)_minmax(6rem,1fr)_8rem_5rem] items-center gap-3 border-b px-4 py-2.5 text-left text-sm last:border-b-0 hover:bg-accent/40 max-lg:grid-cols-[1.25rem_1fr_7rem]"
           :aria-expanded="open === c.id"
+          :class="{ 'bg-red-500/5': isProblem(c) }"
+          data-testid="container-row"
           @click="open = open === c.id ? null : c.id"
         >
           <component :is="open === c.id ? ChevronDown : ChevronRight" class="size-4 text-muted-foreground" />
