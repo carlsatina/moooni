@@ -48,3 +48,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0041 | OpenTelemetry exceptions become errors | Accepted |
 | 0042 | Analytics → Sessions: individual visits | Accepted |
 | 0043 | Issue workflow: resolve in next release, ignore until, merge | Accepted |
+| 0044 | Issue ownership rules | Accepted |

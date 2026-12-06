@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { call, createCtx, createKey, createProject, drain, ingest, setupAdmin, type Ctx, type Session } from './helpers.ts';
+import { PASSWORD, call, createCtx, createKey, createProject, drain, ingest, login, setupAdmin, type Ctx, type Session } from './helpers.ts';
 
 let ctx: Ctx;
 let s: Session;
@@ -184,6 +184,47 @@ describe('error monitoring', () => {
     expect((await merge({ into: refund, issueIds: [foreign] })).statusCode).toBe(404);
     const audit = (await call(ctx, s, 'GET', `/api/v1/organizations/${s.orgId}/audit-logs`)).json().data;
     expect(audit.find((a: { action: string }) => a.action === 'issue.merged')).toMatchObject({ metadata: { issueIds: [voidId] } });
+  });
+
+  it('assigns new issues by ownership rules (ADR 0044)', async () => {
+    const owners = (rules: unknown[], as = s) => call(ctx, as, 'PUT', `/api/v1/projects/${project}/issue-owners`, { rules });
+    const dev = await call(ctx, s, 'POST', `/api/v1/organizations/${s.orgId}/members`, { email: 'dev@example.com', name: 'Dev', password: PASSWORD, role: 'DEVELOPER' });
+    expect(dev.statusCode, dev.body).toBe(201);
+    const devId = dev.json().data.userId as string;
+    expect((await owners([{ matchOn: 'path', pattern: 'x', assigneeId: randomUUID() }])).statusCode).toBe(400);
+    expect((await owners([{ matchOn: 'nope', pattern: 'x', assigneeId: devId }])).statusCode).toBe(400);
+    expect((await owners([{ matchOn: 'path', pattern: 'x', assigneeId: devId }], await login(ctx, 'dev@example.com'))).statusCode).toBe(403);
+    const set = await owners([
+      { matchOn: 'service', pattern: 'billing-*', assigneeId: s.userId },
+      { matchOn: 'path', pattern: 'app/dist/**', assigneeId: devId },
+    ]);
+    expect(set.statusCode, set.body).toBe(200);
+    expect(set.json().data.map((r: { assignee: { email: string } }) => r.assignee.email)).toEqual(['admin@example.com', 'dev@example.com']);
+    expect((await call(ctx, s, 'GET', `/api/v1/projects/${project}/issue-owners`)).json().data).toHaveLength(2);
+
+    // payments.js is under app/dist (second rule); the billing service matches the first rule first.
+    await send([errorEvent(), errorEvent({ service: 'billing-worker' }, { exceptions: [{ type: 'LedgerError', value: 'x', stacktrace: { frames: frames('post', 40) } }] })]);
+    await send([errorEvent({ service: 'web' }, { exceptions: [{ type: 'OtherError', value: 'x', stacktrace: { frames: [{ filename: 'lib/other.js', function: 'f', lineno: 1, in_app: true }] } }] })]);
+    await drain(ctx);
+    const list = (await issues()).data as { exceptionType: string; id: string; assignee: { id: string } | null }[];
+    const by = (t: string) => list.find((i) => i.exceptionType === t)!;
+    expect(by('CardDeclinedError').assignee?.id).toBe(devId);
+    expect(by('LedgerError').assignee?.id).toBe(s.userId);
+    expect(by('OtherError').assignee).toBeNull();
+    const act = (await call(ctx, s, 'GET', `/api/v1/issues/${by('CardDeclinedError').id}/activity`)).json().data;
+    expect(act.find((a: { kind: string }) => a.kind === 'assigned')).toMatchObject({ user: null, data: { assigneeId: devId, reason: 'Ownership rule: path app/dist/**' } });
+
+    // Rules apply to new issues only; existing issues keep their assignee.
+    await owners([{ matchOn: 'type', pattern: '*', assigneeId: s.userId }]);
+    await send([errorEvent()]);
+    await drain(ctx);
+    expect(((await issues()).data as typeof list).find((i) => i.exceptionType === 'CardDeclinedError')!.assignee?.id).toBe(devId);
+    // A member who leaves is skipped.
+    await owners([{ matchOn: 'type', pattern: '*', assigneeId: devId }]);
+    expect((await call(ctx, s, 'DELETE', `/api/v1/organizations/${s.orgId}/members/${devId}`)).statusCode).toBe(204);
+    await send([errorEvent({}, { exceptions: [{ type: 'AfterLeaveError', value: 'x', stacktrace: { frames: frames('later', 50) } }] })]);
+    await drain(ctx);
+    expect(((await issues()).data as typeof list).find((i) => i.exceptionType === 'AfterLeaveError')!.assignee).toBeNull();
   });
 
   it('rejects malformed errors per event and searches issues', async () => {

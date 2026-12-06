@@ -25,6 +25,21 @@ When one bug was grouped into several issues (for example thrown from two places
 disappear from the list; their events, counts and history are shown on the issue you kept, and new occurrences are
 counted there. Merging cannot be undone.
 
+## Owners
+
+Project → **Settings** → **Issue owners**: rules that assign new issues automatically. The first matching rule wins.
+
+| Match on | Looks at | Example |
+|---|---|---|
+| File path | the stack trace's files (in-app first) | `src/payments/**` |
+| URL | the request's path or route | `/checkout/*` |
+| Error type | the exception type | `*TimeoutError` |
+| Service | the service that sent the error | `billing-*` |
+
+A pattern without `*` matches anywhere (`payments`). `*` matches within one folder, `**` across folders. Matching
+ignores case. Rules apply to issues created after you save them; the issue's history shows which rule assigned it.
+Rules for people who left the organization are skipped. Details: [ADR 0044](../adr/0044-issue-ownership-rules.md).
+
 ## Impact (browser errors)
 
 For errors from the browser SDK, the issue shows **Sessions affected** (visits the error happened in) and the share of
@@ -34,5 +49,5 @@ visits that **left right after** it; each event shows the visit's **journey** up
 ## API
 
 `PATCH /api/v1/issues/{id}` with `status` and `inNextRelease`, `ignoreUntil` or `ignoreForEvents`;
-`POST /api/v1/projects/{id}/issues/merge` with `into` and `issueIds`. See the [REST API](api.md) and
+`POST /api/v1/projects/{id}/issues/merge` with `into` and `issueIds`; `GET`/`PUT /api/v1/projects/{id}/issue-owners`. See the [REST API](api.md) and
 [ADR 0043](../adr/0043-issue-workflow.md).

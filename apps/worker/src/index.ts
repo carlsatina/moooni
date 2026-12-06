@@ -26,7 +26,7 @@ import { AlertEngine } from './alerts/engine.ts';
 import { AlertRunner } from './alerts/runner.ts';
 import { NotificationSender } from '@moooni/notifications';
 import { SsrfGuard } from '@moooni/uptime';
-import { ErrorProcessor } from './errors/processor.ts';
+import { ErrorProcessor, prismaOwnerLookup } from './errors/processor.ts';
 import { SourceMapSymbolicator, prismaSourceMapLookup } from './errors/sourcemaps.ts';
 
 export { TelemetryWorker, SUPPORTED_EVENT_TYPES, prismaLiveProjects } from './telemetry-worker.ts';
@@ -95,6 +95,7 @@ export async function startWorker(
       issueStore,
       logger,
       new SourceMapSymbolicator(prismaSourceMapLookup(prisma), createArtifactStore(config.artifacts)),
+      prismaOwnerLookup(prisma),
     ),
     infra: new InfraProcessor(prisma, metricStore),
     traces: new TraceProcessor(traceStore, config.traces.maxNamesPerProject),
@@ -132,7 +133,7 @@ export async function startWorker(
     },
   };
 }
-export { ErrorProcessor, noSymbolication, type Symbolicator } from './errors/processor.ts';
+export { ErrorProcessor, noSymbolication, prismaOwnerLookup, type OwnerLookup, type Symbolicator } from './errors/processor.ts';
 export { SourceMapSymbolicator, prismaSourceMapLookup, type SourceMapLookup } from './errors/sourcemaps.ts';
 
 /**

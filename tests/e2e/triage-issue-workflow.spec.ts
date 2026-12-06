@@ -81,3 +81,43 @@ test('merge issues, resolve in next release, ignore until it happens 10 more tim
   await page.getByRole('button', { name: 'Reopen' }).click();
   await expect(page.getByTestId('issue-status')).toHaveText('unresolved');
 });
+
+test('ownership rule from project settings assigns new issues (ADR 0044)', async ({ page }) => {
+  const request = page.request;
+  const auth = await request.post('/api/v1/auth/login', { data: { email: EMAIL, password: PASSWORD }, headers: { 'x-forwarded-for': '198.51.100.43' } });
+  expect(auth.ok()).toBe(true);
+  const headers = { 'x-csrf-token': (await auth.json()).csrfToken as string };
+  const orgId = (await (await request.get('/api/v1/auth/me')).json()).organizations[0].id as string;
+  const project = (await (await request.post(`/api/v1/organizations/${orgId}/projects`, { headers, data: { name: `Owners ${randomUUID().slice(0, 6)}` } })).json()).data;
+  const key = await (await request.post(`/api/v1/organizations/${orgId}/api-keys`, { headers, data: { name: 'srv', type: 'SERVER_INGEST', projectId: project.id } })).json();
+
+  await page.goto(`/projects/${project.id}`);
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Add rule' }).click();
+  await page.getByLabel('Rule 1: pattern').fill('src/payments/**');
+  await page.getByLabel('Rule 1: assign to').click();
+  await page.getByRole('option', { name: 'E2E Admin' }).click();
+  await page.getByRole('button', { name: 'Save rules' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved. Applies to new issues.');
+  await page.screenshot({ path: 'test-results/issue-owners.png' });
+
+  const error = (file: string, type: string) => ({
+    event_type: 'ERROR',
+    event_id: randomUUID(),
+    timestamp: new Date().toISOString(),
+    data: { exceptions: [{ type, value: 'x', stacktrace: { frames: [{ filename: `/srv/app/${file}`, function: 'run', lineno: 3, in_app: true }] } }] },
+  });
+  const res = await request.post('/api/v1/ingest/errors', {
+    headers: { authorization: `Bearer ${key.token}` },
+    data: { events: [error('src/payments/charge.ts', 'ChargeError'), error('src/catalog/list.ts', 'ListError')] },
+  });
+  expect(res.status()).toBe(202);
+  await page.goto(`/issues?project=${project.id}`);
+  const charge = page.getByRole('link', { name: /ChargeError/ });
+  await expect(async () => {
+    await page.reload();
+    await expect(charge).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  await expect(charge).toContainText('E2E Admin');
+  await expect(page.getByRole('link', { name: /ListError/ })).toContainText('—');
+});

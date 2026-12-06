@@ -1,5 +1,5 @@
 import { Type } from '@fastify/type-provider-typebox';
-import { AppError, notFound } from '@moooni/shared';
+import { AppError, notFound, type OwnerMatch } from '@moooni/shared';
 import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
 import { projectAccess } from '../plugins/auth.ts';
@@ -60,6 +60,14 @@ const Activity = Type.Object({
   kind: Type.String(),
   user: Nullable(Person),
   data: Type.Record(Type.String(), Type.Unknown()),
+});
+
+const OwnerRule = Type.Object({
+  matchOn: Type.Union([Type.Literal('path'), Type.Literal('url'), Type.Literal('type'), Type.Literal('service')], {
+    description: 'path (stack frame file or module), url (request path or route), type (exception type), service',
+  }),
+  pattern: Type.String({ minLength: 1, maxLength: 200, description: 'Without `*`: contained anywhere. With wildcards: `*` within one folder, `**` across folders (ADR 0044)' }),
+  assigneeId: Uuid,
 });
 
 const PERIODS = { '24h': 1, '7d': 7, '14d': 14, '30d': 30 } as const;
@@ -331,6 +339,64 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
         metadata: { issueIds: sources },
       });
       return { data: (await withAssignees([merged]))[0]! };
+    },
+  );
+
+  app.get(
+    '/projects/:projectId/issue-owners',
+    {
+      schema: {
+        tags: ['issues'],
+        description: 'Ownership rules: the first rule matching a new issue assigns it (ADR 0044).',
+        params: IdParams('projectId'),
+        response: { 200: Type.Object({ data: Type.Array(Type.Object({ ...OwnerRule.properties, assignee: Person })) }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const { project } = await projectAccess(req, s, req.params.projectId, 'telemetry:read');
+      const rules = await s.prisma.issueOwnerRule.findMany({
+        where: { projectId: project.id },
+        orderBy: { position: 'asc' },
+        include: { assignee: { select: { id: true, name: true, email: true } } },
+      });
+      return { data: rules.map((r) => ({ matchOn: r.matchOn as OwnerMatch, pattern: r.pattern, assigneeId: r.assigneeId, assignee: r.assignee })) };
+    },
+  );
+
+  app.put(
+    '/projects/:projectId/issue-owners',
+    {
+      schema: {
+        tags: ['issues'],
+        description: 'Replace the ownership rules, in order. Assignees must be members of the organization. Applies to issues created from now on.',
+        params: IdParams('projectId'),
+        body: Type.Object({ rules: Type.Array(OwnerRule, { maxItems: 50 }) }),
+        response: { 200: Type.Object({ data: Type.Array(Type.Object({ ...OwnerRule.properties, assignee: Person })) }), ...errorResponses },
+      },
+    },
+    async (req) => {
+      const { project } = await projectAccess(req, s, req.params.projectId, 'project:manage');
+      const ids = [...new Set(req.body.rules.map((r) => r.assigneeId))];
+      const members = await s.prisma.membership.findMany({
+        where: { organizationId: project.organizationId, userId: { in: ids } },
+        include: { user: { select: { id: true, name: true, email: true } } },
+      });
+      const byId = new Map(members.map((m) => [m.userId, m.user]));
+      if (ids.some((id) => !byId.has(id))) throw new AppError('VALIDATION_FAILED', 'Every assignee must be a member of this organization');
+      const rules = req.body.rules.map((r) => ({ ...r, pattern: r.pattern.trim() }));
+      if (rules.some((r) => !r.pattern)) throw new AppError('VALIDATION_FAILED', 'A pattern may not be empty');
+      await s.prisma.$transaction([
+        s.prisma.issueOwnerRule.deleteMany({ where: { projectId: project.id } }),
+        s.prisma.issueOwnerRule.createMany({ data: rules.map((r, position) => ({ projectId: project.id, position, ...r })) }),
+      ]);
+      await audit(s.prisma, req, {
+        organizationId: project.organizationId,
+        action: 'project.issue_owners_updated',
+        targetType: 'project',
+        targetId: project.id,
+        metadata: { rules: rules.length },
+      });
+      return { data: rules.map((r) => ({ ...r, assignee: byId.get(r.assigneeId)! })) };
     },
   );
 
