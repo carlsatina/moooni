@@ -82,6 +82,7 @@ export default defineConfig({
           { text: 'SDKs and integrations', link: '/docs/guides/sdks' },
           { text: 'Browser SDK', link: '/packages/sdk-browser/' },
           { text: 'Node.js SDK', link: '/packages/sdk-node/' },
+          { text: 'ASP.NET, Java, Python, Go (OpenTelemetry)', link: '/docs/guides/opentelemetry' },
           { text: 'Website analytics', link: '/docs/guides/website-analytics' },
           { text: 'Source maps', link: '/docs/guides/source-maps' },
           { text: 'CLI', link: '/packages/cli/' },

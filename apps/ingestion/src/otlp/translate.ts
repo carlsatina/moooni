@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { LIMITS } from '@moooni/telemetry-schema';
+import { toExceptions } from './stacktrace.ts';
 
 /**
  * OTLP → Moooni envelopes (ADR 0025). Input is the OTLP/JSON shape (protobuf is decoded into the same shape). The
@@ -14,7 +15,10 @@ interface KeyValue { key?: string; value?: AnyValue }
 export interface Translated {
   /** Moooni envelopes (the `events` of an ingest batch). */
   events: Json[];
-  /** OTLP items each envelope carries (1 for a log record; the transaction's spans for a trace segment). */
+  /**
+   * OTLP items each envelope carries (1 for a log record; the transaction's spans for a trace segment; 0 for an ERROR
+   * derived from an exception, which is not an OTLP item of its own).
+   */
   weights: number[];
   /** OTLP items dropped before the pipeline (missing ids, over limits), with a reason for partial_success. */
   dropped: number;
@@ -87,6 +91,53 @@ function resourceFields(resource: unknown) {
 
 const clean = (o: Json): Json => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
+// --- Exceptions (ADR 0041) ---
+
+/** OTel semantic conventions for a recorded exception: on a span event named "exception", or on a log record. */
+function hasException(a: Record<string, unknown>) {
+  return str(a['exception.type']) !== undefined || str(a['exception.message']) !== undefined;
+}
+
+interface ExceptionSource {
+  res: ReturnType<typeof resourceFields>;
+  ts: number;
+  attrs: Record<string, unknown>;
+  traceId?: string;
+  spanId?: string;
+  level: 'warning' | 'error' | 'fatal';
+  mechanism: 'otel.span_event' | 'otel.log';
+  request?: Json;
+  /** Distinguishes exceptions without a trace context (no span to tie them to). */
+  fallbackId: unknown[];
+}
+
+/**
+ * An ERROR envelope for a recorded exception. With a trace context the id depends only on the span and the exception,
+ * so the same exception exported as a span event and as a log record (common: instrumentation records it on the span
+ * and the framework logs it) is stored once.
+ */
+function errorEnvelope(x: ExceptionSource): Json {
+  const a = x.attrs;
+  const type = str(a['exception.type']);
+  const message = str(a['exception.message']);
+  const stack = str(a['exception.stacktrace']);
+  const escaped = a['exception.escaped'];
+  const exceptions = toExceptions(type, message, stack);
+  exceptions[0]!.mechanism = clean({ type: x.mechanism, handled: typeof escaped === 'boolean' ? !escaped : undefined }) as { type: string; handled?: boolean };
+  // Type as normalized above and the message: exporters format the stack text slightly differently.
+  const id = x.traceId && x.spanId ? stableId('exception', x.traceId, x.spanId, exceptions[0]!.type, message) : stableId('exception', ...x.fallbackId);
+  return clean({
+    event_type: 'ERROR',
+    event_id: id,
+    timestamp: new Date(x.ts).toISOString(),
+    severity: x.level === 'fatal' ? 'FATAL' : x.level === 'warning' ? 'WARN' : 'ERROR',
+    ...x.res,
+    trace_id: x.traceId,
+    span_id: x.spanId,
+    data: clean({ exceptions, level: x.level, request: x.request }),
+  });
+}
+
 // --- Logs ---
 
 const SEVERITY_BY_NUMBER = ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL'] as const;
@@ -101,6 +152,7 @@ function severity(num: unknown, text: unknown): string {
 
 export function translateLogs(req: Json, now = Date.now()): Translated {
   const events: Json[] = [];
+  const errors: Json[] = [];
   for (const rl of arr<Json>(req.resourceLogs)) {
     const res = resourceFields(rl.resource);
     for (const sl of arr<Json>(rl.scopeLogs)) {
@@ -113,12 +165,28 @@ export function translateLogs(req: Json, now = Date.now()): Translated {
         const ts = nanosToMs(rec.timeUnixNano) ?? nanosToMs(rec.observedTimeUnixNano) ?? now;
         const recordAttrs = attrs(rec.attributes);
         if (eventName) recordAttrs['event.name'] = eventName;
+        const sev = severity(rec.severityNumber, rec.severityText);
+        // A warning or worse that carries an exception (e.g. ILogger.LogError(ex, …), logger.exception(…)) is also an error.
+        if (hasException(recordAttrs) && (sev === 'WARN' || sev === 'ERROR' || sev === 'FATAL')) {
+          errors.push(
+            errorEnvelope({
+              res,
+              ts,
+              attrs: recordAttrs,
+              traceId: hexId(rec.traceId, 32),
+              spanId: hexId(rec.spanId, 16),
+              level: sev === 'FATAL' ? 'fatal' : sev === 'WARN' ? 'warning' : 'error',
+              mechanism: 'otel.log',
+              fallbackId: ['log', res.service, rec.timeUnixNano, rec.observedTimeUnixNano, message, recordAttrs],
+            }),
+          );
+        }
         events.push(
           clean({
             event_type: 'LOG',
             event_id: stableId('log', res.service, rec.timeUnixNano, rec.observedTimeUnixNano, rec.severityNumber, message, rec.traceId, rec.spanId, recordAttrs),
             timestamp: new Date(ts).toISOString(),
-            severity: severity(rec.severityNumber, rec.severityText),
+            severity: sev,
             ...res,
             trace_id: hexId(rec.traceId, 32),
             span_id: hexId(rec.spanId, 16),
@@ -129,7 +197,7 @@ export function translateLogs(req: Json, now = Date.now()): Translated {
       }
     }
   }
-  return { events, weights: events.map(() => 1), dropped: 0 };
+  return { events: [...events, ...errors], weights: [...events.map(() => 1), ...errors.map(() => 0)], dropped: 0 };
 }
 
 // --- Traces ---
@@ -150,6 +218,8 @@ interface OSpan {
   statusCode: number;
   statusMessage?: string;
   res: ReturnType<typeof resourceFields>;
+  /** Span events that record an exception. */
+  exceptions: { ts: number; attrs: Record<string, unknown> }[];
 }
 
 const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : undefined);
@@ -157,7 +227,16 @@ const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' &
 function httpOf(a: Record<string, unknown>) {
   const method = str(a['http.request.method'] ?? a['http.method']);
   const status = num(a['http.response.status_code'] ?? a['http.status_code']);
-  const url = str(a['url.full'] ?? a['http.url']);
+  // Server spans often carry the parts only (url.scheme, server.address, url.path, url.query), not url.full.
+  const path = str(a['url.path'] ?? a['http.target']);
+  const host = str(a['server.address'] ?? a['http.host']);
+  const port = num(a['server.port']);
+  const scheme = str(a['url.scheme'] ?? a['http.scheme']) ?? 'http';
+  const query = str(a['url.query']);
+  const composed = path && host
+    ? `${scheme}://${host}${port && !((scheme === 'http' && port === 80) || (scheme === 'https' && port === 443)) ? `:${port}` : ''}${path}${query && !path.includes('?') ? `?${query}` : ''}`
+    : undefined;
+  const url = str(a['url.full'] ?? a['http.url']) ?? composed;
   return { method, status, url };
 }
 
@@ -245,6 +324,10 @@ export function translateTraces(req: Json): Translated {
           statusCode: Number(status.code ?? 0),
           statusMessage: str(status.message),
           res,
+          exceptions: arr<Json>(sp.events)
+            .filter((e) => str(e.name) === 'exception')
+            .map((e) => ({ ts: nanosToMs(e.timeUnixNano) ?? end, attrs: attrs(e.attributes) }))
+            .filter((e) => hasException(e.attrs)),
         });
       }
     }
@@ -269,6 +352,7 @@ export function translateTraces(req: Json): Translated {
 
   const events: Json[] = [];
   const weights: number[] = [];
+  const errors: Json[] = [];
   let truncated = 0;
   for (const [root, kids] of children) {
     kids.sort((a, b) => a.start - b.start);
@@ -312,7 +396,18 @@ export function translateTraces(req: Json): Translated {
       }),
     );
     weights.push(1 + kept.length);
+    // Exceptions recorded on the segment's spans; the request is the segment's entry span (an HTTP server span).
+    const request = root.kind === KIND.SERVER && h.method
+      ? clean({ method: cut(h.method, 16), url: h.url ? cut(h.url, 2048) : undefined, route: str(root.attrs['http.route']) ? cut(str(root.attrs['http.route'])!, 512) : undefined, status_code: h.status !== undefined && Number.isInteger(h.status) ? h.status : undefined })
+      : undefined;
+    for (const s of [root, ...kids]) {
+      for (const e of s.exceptions) {
+        errors.push(
+          errorEnvelope({ res: s.res, ts: e.ts, attrs: e.attrs, traceId: s.traceId, spanId: s.spanId, level: 'error', mechanism: 'otel.span_event', request, fallbackId: [] }),
+        );
+      }
+    }
   }
   const reasons = [dropped ? `${dropped} spans without valid trace/span id or start time` : '', truncated ? `${truncated} spans over the ${MAX_SPANS}-span limit of a transaction` : ''].filter(Boolean);
-  return { events, weights, dropped: dropped + truncated, dropReason: reasons.join('; ') || undefined };
+  return { events: [...events, ...errors], weights: [...weights, ...errors.map(() => 0)], dropped: dropped + truncated, dropReason: reasons.join('; ') || undefined };
 }

@@ -37,7 +37,9 @@ export class ChIssueStore implements IssueStore {
     if (events.length === 0) return { stored: 0, newIssues: [], regressed: [] };
     const res = await this.#pg.recordWithIssueIds(events);
     const byEvent = new Map(events.map((g) => [`${g.event.projectId}/${g.event.eventId}`, g]));
-    const fresh = await freshEvents(this.#ch, 'error_events', events.map((g) => g.event) as NormalizedEvent[]);
+    // Occurrences PostgreSQL found under another timestamp are not written again (ADR 0041).
+    const candidates = events.filter((g) => !res.duplicates.has(`${g.event.projectId}/${g.event.eventId}/${g.event.ts}`));
+    const fresh = await freshEvents(this.#ch, 'error_events', candidates.map((g) => g.event) as NormalizedEvent[]);
     const values = fresh.flatMap((e) => {
       const g = byEvent.get(`${e.projectId}/${e.eventId}`)!;
       const issueId = res.issueIds.get(`${e.projectId}|${g.fingerprint}`);

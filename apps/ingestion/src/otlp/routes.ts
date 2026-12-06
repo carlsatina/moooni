@@ -31,8 +31,8 @@ const RESOURCE_EXHAUSTED = 8;
 const UNAVAILABLE = 14;
 
 const SIGNALS = {
-  logs: { message: ExportLogsServiceRequest, translate: translateLogs, types: new Set<EventType>(['LOG']), rejectedField: 'rejectedLogRecords' },
-  traces: { message: ExportTraceServiceRequest, translate: translateTraces, types: new Set<EventType>(['TRANSACTION']), rejectedField: 'rejectedSpans' },
+  logs: { message: ExportLogsServiceRequest, translate: translateLogs, types: new Set<EventType>(['LOG', 'ERROR']), rejectedField: 'rejectedLogRecords' },
+  traces: { message: ExportTraceServiceRequest, translate: translateTraces, types: new Set<EventType>(['TRANSACTION', 'ERROR']), rejectedField: 'rejectedSpans' },
 } as const;
 
 const isProtobuf = (req: FastifyRequest) => String(req.headers['content-type'] ?? '').startsWith('application/x-protobuf');

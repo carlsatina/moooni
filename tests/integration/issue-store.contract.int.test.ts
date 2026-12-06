@@ -50,6 +50,22 @@ describe('IssueStore contract', () => {
     expect(await ctx.s.issues.countSince(org, new Date(now - 60_000))).toBe(3);
   });
 
+  it('counts an event id seen again under another timestamp once (OTLP exception as span event and log, ADR 0041)', async () => {
+    const now = Date.now();
+    const span = occurrence('otel', now - 5000);
+    const log = { ...span, event: { ...span.event, ts: now - 4990 } }; // same exception, logged 10 ms later
+    const first = await ctx.s.issues.record([span]);
+    expect(first.stored).toBe(1);
+    expect((await ctx.s.issues.record([log])).stored).toBe(0); // in a later batch
+    const again = occurrence('otel', now - 3000);
+    const late = { ...again, event: { ...again.event, ts: now - 2000 } };
+    expect((await ctx.s.issues.record([again, late])).stored).toBe(1); // in the same batch
+    const { items } = await ctx.s.issues.list({ organizationId: org, projectId: project, sort: 'events', limit: 10 });
+    const issue = items.find((i) => i.fingerprint === 'otel')!;
+    expect(issue.timesSeen).toBe(2);
+    expect((await ctx.s.issues.events({ organizationId: org, projectId: project }, issue.id, undefined, 10)).items).toHaveLength(2);
+  });
+
   it.runIf(process.env.TEST_STORAGE_DRIVER === 'clickhouse')('ClickHouse: a retry after a failed occurrence write fills it in without recounting', async () => {
     const real = ctx.s.clickhouse!;
     let failNext = true;

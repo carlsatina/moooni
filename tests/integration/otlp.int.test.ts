@@ -142,6 +142,52 @@ describe('OTLP/HTTP ingestion', () => {
     expect(rows[0]).toMatchObject({ message: 'boom', severity: SEVERITY_LEVEL.ERROR, service: 'raw' });
   });
 
+  it('turns recorded exceptions into issues: span events and error logs, deduplicated, grouped by stack trace', async () => {
+    const DOTNET = (line: number) => `System.InvalidOperationException: Order could not be saved
+   at Shop.Api.Services.OrderService.<CreateAsync>d__4.MoveNext() in /src/Shop.Api/Services/OrderService.cs:line ${line}
+   at Shop.Api.Controllers.OrdersController.Create(CreateOrder body) in /src/Shop.Api/Controllers/OrdersController.cs:line 22
+   at Microsoft.AspNetCore.Routing.EndpointMiddleware.Invoke(HttpContext httpContext)`;
+    const tp = tracerProvider('shop-api', 'proto');
+    const lp = new LoggerProvider({
+      resource: resourceFromAttributes({ 'service.name': 'shop-api', 'service.version': '2.4.1' }),
+      processors: [new BatchLogRecordProcessor({ exporter: new ProtoLogExporter({ url: `${base}/v1/logs`, headers: headers() }) })],
+    });
+    const traceIds: string[] = [];
+    // Two requests fail the same way (one build later: other line numbers); each exception is recorded on the server span
+    // AND logged by the framework, as ASP.NET Core with OpenTelemetry does.
+    for (const line of [57, 61]) {
+      const span = tp.getTracer('http').startSpan('POST orders', { kind: SpanKind.SERVER, attributes: { 'http.request.method': 'POST', 'http.route': 'orders', 'url.full': 'https://shop.test/orders?api_key=abc', 'http.response.status_code': 500 } });
+      const attributes = { 'exception.type': 'System.InvalidOperationException', 'exception.message': 'Order could not be saved', 'exception.stacktrace': DOTNET(line) };
+      span.addEvent('exception', attributes);
+      span.setStatus({ code: SpanStatusCode.ERROR });
+      lp.getLogger('Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware').emit({
+        severityNumber: SeverityNumber.ERROR, body: 'An unhandled exception has occurred while executing the request.', attributes, context: trace.setSpan(context.active(), span),
+      });
+      span.end();
+      traceIds.push(span.spanContext().traceId);
+    }
+    // Another exception, recorded with the API's own helper (JavaScript stack trace).
+    const other = tp.getTracer('jobs').startSpan('sync-stock', { kind: SpanKind.CONSUMER });
+    other.recordException(new RangeError('stock below zero'));
+    other.end();
+    await tp.forceFlush();
+    await lp.forceFlush();
+    await drain(ctx);
+
+    const list = (await call(ctx, s, 'GET', `/api/v1/projects/${project}/issues?sort=events`)).json().data;
+    expect(list.map((i: { exceptionType: string; timesSeen: number }) => [i.exceptionType, i.timesSeen]).sort()).toEqual([['RangeError', 1], ['System.InvalidOperationException', 2]]);
+    const issue = list.find((i: { exceptionType: string }) => i.exceptionType === 'System.InvalidOperationException');
+    expect(issue).toMatchObject({ title: 'System.InvalidOperationException: Order could not be saved', culprit: 'CreateAsync in Shop.Api/Services/OrderService.cs', grouping: 'stacktrace', lastRelease: '2.4.1' });
+    const events = (await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}/events`)).json().data;
+    expect(events.map((e: { traceId: string }) => e.traceId).sort()).toEqual([...traceIds].sort());
+    expect(events[0].data.request).toMatchObject({ method: 'POST', route: 'orders', status_code: 500, url: 'https://shop.test/orders?api_key=[Filtered]' });
+    expect(events[0].data.exceptions[0].stacktrace.frames.at(-1)).toMatchObject({ function: 'CreateAsync', in_app: true });
+    // The logs themselves are still stored as logs.
+    expect(await telemetryRows(ctx, 'logs', { projectId: project })).toHaveLength(2);
+    await tp.shutdown();
+    await lp.shutdown();
+  });
+
   it('reports dropped items as partial success, and answers errors the OTLP way', async () => {
     const now = String(BigInt(Date.now()) * 1_000_000n);
     const traces = JSON.stringify({

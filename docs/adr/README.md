@@ -29,7 +29,7 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0022 | Fewer, larger ClickHouse writes: worker linger (async inserts rejected) | Accepted |
 | 0023 | Queue lease extension during long writes | Accepted |
 | 0024 | S3 artifact store | Accepted |
-| 0025 | OTLP/HTTP ingestion (logs and traces) | Accepted |
+| 0025 | OTLP/HTTP ingestion (logs and traces) | Accepted (span events: exceptions now used, see 0041) |
 | 0026 | Usage metering and organization limits | Accepted |
 | 0027 | Per-organization and per-project retention | Accepted |
 | 0028 | OpenID Connect single sign-on | Accepted |
@@ -45,3 +45,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0038 | Configurable overview dashboard | Accepted (layout storage superseded by 0039) |
 | 0039 | Named dashboards and an organization default | Accepted |
 | 0040 | API rate limits shared through Redis | Accepted |
+| 0041 | OpenTelemetry exceptions become errors | Accepted |

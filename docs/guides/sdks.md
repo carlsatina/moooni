@@ -6,7 +6,7 @@
 | Node.js services (errors, logs, request context, traces, runtime metrics) | `@moooni/node` | Server (`mk_srv_…`) | [Node SDK](../../packages/sdk-node/README.md) |
 | Source maps from CI | `@moooni/cli` | Admin API (`mk_adm_…`) | [source maps](source-maps.md), [CLI](../../packages/cli/README.md) |
 | Servers and containers | `moooni-agent` | Agent (`mk_agt_…`) | [agent](agent.md) |
-| Anything with OpenTelemetry (logs, traces) | OTLP/HTTP at `/api/v1/ingest/otlp` | Server | [protocol: OTLP](../protocol/telemetry-v1.md#opentelemetry-otlphttp) |
+| ASP.NET, Java, Python, Go, Ruby, PHP… — anything with OpenTelemetry (errors, logs, traces) | OTLP/HTTP at `/api/v1/ingest/otlp` | Server | [OpenTelemetry guide](opentelemetry.md), [protocol: OTLP](../protocol/telemetry-v1.md#opentelemetry-otlphttp) |
 | Anything else | `POST /api/v1/ingest/*` JSON | Server | [telemetry protocol](../protocol/telemetry-v1.md) |
 
 Ingestion keys are created per project: Projects → your project → **Ingestion keys** → **New key** (management keys for the CLI: Settings → Management API keys). Ingestion keys can only send data; they cannot read anything.

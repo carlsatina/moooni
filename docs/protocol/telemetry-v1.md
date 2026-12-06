@@ -220,5 +220,9 @@ OTEL_METRICS_EXPORTER=none                  # metrics are not accepted yet
 - Success is `200` (with `partialSuccess` when some items were rejected: invalid ids, event types the key may not send,
   over 1000 spans per transaction). `429`/`503` carry `Retry-After`; retries are deduplicated (event ids are derived
   from the OTLP data).
+- Recorded exceptions become ERROR events ([ADR 0041](../adr/0041-otlp-exceptions-as-errors.md)): span events named
+  `exception` and log records of severity WARN or higher with `exception.type` / `exception.message`;
+  `exception.stacktrace` is parsed into frames (.NET, JVM, Python, Go, JavaScript, Ruby, PHP). The same exception
+  recorded on a span and logged in that span counts once. See the [OpenTelemetry guide](../guides/opentelemetry.md).
 - Collector: use the `otlphttp` exporter with `endpoint: https://moooni.example.com/api/v1/ingest/otlp` and the
   `authorization` header.

@@ -61,6 +61,8 @@ const toActivity = (r: Record<string, unknown>): IssueActivity => ({
   data: r.data as Record<string, unknown>,
 });
 
+const dupKey = (g: GroupedErrorEvent) => `${g.event.projectId}/${g.event.eventId}/${g.event.ts}`;
+
 export interface PgIssueStoreOptions {
   /**
    * 'pg' (default): occurrences are stored in telemetry.error_events. 'claims': only their ids are claimed in
@@ -83,8 +85,21 @@ export class PgIssueStore implements IssueStore {
   }
 
   /** record(), plus the issue id of every (project|fingerprint) in the batch (ChIssueStore writes occurrences with it). */
-  async recordWithIssueIds(events: GroupedErrorEvent[]): Promise<{ stored: number; newIssues: string[]; regressed: string[]; issueIds: Map<string, string> }> {
-    if (events.length === 0) return { stored: 0, newIssues: [], regressed: [], issueIds: new Map() };
+  async recordWithIssueIds(
+    all: GroupedErrorEvent[],
+  ): Promise<{ stored: number; newIssues: string[]; regressed: string[]; issueIds: Map<string, string>; duplicates: Set<string> }> {
+    if (all.length === 0) return { stored: 0, newIssues: [], regressed: [], issueIds: new Map(), duplicates: new Set() };
+    // An event id seen again with another timestamp is the same occurrence (ADR 0041: an OpenTelemetry exception arrives
+    // as a span event and as a log record, a few milliseconds apart). Duplicates are keyed "project/event/ts".
+    const duplicates = new Set<string>();
+    const firstById = new Map<string, GroupedErrorEvent>();
+    for (const g of all) {
+      const id = `${g.event.projectId}/${g.event.eventId}`;
+      const prev = firstById.get(id);
+      if (!prev) firstById.set(id, g);
+      else if (prev.event.ts !== g.event.ts) duplicates.add(dupKey(g));
+    }
+    let events = all.filter((g) => !duplicates.has(dupKey(g)));
     const client = await this.#pool.connect();
     try {
       await client.query('BEGIN');
@@ -125,6 +140,18 @@ export class PgIssueStore implements IssueStore {
         [firsts.map((g) => g.event.projectId), firsts.map((g) => g.fingerprint)],
       );
       const issueId = new Map(issues.map((i) => [`${i.project_id}|${i.fingerprint}`, i.id]));
+
+      // Already stored under another timestamp (within a day)? Checked after the issue rows are locked, so a concurrent
+      // batch with the same occurrence (same fingerprint) has committed by now. Exact retries (same timestamp) are
+      // left to the unique index below, so a ClickHouse retry after a failed insert still writes its rows.
+      const { rows: seen } = await client.query<{ p: string; e: string; t: Date }>(
+        `SELECT DISTINCT k.p, k.e, k.t FROM unnest($1::uuid[], $2::uuid[], $3::timestamptz[]) AS k(p, e, t)
+         JOIN ${this.#claims ? 'telemetry.error_event_ids' : 'telemetry.error_events'} x
+           ON x.project_id = k.p AND x.event_id = k.e AND x.ts BETWEEN k.t - interval '1 day' AND k.t + interval '1 day' AND x.ts <> k.t`,
+        [events.map((g) => g.event.projectId), events.map((g) => g.event.eventId), events.map((g) => new Date(g.event.ts).toISOString())],
+      );
+      for (const r of seen) duplicates.add(`${r.p}/${r.e}/${r.t.getTime()}`);
+      events = events.filter((g) => !duplicates.has(dupKey(g)));
 
       // 2. Store occurrences; duplicates (retries) are skipped and do not count.
       const cols: unknown[][] = Array.from({ length: 21 }, () => []);
@@ -207,7 +234,7 @@ export class PgIssueStore implements IssueStore {
       for (const id of newIssues)
         await client.query(`INSERT INTO telemetry.issue_activity (id, issue_id, kind, ts) SELECT $1, $2, 'first_seen', first_seen FROM telemetry.issues WHERE id = $2`, [uuidv7(), id]);
       await client.query('COMMIT');
-      return { stored: inserted.length, newIssues, regressed, issueIds: issueId };
+      return { stored: inserted.length, newIssues, regressed, issueIds: issueId, duplicates };
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
