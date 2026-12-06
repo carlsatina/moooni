@@ -21,6 +21,7 @@ const watches = [
   ['Servers and containers', 'CPU, memory, disks, network and Docker containers, from one small agent on each server.'],
   ['Uptime', 'HTTP, TCP and DNS checks from your own servers, with certificate expiry warnings and SLA reports.'],
   ['Performance', 'Page loads, Web Vitals and slow requests, traced from the browser through your backend.'],
+  ['Application metrics', 'Counters, gauges and histograms from OpenTelemetry, as rates and percentiles, grouped by any attribute.'],
   ['Alerts and incidents', 'Rules on any of the above, sent by e-mail, Slack, Microsoft Teams, Discord, Telegram or webhook, with an incident timeline.'],
 ] as const;
 </script>
@@ -63,8 +64,9 @@ const watches = [
       <p>
         <a :href="withBase('/docs/guides/web-app-integration')">Read the integration guide</a>, with setups for plain HTML,
         Vue, React, Next.js, Nuxt and Angular, a checklist to confirm data arrives, and fixes for common problems.
-        Backends: the <a :href="withBase('/packages/sdk-node/')">Node.js SDK</a> or
-        <a :href="withBase('/docs/guides/sdks')">OpenTelemetry</a>.
+        Backends: the <a :href="withBase('/packages/sdk-node/')">Node.js SDK</a>, or
+        <a :href="withBase('/docs/guides/opentelemetry')">OpenTelemetry</a> for ASP.NET, Java, Python, Go and any other
+        language.
       </p>
     </section>
 

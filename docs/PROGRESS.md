@@ -328,3 +328,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-06 | Application metrics from OpenTelemetry (ADR 0046): OTLP `/v1/metrics`, Metrics page with rates, percentiles, grouping and filters |
 | 2026-12-06 | Super administrators managed in the app (ADR 0047): Platform → Accounts with platform activity; Branding on its own page |
 | 2026-12-06 | Tracker corrected: SDKs 0.1.2 are on npm and agent release v0.1.2 is on GitHub |
+| 2026-12-07 | OpenTelemetry surfaced outside the guides: landing page links the OpenTelemetry guide for other backends and lists application metrics; README gains an "Other backends" section and a current status; SDK table mentions metrics |

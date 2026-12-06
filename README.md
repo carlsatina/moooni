@@ -5,8 +5,9 @@ in **one SDK, one agent, one dashboard**.
 
 > **Status:** Phases 1–8 implemented: errors and issues, logs, website analytics, infrastructure agent, uptime,
 > alerting and incidents, performance tracing, the ClickHouse/Redis production profile, and multi-tenant features
-> (quotas, retention, SSO, two-factor sign-in, project access, white-label, usage reports). Open items (benchmarks on
-> dedicated hardware, publishing the npm packages and agent releases) are listed in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+> (quotas, retention, SSO, two-factor sign-in, project access, white-label, usage reports), plus OpenTelemetry (OTLP/HTTP)
+> ingestion of errors, logs, traces and metrics. Open items (such as benchmarks on dedicated hardware) are listed in
+> [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 **Documentation:** [`docs/README.md`](docs/README.md): deployment, configuration, operations, backups, SDKs, API.
 
@@ -36,6 +37,11 @@ Monitor.init({ endpoint: 'https://monitor.example.com', apiKey: 'mk_pub_...' });
 Monitor.track('signup', { plan: 'pro' });
 ```
 See [`docs/guides/website-analytics.md`](docs/guides/website-analytics.md).
+
+## Other backends (ASP.NET, Java, Python, Go…)
+Point any OpenTelemetry SDK at `https://monitor.example.com/api/v1/ingest/otlp` with a server key: exceptions become
+issues, and traces, logs and metrics show up in Performance, Logs and Metrics. See
+[`docs/guides/opentelemetry.md`](docs/guides/opentelemetry.md).
 
 Protocol reference: [`docs/protocol/telemetry-v1.md`](docs/protocol/telemetry-v1.md). REST API docs: `/api/docs` on your instance.
 
