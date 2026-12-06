@@ -125,7 +125,7 @@ const snippet = computed(
           <DialogDescription>You will not be able to see it again.</DialogDescription>
         </DialogHeader>
         <div class="flex items-center gap-2 rounded-md border bg-muted/50 p-2">
-          <code class="min-w-0 flex-1 truncate font-mono text-xs">{{ token }}</code>
+          <code class="min-w-0 flex-1 break-all font-mono text-xs">{{ token }}</code>
           <CopyButton :text="token ?? ''" />
         </div>
         <div v-if="projectId" class="space-y-2">

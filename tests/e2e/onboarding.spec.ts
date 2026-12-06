@@ -25,6 +25,15 @@ test('first run: setup, create project and key, ingest and search logs', async (
   await page.getByRole('button', { name: 'Create key' }).click();
   const token = (await page.getByRole('dialog').locator('code').first().textContent())!.trim();
   expect(token).toMatch(/^mk_srv_/);
+  // Everything stays inside the dialog: the long test command scrolls within its box instead of widening the dialog.
+  const dialog = page.getByRole('dialog');
+  const box = (await dialog.boundingBox())!;
+  for (const el of [dialog.locator('pre'), dialog.getByRole('button', { name: 'Copy command' }), dialog.getByRole('button', { name: 'Done' })]) {
+    const b = (await el.boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(box.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+  }
+  await page.screenshot({ path: 'test-results/key-dialog.png' });
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('cell', { name: 'backend' })).toBeVisible();
 

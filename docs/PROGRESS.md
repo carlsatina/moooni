@@ -300,3 +300,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-06 | API rate limits (sign-in, two-factor, password reset, invitations, SSO, monitor/channel tests) shared across replicas through Redis when `QUEUE_DRIVER=redis` (ADR 0040) |
 | 2026-12-06 | Server page lists running containers by default (problems first and highlighted, then heaviest by CPU); stopped ones behind "Show stopped" |
 | 2026-12-06 | Agent reports exit code, out-of-memory kill and finish time of stopped containers; recent crashes are shown as problems on the server page |
+| 2026-12-06 | Fix: dialogs no longer grow past their border when content is wide (the new-key dialog's test command pushed Copy, Copy command and Done outside it); dialog grids use a `minmax(0, 1fr)` column, the key wraps instead of being cut off; onboarding e2e checks the dialog's contents stay inside it (fails without the fix) |
