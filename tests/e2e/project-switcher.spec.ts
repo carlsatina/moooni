@@ -28,7 +28,7 @@ test('one project selection across pages, from the top bar', async ({ page }) =>
     expect(res.status()).toBe(202);
     made.push({ id: project.id, name, message });
   }
-  const [alpha, bravo] = made;
+  const [alpha, bravo] = made as [(typeof made)[number], (typeof made)[number]];
   const picker = page.getByTestId('project-switcher');
 
   // A shared link picks the project.
