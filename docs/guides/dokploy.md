@@ -114,8 +114,9 @@ Then work through the [production checklist](production-checklist.md), and conne
 
 ## Backups
 
-- **The database:** set up a backup for the `moooni` database in the PostgreSQL service's **Backups** tab, or follow
-  [backup and restore](backup-restore.md).
+- **The database:** set up a backup for the `moooni` database in the PostgreSQL service's **Backups** tab, to an
+  S3/R2 bucket. Test it monthly with `scripts/restore-drill.sh` on your own computer, and restore on the server as in
+  [backup and restore → Dokploy](backup-restore.md#dokploy).
 - **`MOOONI_ENCRYPTION_KEY`:** apart from the database backups (above).
 - **Source maps** (the `moooni-data` volume, unless they are on S3/R2): optional, CI can upload them again.
 

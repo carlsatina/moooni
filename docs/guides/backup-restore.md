@@ -78,6 +78,57 @@ After a restore:
 2. Point DNS at the new host.
 3. Start only `postgres` and `clickhouse`, restore as above, then `up -d`.
 
+## Dokploy
+
+**Backups.** In Dokploy, open the PostgreSQL service → **Backups**, add a destination (an S3 or Cloudflare R2 bucket;
+not the same server), and schedule a daily backup of the `moooni` database. Keep at least 7–14 backups. Store
+`MOOONI_ENCRYPTION_KEY` (from the Moooni application's **Environment** tab) in a password manager as well.
+
+**Restore drill (monthly, on your own computer; production is not touched).** Download the newest backup from the
+bucket, then, in a checkout of this repository:
+
+```sh
+scripts/restore-drill.sh ~/Downloads/moooni-2026-12-06.sql.gz
+```
+
+It starts a throwaway PostgreSQL in Docker, restores the file (pg_dump custom format or plain SQL, gzipped or not:
+the format is detected), and prints what came back: migrations, users, organizations, projects, keys, issues, events,
+and the newest error and sign-in (which should be about the backup's time). It ends with `✓ Database restored.` and
+removes the container.
+
+To also sign in to the copy, build the version you run in production and pass the production encryption key (typed,
+so it stays out of your shell history):
+
+```sh
+git checkout v0.1.2 && docker build -t moooni:drill .
+read -rs MOOONI_ENCRYPTION_KEY && export MOOONI_ENCRYPTION_KEY
+scripts/restore-drill.sh ~/Downloads/moooni-2026-12-06.sql.gz --app moooni:drill
+```
+
+Open `http://localhost:3999`, sign in with your production account, and check projects, issues and Settings →
+notification channels (those are encrypted, so they only open with the right key). Only the API runs: no worker,
+uptime checks or notifications are started, so the copy sends nothing. Press Enter to remove it.
+
+**Real restore on the server** (for example after a bad migration or deleted data). This replaces the live database
+with the backup:
+
+1. Stop the Moooni application in Dokploy (**Stop**), so nothing writes while the data is replaced.
+2. If your Dokploy version has a **Restore** action in the PostgreSQL service's Backups tab, use it with the chosen
+   backup and go to step 4.
+3. Otherwise, copy the backup file to the server and, over SSH (`<user>` is the PostgreSQL service's user):
+   ```sh
+   PG=$(docker ps -q --filter name=<postgres service app name>)
+   docker exec "$PG" psql -U <user> -d postgres -c 'DROP DATABASE moooni WITH (FORCE)' -c 'CREATE DATABASE moooni'
+   # custom-format dump (the file starts with PGDMP once unzipped):
+   gunzip -c moooni-YYYY-MM-DD.sql.gz | docker exec -i "$PG" pg_restore -U <user> -d moooni --no-owner --no-acl
+   # plain SQL instead:
+   gunzip -c moooni-YYYY-MM-DD.sql.gz | docker exec -i "$PG" psql -U <user> -d moooni -v ON_ERROR_STOP=1
+   ```
+   Run `scripts/restore-drill.sh` on the same file first: if it works there, it works here.
+4. Start Moooni again, with the same `MOOONI_ENCRYPTION_KEY`. It applies pending migrations on start.
+
+"After a restore" (above) applies: data and settings go back to the backup's time.
+
 ## Test your backups
 
 A backup only counts once it has been restored. Restore regularly (monthly) into a scratch database and start a
@@ -92,6 +143,11 @@ docker run --rm -d --name restore-test --network moooni-prod_backend -e NODE_ENV
 docker exec restore-test wget -qO- http://127.0.0.1:3000/ready     # {"status":"ready"}; then sign in through it
 docker rm -f restore-test && $C exec -T postgres dropdb -U moooni moooni_restore_test
 ```
+
+**Restore drill script (2026-12-06):** `scripts/restore-drill.sh` tested with a copy of a Moooni database as a
+gzipped custom-format dump and as gzipped plain SQL: both restored into PostgreSQL 17, the counts matched the source,
+and with `--app` a Moooni image built from the current code started on the copy (migrations applied, none pending)
+and accepted a password sign-in. Not yet run on a real Dokploy backup file: do that first, it is the actual test.
 
 **Last drill (2026-12-04, local production-profile copy):**
 - PostgreSQL: dump, restore into a scratch database, and row counts compared equal (users, organizations, projects,
