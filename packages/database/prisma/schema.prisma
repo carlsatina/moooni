@@ -251,9 +251,63 @@ model Project {
   alertRules     AlertRule[]
   incidents      Incident[]
   issueOwners    IssueOwnerRule[]
+  statusPage     StatusPage?
 
   @@unique([organizationId, slug])
   @@map("projects")
+}
+
+/// Public status page of a project (ADR 0045): served unauthenticated at /status/<slug> while published.
+model StatusPage {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  organizationId String         @map("organization_id") @db.Uuid
+  projectId      String         @unique @map("project_id") @db.Uuid
+  /// Unique across the installation (project slugs are unique per organization only).
+  slug           String         @unique
+  title          String
+  description    String?
+  published      Boolean        @default(false)
+  /// Ordered checks shown on the page: [{ monitorId, name }]; the name replaces the monitor's internal name.
+  components     Json           @default("[]")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  project        Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  notices        StatusNotice[]
+
+  @@map("status_pages")
+}
+
+/// A public incident or announcement on a status page, written by the team (internal incidents are never shown).
+model StatusNotice {
+  id           String               @id @default(uuid(7)) @db.Uuid
+  statusPageId String               @map("status_page_id") @db.Uuid
+  title        String
+  /// none | minor | major | critical
+  impact       String
+  /// investigating | identified | monitoring | resolved
+  status       String
+  /// Monitor ids (of the page's components) the notice affects; empty = the whole service.
+  monitorIds   String[]             @default([]) @map("monitor_ids")
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  resolvedAt   DateTime?            @map("resolved_at") @db.Timestamptz(3)
+  page         StatusPage           @relation(fields: [statusPageId], references: [id], onDelete: Cascade)
+  updates      StatusNoticeUpdate[]
+
+  @@index([statusPageId, createdAt])
+  @@map("status_notices")
+}
+
+model StatusNoticeUpdate {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  noticeId    String       @map("notice_id") @db.Uuid
+  status      String
+  message     String
+  createdById String?      @map("created_by_id") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  notice      StatusNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+
+  @@index([noticeId, createdAt])
+  @@map("status_notice_updates")
 }
 
 /// Ownership rules (ADR 0044): the first rule (by position) matching a new issue's first event assigns the issue.

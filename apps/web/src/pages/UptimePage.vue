@@ -14,6 +14,7 @@ import MonitorDialog from '@/components/app/MonitorDialog.vue';
 import MonitorStatus from '@/components/app/MonitorStatus.vue';
 import CheckBars from '@/components/app/CheckBars.vue';
 import ConfirmDialog from '@/components/app/ConfirmDialog.vue';
+import StatusPageManager from '@/components/app/StatusPageManager.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -83,6 +84,7 @@ const deleteMw = (id: string) => () =>
     qc.invalidateQueries({ queryKey: ['maintenance'] });
     qc.invalidateQueries({ queryKey: ['monitors'] });
   });
+const projectSlug = computed(() => projects.data.value?.data.find((p) => p.id === projectId.value)?.slug ?? 'status');
 const monitorName = (id: string) => rows.value.find((m) => m.id === id)?.name ?? 'deleted monitor';
 </script>
 
@@ -101,6 +103,7 @@ const monitorName = (id: string) => rows.value.find((m) => m.id === id)?.name ??
       <TabsList>
         <TabsTrigger value="monitors">Monitors</TabsTrigger>
         <TabsTrigger value="maintenance">Maintenance windows</TabsTrigger>
+        <TabsTrigger value="status-page">Status page</TabsTrigger>
       </TabsList>
 
       <TabsContent value="monitors" class="mt-4">
@@ -165,6 +168,10 @@ const monitorName = (id: string) => rows.value.find((m) => m.id === id)?.name ??
             </ConfirmDialog>
           </div>
         </div>
+      </TabsContent>
+
+      <TabsContent value="status-page" class="mt-4">
+        <StatusPageManager v-if="projectId && monitors.data.value" :key="projectId" :project-id="projectId" :project-slug="projectSlug" :monitors="rows" />
       </TabsContent>
     </Tabs>
 

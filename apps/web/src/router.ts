@@ -8,6 +8,7 @@ export const router = createRouter({
     { path: '/login', component: () => import('@/pages/LoginPage.vue'), meta: { public: true } },
     { path: '/invite/:token', component: () => import('@/pages/InvitePage.vue'), props: true, meta: { public: true } },
     { path: '/forgot-password', component: () => import('@/pages/ForgotPasswordPage.vue'), meta: { public: true } },
+    { path: '/status/:slug', component: () => import('@/pages/StatusPublicPage.vue'), props: true, meta: { public: true, anonymous: true } },
     { path: '/reset-password/:token', component: () => import('@/pages/ResetPasswordPage.vue'), props: true, meta: { public: true } },
     {
       path: '/',
@@ -46,6 +47,8 @@ export const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
+  // A public status page needs no account, setup or sign-in state.
+  if (to.meta.anonymous) return true;
   const auth = useAuth();
   await auth.load();
   if (auth.needsSetup) return to.path === '/setup' ? true : '/setup';

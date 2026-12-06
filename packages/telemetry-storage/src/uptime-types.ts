@@ -48,6 +48,18 @@ export interface Availability {
   latencyP99: number | null;
 }
 
+/** One UTC day of a monitor's availability (status pages). */
+export interface DailyUptime {
+  /** YYYY-MM-DD (UTC). */
+  day: string;
+  /** null when the monitor was not observed that day (not created yet, paused, all maintenance). */
+  uptimePct: number | null;
+  downtimeSec: number;
+  /** Time the monitor was watched that day, maintenance excluded. */
+  observedSec: number;
+  outages: number;
+}
+
 export interface Outage {
   from: string;
   to: string | null;
@@ -67,6 +79,8 @@ export interface UptimeStore {
   /** Time-weighted availability per monitor over [from, to), with maintenance intervals excluded. */
   availability(scope: TenantScope, monitorIds: string[], from: Date, to: Date, maintenance?: Map<string, Interval[]>): Promise<Availability[]>;
   outages(scope: TenantScope, monitorId: string, from: Date, to: Date): Promise<Outage[]>;
+  /** Availability per monitor for each UTC day from `fromDay` (midnight UTC) through today, from confirmed status changes. */
+  dailyUptime(scope: TenantScope, monitorIds: string[], fromDay: Date, maintenance?: Map<string, Interval[]>): Promise<Map<string, DailyUptime[]>>;
   /** (Re)computes daily figures for one UTC day. */
   rollupDay(day: Date): Promise<void>;
 }

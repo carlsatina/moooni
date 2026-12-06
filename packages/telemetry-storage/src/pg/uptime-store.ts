@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import type { TenantScope } from '../types.ts';
-import type { Availability, Interval, Outage, UptimeBucket, UptimeCheckRow, UptimeResult, UptimeStore } from '../uptime-types.ts';
+import type { Availability, DailyUptime, Interval, Outage, UptimeBucket, UptimeCheckRow, UptimeResult, UptimeStore } from '../uptime-types.ts';
 
 const DAY = 86_400_000;
 export const STEPS = [60, 300, 900, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86_400];
@@ -186,6 +186,36 @@ export class PgUptimeStore implements UptimeStore {
       [scope.organizationId, scope.projectId, monitorIds, from, to],
     );
     for (const r of rows) out.set(r.monitor_id, { checks: r.checks, failures: r.failures, avg: num(r.avg), p50: num(r.p50), p95: num(r.p95), p99: null });
+    return out;
+  }
+
+  async dailyUptime(scope: TenantScope, monitorIds: string[], fromDay: Date, maintenance = new Map<string, Interval[]>()): Promise<Map<string, DailyUptime[]>> {
+    const out = new Map<string, DailyUptime[]>();
+    if (!monitorIds.length) return out;
+    const start = Math.floor(fromDay.getTime() / DAY) * DAY;
+    const now = Date.now();
+    const intervals = await this.#statusIntervals(scope, monitorIds, new Date(start), new Date(now));
+    for (const id of monitorIds) {
+      const iv = intervals.get(id) ?? [];
+      const maint: [number, number][] = (maintenance.get(id) ?? []).map((m) => [m.from.getTime(), m.to.getTime()]);
+      const observed = subtractIntervals(iv.filter((x) => x.status !== 'paused').map((x) => [x.a, x.b]), maint);
+      const down = subtractIntervals(iv.filter((x) => x.status === 'down').map((x) => [x.a, x.b]), maint);
+      const days: DailyUptime[] = [];
+      for (let d = start; d <= now; d += DAY) {
+        const clip = (list: [number, number][]) => list.map(([a, b]): [number, number] => [Math.max(a, d), Math.min(b, d + DAY)]).filter(([a, b]) => b > a);
+        const obs = total(clip(observed));
+        const dn = total(clip(down));
+        days.push({
+          day: new Date(d).toISOString().slice(0, 10),
+          uptimePct: obs > 0 ? Math.round(((obs - dn) / obs) * 1e6) / 1e4 : null,
+          downtimeSec: Math.round(dn / 1000),
+          observedSec: Math.round(obs / 1000),
+          // Outages that began this day (one under way at the start of the range counts on the first day).
+          outages: iv.filter((x) => x.status === 'down' && x.a >= d && x.a < d + DAY).length,
+        });
+      }
+      out.set(id, days);
+    }
     return out;
   }
 

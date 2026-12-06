@@ -49,3 +49,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0042 | Analytics → Sessions: individual visits | Accepted |
 | 0043 | Issue workflow: resolve in next release, ignore until, merge | Accepted |
 | 0044 | Issue ownership rules | Accepted |
+| 0045 | Public status pages | Accepted |

@@ -18,7 +18,7 @@ let projA: string;
 let routes: { method: string; path: string }[];
 
 /** Routes reachable without a caller (docs/security.md). */
-const PUBLIC = new Set(['GET /api/v1/auth/setup-status', 'GET /api/v1/auth/providers', 'POST /api/v1/auth/setup', 'POST /api/v1/auth/login', 'POST /api/v1/auth/logout', 'POST /api/v1/auth/mfa/verify', 'GET /api/v1/branding', 'GET /api/v1/branding/assets/{kind}',
+const PUBLIC = new Set(['GET /api/v1/auth/setup-status', 'GET /api/v1/auth/providers', 'POST /api/v1/auth/setup', 'POST /api/v1/auth/login', 'POST /api/v1/auth/logout', 'POST /api/v1/auth/mfa/verify', 'GET /api/v1/branding', 'GET /api/v1/branding/assets/{kind}', 'GET /api/v1/public/status/{slug}',
   // Invitations and password reset (ADR 0037): the link token or the e-mail address is the only input.
   'GET /api/v1/auth/invitations/{token}', 'POST /api/v1/auth/invitations/{token}/accept', 'POST /api/v1/auth/password-reset', 'POST /api/v1/auth/password-reset/confirm']);
 /** Streams that hold the connection open (checked separately). */

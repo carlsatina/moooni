@@ -29,6 +29,7 @@ import { dashboardRoutes } from './routes/dashboard.ts';
 import { sourceMapRoutes } from './routes/source-maps.ts';
 import { infrastructureRoutes } from './routes/infrastructure.ts';
 import { uptimeRoutes } from './routes/uptime.ts';
+import { statusPageRoutes } from './routes/status-pages.ts';
 import { alertRoutes } from './routes/alerts.ts';
 import { performanceRoutes } from './routes/performance.ts';
 import { adminRoutes } from './routes/admin.ts';
@@ -186,6 +187,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       await sourceMapRoutes(a, s);
       await infrastructureRoutes(a, s);
       await uptimeRoutes(a, s);
+      await statusPageRoutes(a, s, brand);
       await alertRoutes(a, s, brand);
       await performanceRoutes(a, s);
       await adminRoutes(a, s);
