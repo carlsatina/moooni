@@ -25,6 +25,7 @@ import { telemetryRoutes } from './routes/telemetry.ts';
 import { analyticsRoutes } from './routes/analytics.ts';
 import { issueRoutes } from './routes/issues.ts';
 import { savedQueryRoutes } from './routes/saved-queries.ts';
+import { dashboardRoutes } from './routes/dashboard.ts';
 import { sourceMapRoutes } from './routes/source-maps.ts';
 import { infrastructureRoutes } from './routes/infrastructure.ts';
 import { uptimeRoutes } from './routes/uptime.ts';
@@ -181,6 +182,7 @@ export async function buildApp(s: Services, opts: BuildOptions = {}): Promise<Ap
       await analyticsRoutes(a, s);
       await issueRoutes(a, s);
       await savedQueryRoutes(a, s);
+      await dashboardRoutes(a, s);
       await sourceMapRoutes(a, s);
       await infrastructureRoutes(a, s);
       await uptimeRoutes(a, s);

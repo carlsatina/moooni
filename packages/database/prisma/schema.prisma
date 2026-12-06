@@ -60,6 +60,7 @@ model User {
   mfaChallenges MfaChallenge[]
   passwordResets PasswordReset[]
   invitationsSent Invitation[]
+  dashboardLayouts DashboardLayout[]
 
   @@map("users")
 }
@@ -186,6 +187,7 @@ model Organization {
   notificationChannels NotificationChannel[]
   billingReports       BillingReport[]
   invitations          Invitation[]
+  dashboardLayouts     DashboardLayout[]
 
   @@map("organizations")
 }
@@ -390,6 +392,21 @@ model SavedQuery {
 
   @@index([projectId, kind])
   @@map("saved_queries")
+}
+
+/// A member's overview cards in one organization (ADR 0038).
+model DashboardLayout {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  cards          Json
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("dashboard_layouts")
 }
 
 /// An uploaded source map for one release; `name` is the minified file it belongs to (`~/assets/app.js` or a full URL).

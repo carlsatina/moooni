@@ -27,6 +27,8 @@ export default defineConfig({
       WORKER_POLL_INTERVAL_MS: '100',
       // The uptime spec runs its target site and webhook receiver on 127.0.0.1; channels need an encryption key.
       UPTIME_ALLOW_CIDRS: '127.0.0.1/32',
+      // Lets a spec sign in from its own address (x-forwarded-for), so the per-address login limit is not shared by all specs.
+      TRUST_PROXY: 'true',
       MOOONI_ENCRYPTION_KEY: 'ZTJlLW9ubHktZW5jcnlwdGlvbi1rZXktMzItYnl0ZXM=',
     },
   },

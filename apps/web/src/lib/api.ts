@@ -64,3 +64,5 @@ export type IncidentItem = Get<'/api/v1/organizations/{orgId}/incidents'>['data'
 export type IncidentDetail = Get<'/api/v1/organizations/{orgId}/incidents/{incidentId}'>['data'];
 export type SilenceItem = Get<'/api/v1/organizations/{orgId}/silences'>['data'][number];
 export type InAppNotification = Get<'/api/v1/me/notifications'>['data'][number];
+export type DashboardLayout = Get<'/api/v1/organizations/{orgId}/dashboard'>['data'];
+export type DashboardCard = DashboardLayout['cards'][number];
