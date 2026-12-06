@@ -44,3 +44,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0037 | Invitations and password reset by e-mail | Accepted |
 | 0038 | Configurable overview dashboard | Accepted (layout storage superseded by 0039) |
 | 0039 | Named dashboards and an organization default | Accepted |
+| 0040 | API rate limits shared through Redis | Accepted |

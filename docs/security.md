@@ -79,7 +79,7 @@ come from senders and are only unique per project).
 - Telemetry is untrusted: the dashboard renders it as text only (no `v-html`).
 - Ingestion: 1 MiB body limit, gzip output capped at 5 MiB (decompression-bomb safe), ≤1000 events/request, bounded attributes and message size,
   per-key token bucket (429 + Retry-After), bounded queue (429 when full).
-- Login: 10 attempts / 5 min per IP+email and 30 / 5 min per IP; unknown e-mails take the same time as wrong passwords.
+- Login: 10 attempts / 5 min per IP+email and 30 / 5 min per IP; unknown e-mails take the same time as wrong passwords. With `QUEUE_DRIVER=redis` this and the other API limits (two-factor codes, password reset, invitations, SSO start, monitor and channel tests) are counted in Redis, so they hold across API replicas; keys hold a SHA-256 of the address or e-mail, never the value (ADR 0040). On the PostgreSQL queue, and while Redis is unreachable, they are counted per process.
 - Changing a password signs out all other sessions; resetting it by e-mail signs out all sessions.
 - Every configuration change is written to the audit log (actor, IP, request id).
 - Secrets stored for integrations use AES-256-GCM with `MOOONI_ENCRYPTION_KEY` (`SecretBox`; used from Phase 5).

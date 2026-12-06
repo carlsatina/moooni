@@ -1,6 +1,7 @@
 import { Type } from '@fastify/type-provider-typebox';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { AppError, TokenBuckets, slugify, sha256Hex } from '@moooni/shared';
+import { AppError, slugify, sha256Hex } from '@moooni/shared';
+import { limit } from '../services/rate-limits.ts';
 import type { App, Services } from '../types.ts';
 import { Me, errorResponses } from '../schemas.ts';
 import { burnPasswordCheck, hashPassword, passwordProblem, verifyPassword } from '../services/passwords.ts';
@@ -68,7 +69,9 @@ export async function bootstrapFirstAdmin(
 }
 
 export async function authRoutes(app: App, s: Services): Promise<void> {
-  const loginLimiter = new TokenBuckets(50_000);
+  // 10 attempts per 5 minutes per (address, e-mail) and 30 per 5 minutes per address (ADR 0040: shared across replicas).
+  const loginPerAccount = limit(s.limiter, 'login-account', 2, 10);
+  const loginPerAddress = limit(s.limiter, 'login-address', 6, 30);
 
   app.get(
     '/auth/setup-status',
@@ -124,10 +127,7 @@ export async function authRoutes(app: App, s: Services): Promise<void> {
     },
     async (req: FastifyRequest<{ Body: { email: string; password: string } }>, reply) => {
       const email = req.body.email.toLowerCase();
-      // 10 attempts per 5 minutes per (ip, email) and 30 per 5 minutes per ip.
-      const wait =
-        loginLimiter.take(`e:${req.ip}:${email}`, 1, 10 / 300, 10) ||
-        loginLimiter.take(`i:${req.ip}`, 1, 30 / 300, 30);
+      const wait = (await loginPerAccount(`${req.ip}:${email}`)) || (await loginPerAddress(req.ip));
       if (wait)
         throw new AppError('RATE_LIMITED', 'Too many login attempts, try again later', {
           retryAfterSec: wait,

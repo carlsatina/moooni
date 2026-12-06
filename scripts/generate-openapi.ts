@@ -2,7 +2,7 @@
 import { writeFileSync } from 'node:fs';
 import { createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
-import { PgQueue } from '@moooni/queue';
+import { LocalRateLimiter, PgQueue } from '@moooni/queue';
 import { FsArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgUsageStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool } from '@moooni/telemetry-storage';
 import { buildApp } from '@moooni/api';
 
@@ -21,7 +21,7 @@ const app = await buildApp({
   platformMetrics: new PgPlatformMetricsStore(pool), usage: new PgUsageStore(pool),
     infraMetrics: new PgMetricStore(pool),
     uptime: new PgUptimeStore(pool), traces: new PgTraceStore(pool),
-  queue: new PgQueue(pool, { maxPendingEvents: 1 }),
+  queue: new PgQueue(pool, { maxPendingEvents: 1 }), limiter: new LocalRateLimiter(),
 });
 await app.ready();
 const spec = app.swagger();

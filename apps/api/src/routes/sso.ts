@@ -22,7 +22,7 @@ class SsoRefused extends Error {
 /** OpenID Connect single sign-on (ADR 0028). */
 export async function ssoRoutes(app: App, s: Services, opts: { passwordReset: boolean } = { passwordReset: false }): Promise<void> {
   // Public: every start stores a pending sign-in. 30 per 5 minutes per address, like password sign-in.
-  const startLimit = perAddressLimit(6, 30);
+  const startLimit = perAddressLimit(s.limiter, 'sso-start', 6, 30);
   const cfg = s.config.auth.oidc;
   const oidc = cfg ? new OidcClient(cfg, s.config.publicUrl) : null;
 
@@ -64,7 +64,7 @@ export async function ssoRoutes(app: App, s: Services, opts: { passwordReset: bo
     },
     async (req, reply) => {
       // A browser follows this link: send it back to the login page with a message rather than a JSON error.
-      if (startLimit(req)) return reply.header('retry-after', '60').redirect('/login?error=sso_rate_limited', 303);
+      if (await startLimit(req)) return reply.header('retry-after', '60').redirect('/login?error=sso_rate_limited', 303);
       let started;
       try {
         started = await oidc.start();

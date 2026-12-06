@@ -10,7 +10,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
 import type { PrismaClient, OrgRole } from '@moooni/database';
 import type { Config, Logger } from '@moooni/shared';
 import type { ClickHouseClient, AnalyticsStore, ArtifactStore, IssueStore, LogStore, PlatformMetricsStore, UsageStore, Pool, MetricStore, UptimeStore, TraceStore } from '@moooni/telemetry-storage';
-import type { TelemetryQueue } from '@moooni/queue';
+import type { RateLimiter, TelemetryQueue } from '@moooni/queue';
 
 export type App = FastifyInstance<
   RawServerDefault,
@@ -35,6 +35,8 @@ export interface Services {
   uptime: UptimeStore;
   traces: TraceStore;
   queue: TelemetryQueue;
+  /** Rate limits (ADR 0040): shared in Redis with the Redis queue, process-local otherwise. */
+  limiter: RateLimiter;
   /** Set when STORAGE_DRIVER=clickhouse (deletions must purge it too). */
   clickhouse?: ClickHouseClient | undefined;
   /** Account e-mails (invitations, password resets). Default: SMTP from the configuration, null without SMTP_URL. */

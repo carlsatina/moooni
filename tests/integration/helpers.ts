@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createLogger, loadConfig, platformRetention, type Config } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
-import { PgQueue, RedisQueue, type TelemetryQueue } from '@moooni/queue';
+import { LocalRateLimiter, PgQueue, RedisQueue, type TelemetryQueue } from '@moooni/queue';
 import {
   MetricsBuffer,
   PgAnalyticsStore,
@@ -76,6 +76,7 @@ export async function createCtx(overrides: Record<string, string> = {}, extra: P
     uptime: clickhouse ? new ChUptimeStore(clickhouse, pool) : new PgUptimeStore(pool),
     traces: clickhouse ? new ChTraceStore(clickhouse, new PgTraceStore(pool)) : new PgTraceStore(pool),
     queue,
+    limiter: redisQueue ? redisQueue.rateLimiter(logger) : new LocalRateLimiter(),
     ...extra,
   };
   const ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);

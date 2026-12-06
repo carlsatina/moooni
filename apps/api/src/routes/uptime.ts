@@ -128,7 +128,7 @@ export function maintenanceByMonitor(windows: MaintenanceWindow[], monitorIds: s
 
 /** Uptime monitors, their results and reports, and maintenance windows (ADR 0014). */
 export async function uptimeRoutes(app: App, s: Services): Promise<void> {
-  const testLimit = perCallerLimit(20); // monitor tests per minute per user or key
+  const testLimit = perCallerLimit(s.limiter, 'monitor-test', 20); // monitor tests per minute per user or key
   const guard = new SsrfGuard({ allowCidrs: s.config.uptime.allowCidrs });
   const box = s.config.encryptionKey ? new SecretBox(s.config.encryptionKey) : null;
 
@@ -270,7 +270,7 @@ export async function uptimeRoutes(app: App, s: Services): Promise<void> {
     },
     async (req) => {
       await projectAccess(req, s, req.params.projectId, 'alert:manage');
-      testLimit(req); // each test makes the server contact the target
+      await testLimit(req); // each test makes the server contact the target
       let check = req.body.check as CheckConfig;
       if (req.body.monitorId && check.kind === 'http') {
         const { m } = await loadMonitor(req, req.params.projectId, req.body.monitorId, 'alert:manage');

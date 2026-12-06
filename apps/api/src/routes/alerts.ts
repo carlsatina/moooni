@@ -95,7 +95,7 @@ const presentAlert = (a: { id: string; ruleId: string; dedupKey: string; status:
 
 /** Alert rules, notification channels, incidents, silences and in-app notifications (ADR 0015). */
 export async function alertRoutes(app: App, s: Services, brand: BrandingService): Promise<void> {
-  const channelTestLimit = perCallerLimit(10); // test messages per minute per user or key
+  const channelTestLimit = perCallerLimit(s.limiter, 'channel-test', 10); // test messages per minute per user or key
   const box = s.config.encryptionKey ? new SecretBox(s.config.encryptionKey) : null;
   const sender = new NotificationSender({ guard: new SsrfGuard({ allowCidrs: s.config.uptime.allowCidrs }), smtpUrl: s.config.smtp.url, smtpFrom: s.config.smtp.from });
 
@@ -317,7 +317,7 @@ export async function alertRoutes(app: App, s: Services, brand: BrandingService)
     },
     async (req) => {
       const c = await loadChannel(req, req.params.orgId, req.params.channelId, 'alert:manage');
-      channelTestLimit(req); // each test sends a real message
+      await channelTestLimit(req); // each test sends a real message
       const config = JSON.parse(requireBox().decrypt(c.configEnc)) as ChannelConfig;
       const org = await s.prisma.organization.findUnique({ where: { id: c.organizationId }, select: { name: true } });
       try {

@@ -1,5 +1,6 @@
 import { Type } from '@fastify/type-provider-typebox';
-import { AppError, SecretBox, TokenBuckets, newTotpSecret, otpauthUri, sha256Hex } from '@moooni/shared';
+import { AppError, SecretBox, newTotpSecret, otpauthUri, sha256Hex } from '@moooni/shared';
+import { limit } from '../services/rate-limits.ts';
 import type { App, Services } from '../types.ts';
 import { IdParams, Me, errorResponses } from '../schemas.ts';
 import { requireSuperAdmin, requireUser } from '../plugins/auth.ts';
@@ -21,7 +22,9 @@ export async function mfaRoutes(app: App, s: Services, brand: BrandingService): 
     if (!box) throw new AppError('BAD_REQUEST', 'Two-factor sign-in needs MOOONI_ENCRYPTION_KEY to be configured');
     return box;
   };
-  const verifyLimiter = new TokenBuckets(50_000);
+  // 30 codes per 5 minutes per address, 10 per 5 minutes per account (ADR 0040: shared across replicas).
+  const verifyPerAddress = limit(s.limiter, 'mfa-address', 6, 30);
+  const verifyPerAccount = limit(s.limiter, 'mfa-account', 2, 10);
 
   app.get(
     '/auth/mfa',
@@ -148,7 +151,7 @@ export async function mfaRoutes(app: App, s: Services, brand: BrandingService): 
       },
     },
     async (req, reply) => {
-      const wait = verifyLimiter.take(`i:${req.ip}`, 1, 30 / 300, 30);
+      const wait = await verifyPerAddress(req.ip);
       if (wait) throw new AppError('RATE_LIMITED', 'Too many attempts, try again later', { retryAfterSec: wait });
       const id = sha256Hex(req.body.mfaToken);
       const expired = new AppError('UNAUTHENTICATED', 'The sign-in expired; sign in again');
@@ -165,7 +168,7 @@ export async function mfaRoutes(app: App, s: Services, brand: BrandingService): 
       if (!challenge || challenge.user.disabledAt || !challenge.user.totpEnabledAt) throw expired;
       // Per account too: every password sign-in opens a new challenge, so without this the guesses would only be
       // bounded by the password sign-in limit. 10 codes per 5 minutes per account.
-      const userWait = verifyLimiter.take(`u:${challenge.userId}`, 1, 10 / 300, 10);
+      const userWait = await verifyPerAccount(challenge.userId);
       if (userWait) throw new AppError('RATE_LIMITED', 'Too many attempts, try again later', { retryAfterSec: userWait });
       const method = await verifySecondFactor(s.prisma, needBox(), challenge.user, req.body.code);
       if (!method) throw new AppError('UNAUTHENTICATED', 'The code is not valid');

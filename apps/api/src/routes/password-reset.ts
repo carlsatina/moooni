@@ -1,12 +1,12 @@
 import { Type } from '@fastify/type-provider-typebox';
 import type { Mailer } from '@moooni/notifications';
-import { TokenBuckets, sha256Hex } from '@moooni/shared';
+import { sha256Hex } from '@moooni/shared';
 import { AppError } from '../util.ts';
 import type { App, Services } from '../types.ts';
 import { errorResponses } from '../schemas.ts';
 import { audit } from '../services/audit.ts';
 import { hashPassword, passwordProblem } from '../services/passwords.ts';
-import { perAddressLimit } from '../services/rate-limits.ts';
+import { limit, perAddressLimit } from '../services/rate-limits.ts';
 import { RESET_TTL_MS, TOKEN_RE, linkToken, passwordResetMail } from '../services/account-mail.ts';
 import type { BrandingService } from '../services/branding.ts';
 
@@ -16,9 +16,9 @@ import type { BrandingService } from '../services/branding.ts';
  * Setting the new password signs out every session; two-factor sign-in stays on.
  */
 export async function passwordResetRoutes(app: App, s: Services, brand: BrandingService, mailer: Mailer | null): Promise<void> {
-  const requestLimit = perAddressLimit(1 / 3, 5); // 5 at once, then one per 3 minutes per address
-  const confirmLimit = perAddressLimit(10, 20);
-  const perEmail = new TokenBuckets(50_000);
+  const requestLimit = perAddressLimit(s.limiter, 'reset-request', 1 / 3, 5); // 5 at once, then one per 3 minutes per address
+  const confirmLimit = perAddressLimit(s.limiter, 'reset-confirm', 10, 20);
+  const perEmail = limit(s.limiter, 'reset-email', 3 / 60, 3); // 3 links per address per hour
   const unavailable = () => new AppError('CONFLICT', 'Password reset by e-mail is not set up on this server. Ask an administrator to set a new password for you.');
 
   app.post(
@@ -35,10 +35,10 @@ export async function passwordResetRoutes(app: App, s: Services, brand: Branding
     },
     async (req, reply) => {
       if (!mailer) throw unavailable();
-      if (requestLimit(req)) throw new AppError('RATE_LIMITED', 'Too many requests, try again in a few minutes', { retryAfterSec: 180 });
+      if (await requestLimit(req)) throw new AppError('RATE_LIMITED', 'Too many requests, try again in a few minutes', { retryAfterSec: 180 });
       const email = req.body.email.toLowerCase();
       // At most 3 links per address per hour; over that the answer is the same, but nothing is sent.
-      const quiet = perEmail.take(email, 1, 3 / 3600, 3) > 0;
+      const quiet = (await perEmail(email)) > 0;
       void (async () => {
         if (quiet) return;
         const user = await s.prisma.user.findUnique({ where: { email } });
@@ -72,7 +72,7 @@ export async function passwordResetRoutes(app: App, s: Services, brand: Branding
       },
     },
     async (req, reply) => {
-      if (confirmLimit(req)) throw new AppError('RATE_LIMITED', 'Too many requests, try again later', { retryAfterSec: 60 });
+      if (await confirmLimit(req)) throw new AppError('RATE_LIMITED', 'Too many requests, try again later', { retryAfterSec: 60 });
       const invalid = () => new AppError('BAD_REQUEST', 'This reset link is invalid, used or expired. Ask for a new one.');
       if (!TOKEN_RE.test(req.body.token)) throw invalid();
       const problem = passwordProblem(req.body.password);

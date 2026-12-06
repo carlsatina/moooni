@@ -66,7 +66,7 @@ function present(r: Row) {
 }
 
 export async function invitationRoutes(app: App, s: Services, brand: BrandingService, mailer: Mailer | null): Promise<void> {
-  const publicLimit = perAddressLimit(30);
+  const publicLimit = perAddressLimit(s.limiter, 'invitation', 30);
   const inviteUrl = (token: string) => `${s.config.publicUrl.replace(/\/$/, '')}/invite/${token}`;
 
   /** Issues a new link (replacing any earlier one) and e-mails it. */
@@ -181,7 +181,7 @@ export async function invitationRoutes(app: App, s: Services, brand: BrandingSer
   // ---- the invitee's side (public: the link is the credential) ----
   const passwordAllowed = () => s.config.auth.passwordLogin || s.config.auth.oidc === null;
   async function byToken(token: string, req: Parameters<typeof publicLimit>[0]) {
-    if (publicLimit(req)) throw new AppError('RATE_LIMITED', 'Too many requests, try again later', { retryAfterSec: 60 });
+    if (await publicLimit(req)) throw new AppError('RATE_LIMITED', 'Too many requests, try again later', { retryAfterSec: 60 });
     if (!TOKEN_RE.test(token)) throw notFound('Invitation');
     const inv = await s.prisma.invitation.findUnique({
       where: { tokenHash: sha256Hex(token) },

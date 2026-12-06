@@ -72,7 +72,7 @@ otherwise.
 | Variable | Default | Description |
 |---|---|---|
 | `QUEUE_DRIVER` | `pg` | `pg`: queue table in PostgreSQL (lightweight). `redis`: Redis streams (production, several replicas). |
-| `REDIS_URL` | – | Required for `QUEUE_DRIVER=redis`. Enable AOF persistence and `noeviction` on that Redis. Also used for shared ingestion rate limits. |
+| `REDIS_URL` | – | Required for `QUEUE_DRIVER=redis`. Enable AOF persistence and `noeviction` on that Redis. Also used for rate limits shared by all replicas: ingestion quotas and the API's sign-in, two-factor, password-reset, invitation, SSO and test limits (ADR 0040). |
 | `QUEUE_PREFIX` | `moooni:q:` | Key prefix, to share one Redis between installations. |
 
 ## Telemetry storage (ADR 0002, 0019)

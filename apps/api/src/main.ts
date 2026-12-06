@@ -6,7 +6,7 @@
 import { createServer } from 'node:http';
 import { SecretBox, createLogger, loadConfig } from '@moooni/shared';
 import { createPrisma } from '@moooni/database';
-import { createQueue } from '@moooni/queue';
+import { createQueue, createRateLimiter } from '@moooni/queue';
 import { createArtifactStore, PgAnalyticsStore, PgIssueStore, PgLogStore, PgPlatformMetricsStore, PgUsageStore, PgMetricStore, PgUptimeStore, PgTraceStore, createPgPool, ChLogStore, ChAnalyticsStore, ChMetricStore, ChTraceStore, ChIssueStore, ChUptimeStore, createClickHouse } from '@moooni/telemetry-storage';
 import { SUPPORTED_EVENT_TYPES, runAllMigrations, startWorker, type WorkerRuntime } from '@moooni/worker';
 import { buildIngestionServer, createIngestion, type IngestionRuntime } from '@moooni/ingestion';
@@ -30,6 +30,7 @@ if (config.roles.has('api')) {
   if (config.roles.has('ingestion'))
     ingestion = await createIngestion(config, pool, prisma, logger, SUPPORTED_EVENT_TYPES);
   const clickhouse = config.storage.driver === 'clickhouse' ? createClickHouse(config.storage.clickhouseUrl!) : undefined;
+  const queue = createQueue({ ...config.queue, maxPendingEvents: config.ingest.maxQueueEvents }, pool);
   const services = {
     config,
     prisma,
@@ -47,7 +48,8 @@ if (config.roles.has('api')) {
     traces: clickhouse
       ? new ChTraceStore(clickhouse, new PgTraceStore(pool), { rawRetentionDays: config.retention.tracesDays })
       : new PgTraceStore(pool, { rawRetentionDays: config.retention.tracesDays }),
-    queue: createQueue({ ...config.queue, maxPendingEvents: config.ingest.maxQueueEvents }, pool),
+    queue,
+    limiter: createRateLimiter(queue, logger),
   };
   if (config.bootstrapAdmin) {
     const b = config.bootstrapAdmin;
