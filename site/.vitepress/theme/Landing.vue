@@ -30,7 +30,7 @@ const watches = [
   <div class="landing-wrap">
   <div class="landing">
     <section class="hero">
-      <div class="moon" aria-hidden="true"><span /><span /><span /></div>
+      <img class="moon" :src="withBase('/mark.png')" alt="" aria-hidden="true" />
       <h1>Know when your app breaks, on a server you own.</h1>
       <p class="lead">
         Moooni collects errors, logs, website analytics, server metrics, uptime checks and traces in one self-hosted
@@ -133,27 +133,16 @@ const watches = [
   color: var(--vp-c-text-2);
 }
 
-/* The one bold element: a full moon rising behind the headline. */
+/* The one bold element: the Moooni mark rising beside the headline. */
 .moon {
   position: absolute;
   top: 56px;
   right: -330px;
   width: 300px;
-  height: 300px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 36%, #f7cd5f 0%, var(--m-lunar) 55%, var(--m-lunar-deep) 100%);
+  height: auto;
 }
-.moon span {
-  position: absolute;
-  border-radius: 50%;
-  background: var(--m-lunar-deep);
-  opacity: 0.35;
-}
-.moon span:nth-child(1) { width: 53px; height: 53px; top: 77px; left: 58px; }
-.moon span:nth-child(2) { width: 87px; height: 87px; top: 158px; left: 142px; }
-.moon span:nth-child(3) { width: 28px; height: 28px; top: 58px; left: 175px; }
 .dark .moon {
-  box-shadow: 0 0 120px rgba(240, 180, 41, 0.25);
+  filter: drop-shadow(0 0 60px rgba(97, 94, 238, 0.35));
 }
 
 .actions {
@@ -267,7 +256,7 @@ pre {
   margin-top: 28px;
 }
 
-/* Narrower than column + moon: the moon rises above the headline instead of beside it. */
+/* Narrower than column + mark: the mark rises above the headline instead of beside it. */
 @media (max-width: 1380px) {
   .hero {
     padding-top: 230px;
@@ -276,11 +265,7 @@ pre {
     top: 24px;
     right: -40px;
     width: 190px;
-    height: 190px;
   }
-  .moon span:nth-child(1) { width: 34px; height: 34px; top: 48px; left: 37px; }
-  .moon span:nth-child(2) { width: 55px; height: 55px; top: 100px; left: 90px; }
-  .moon span:nth-child(3) { width: 18px; height: 18px; top: 37px; left: 111px; }
 }
 
 @media (max-width: 720px) {
@@ -294,11 +279,7 @@ pre {
     top: 16px;
     right: -30px;
     width: 150px;
-    height: 150px;
   }
-  .moon span:nth-child(1) { width: 27px; height: 27px; top: 38px; left: 29px; }
-  .moon span:nth-child(2) { width: 43px; height: 43px; top: 79px; left: 71px; }
-  .moon span:nth-child(3) { width: 14px; height: 14px; top: 29px; left: 88px; }
   .watches {
     grid-template-columns: 1fr;
     gap: 4px;

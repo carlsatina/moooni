@@ -117,7 +117,7 @@ const fileOf = (e: Event) => (e.target as HTMLInputElement).files?.[0];
       <div v-for="kind in KINDS" :key="kind" class="space-y-2">
         <Label :for="`b-${kind}`">{{ kind === 'logo' ? 'Logo' : 'Favicon' }}</Label>
         <div class="flex items-center gap-3">
-          <img :src="(kind === 'logo' ? store.branding.logoUrl : store.branding.faviconUrl) ?? '/favicon.svg'" class="h-10 max-w-40 rounded border bg-background object-contain p-1" :alt="`Current ${kind}`" />
+          <img :src="(kind === 'logo' ? store.branding.logoUrl : store.branding.faviconUrl) ?? (kind === 'logo' ? '/brand/mark.png' : '/favicon.png')" class="h-10 max-w-40 rounded border bg-background object-contain p-1" :alt="`Current ${kind}`" />
           <Button v-if="kind === 'logo' ? store.branding.logoUrl : store.branding.faviconUrl" variant="ghost" size="sm" :disabled="busy" @click="removeAsset(kind)">Use default</Button>
         </div>
         <input :id="`b-${kind}`" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon,.ico" class="block text-sm" :disabled="busy" @change="upload(kind, fileOf($event))" />

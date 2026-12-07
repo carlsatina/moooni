@@ -27,12 +27,16 @@ export type Branding = typeof DEFAULTS;
 
 export const useBranding = defineStore('branding', () => {
   const b = ref({ ...DEFAULTS });
-  const logo = computed(() => b.value.logoUrl ?? '/favicon.svg');
+  const logo = computed(() => b.value.logoUrl ?? '/brand/mark.png');
+  /** The Moooni wordmark (light and dark), shown instead of mark + name while the brand is the default one. */
+  const wordmark = computed(() =>
+    !b.value.logoUrl && b.value.productName === DEFAULTS.productName ? { light: '/brand/wordmark.png', dark: '/brand/wordmark-dark.png' } : null,
+  );
 
   function apply() {
     document.title = b.value.productName;
     const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (icon) icon.href = b.value.faviconUrl ?? '/favicon.svg';
+    if (icon) icon.href = b.value.faviconUrl ?? '/favicon.png';
     const root = document.documentElement.style;
     for (const [k, v] of Object.entries({ '--primary': b.value.primaryColor, '--ring': b.value.primaryColor, '--primary-foreground': b.value.primaryColor ? foregroundFor(b.value.primaryColor) : null }))
       if (v) root.setProperty(k, v);
@@ -50,5 +54,5 @@ export const useBranding = defineStore('branding', () => {
     b.value = { ...DEFAULTS, ...next };
     apply();
   }
-  return { branding: b, logo, load, set };
+  return { branding: b, logo, wordmark, load, set };
 });

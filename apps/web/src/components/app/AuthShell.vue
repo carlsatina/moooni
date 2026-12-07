@@ -11,8 +11,14 @@ const { branding } = storeToRefs(store);
   <div class="grid min-h-dvh place-items-center bg-[radial-gradient(ellipse_at_top,var(--accent),transparent_60%)] px-4">
     <div class="w-full max-w-sm">
       <div class="mb-6 flex items-center gap-2">
-        <img :src="store.logo" class="h-8 max-w-40 object-contain" alt="" />
-        <span class="text-lg font-semibold tracking-tight">{{ branding.productName }}</span>
+        <template v-if="store.wordmark">
+          <img :src="store.wordmark.light" class="h-11 w-auto dark:hidden" :alt="branding.productName" />
+          <img :src="store.wordmark.dark" class="hidden h-11 w-auto dark:block" :alt="branding.productName" />
+        </template>
+        <template v-else>
+          <img :src="store.logo" class="h-8 max-w-40 object-contain" alt="" />
+          <span class="text-lg font-semibold tracking-tight">{{ branding.productName }}</span>
+        </template>
       </div>
       <p v-if="branding.loginMessage" class="mb-4 whitespace-pre-line text-sm text-muted-foreground">{{ branding.loginMessage }}</p>
       <div class="rounded-xl border bg-card p-6 shadow-sm">

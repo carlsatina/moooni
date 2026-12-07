@@ -1,4 +1,9 @@
-# Moooni
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/wordmark-dark.png" />
+    <img src="docs/assets/wordmark.png" alt="Moooni" height="72" />
+  </picture>
+</h1>
 
 Self-hosted, unified monitoring: application errors, web analytics, logs, infrastructure, uptime and alerting
 in **one SDK, one agent, one dashboard**.

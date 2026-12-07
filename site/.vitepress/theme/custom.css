@@ -1,11 +1,11 @@
-/* Moooni site palette: ink on cool paper, with the moon as the only warm colour. */
+/* Moooni site palette: ink on cool paper, with the logo's violet as the only accent. */
 :root {
   --m-ink: #16213e;
   --m-paper: #f6f8fb;
   --m-haze: #dde4ee;
   --m-slate: #56627a;
-  --m-lunar: #f0b429;
-  --m-lunar-deep: #d9971a;
+  --m-lunar: #615eee;
+  --m-lunar-deep: #4e2cd9;
 
   --vp-font-family-base: 'Avenir Next', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --vp-font-family-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;

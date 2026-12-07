@@ -10,7 +10,7 @@ import { PASSWORD, call, createCtx, login, setupAdmin, type Ctx, type Session } 
 const web = mkdtempSync(join(tmpdir(), 'moooni-web-'));
 writeFileSync(
   join(web, 'index.html'),
-  '<!doctype html><html><head><link rel="icon" href="/favicon.svg" type="image/svg+xml" /><title>Moooni</title></head><body><div id="app"></div></body></html>',
+  '<!doctype html><html><head><link rel="icon" href="/favicon.png" type="image/png" /><link rel="apple-touch-icon" href="/apple-touch-icon.png" /><title>Moooni</title></head><body><div id="app"></div></body></html>',
 );
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 1)]);
 

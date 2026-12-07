@@ -78,8 +78,14 @@ async function logout() {
       :class="mobileOpen ? 'translate-x-0' : '-translate-x-full'"
     >
       <div class="flex h-14 items-center gap-2 px-4">
-        <img :src="brand.logo" class="h-7 max-w-32 object-contain" alt="" />
-        <span class="truncate font-semibold tracking-tight">{{ brand.branding.productName }}</span>
+        <template v-if="brand.wordmark">
+          <img :src="brand.wordmark.light" class="h-9 w-auto dark:hidden" :alt="brand.branding.productName" />
+          <img :src="brand.wordmark.dark" class="hidden h-9 w-auto dark:block" :alt="brand.branding.productName" />
+        </template>
+        <template v-else>
+          <img :src="brand.logo" class="h-7 max-w-32 object-contain" alt="" />
+          <span class="truncate font-semibold tracking-tight">{{ brand.branding.productName }}</span>
+        </template>
         <Button variant="ghost" size="icon" class="ml-auto lg:hidden" aria-label="Close menu" @click="mobileOpen = false"><X class="size-4" /></Button>
       </div>
       <div class="flex gap-1.5 px-3 pb-3">

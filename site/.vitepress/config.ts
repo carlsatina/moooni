@@ -49,10 +49,10 @@ export default defineConfig({
     'packages/:pkg/README.md': 'packages/:pkg/index.md',
     'agents/:agent/README.md': 'agents/:agent/index.md',
   },
-  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${process.env.SITE_BASE ?? '/'}moon.svg` }]],
+  head: [['link', { rel: 'icon', type: 'image/png', href: `${process.env.SITE_BASE ?? '/'}mark.png` }]],
   markdown: { config: (md) => repoLinks(md as never) },
   themeConfig: {
-    logo: '/moon.svg',
+    logo: '/mark.png',
     nav: [
       { text: 'Add to your web app', link: '/docs/guides/web-app-integration' },
       { text: 'Deploy', link: '/docs/guides/self-hosting' },
