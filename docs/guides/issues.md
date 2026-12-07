@@ -33,6 +33,10 @@ trigger alert rules for regressions.
 - **Tags:** the most common environments, releases, browsers, operating systems, devices, URLs (route, or the page's
   path), services, hosts and your own tags (`tags` in the SDK) across the period's events, with their share. Browser,
   OS and device come from the visitor's browser for errors sent by the browser SDK.
+- **Filter by tag:** click a value in the tag panel (for example *Safari*, or a release) to see only those events;
+  click more values to combine them (up to 5), and remove them from the bar above the event. Event navigation, the
+  event list and the tag panel follow the filters; the chart and totals still count every event. Filters are part of
+  the page address.
 - **Events:** step through events with newest, newer, older and oldest, or open **All events** to scan them (time,
   message, release, environment, browser or request, user) and pick one. The page address includes the event, so a link
   opens that event.
@@ -72,7 +76,7 @@ visits that **left right after** it; each event shows the visit's **journey** up
 `PATCH /api/v1/issues/{id}` with `status` and `inNextRelease`, `ignoreUntil` or `ignoreForEvents`;
 `POST /api/v1/projects/{id}/issues/bulk` with `issueIds` and the same fields;
 `POST /api/v1/projects/{id}/issues/merge` with `into` and `issueIds`; `GET`/`PUT /api/v1/projects/{id}/issue-owners`;
-`GET /api/v1/issues/{id}?period=`, `GET /api/v1/issues/{id}/tags?period=`, `GET /api/v1/issues/{id}/events?order=asc|desc&cursor=`
-(every event has a `cursor` to page on from it in either direction). See the [REST API](api.md),
-[ADR 0043](../adr/0043-issue-workflow.md), [ADR 0049](../adr/0049-issue-list-search-bulk-and-bounded-stats.md) and
-[ADR 0050](../adr/0050-issue-page-tags-periods-event-navigation.md).
+`GET /api/v1/issues/{id}?period=`, `GET /api/v1/issues/{id}/tags?period=&tag=`, `GET /api/v1/issues/{id}/events?order=asc|desc&cursor=&tag=`
+(every event has a `cursor` to page on from it in either direction; `tag=browser=Safari`, repeatable, filters). See the [REST API](api.md),
+[ADR 0043](../adr/0043-issue-workflow.md), [ADR 0049](../adr/0049-issue-list-search-bulk-and-bounded-stats.md),
+[ADR 0050](../adr/0050-issue-page-tags-periods-event-navigation.md) and [ADR 0051](../adr/0051-issue-tag-filters.md).

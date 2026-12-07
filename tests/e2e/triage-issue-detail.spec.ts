@@ -104,6 +104,33 @@ test('tags, period, event navigation, event list, breadcrumbs', async ({ page })
   await expect(page.getByTestId('event-time')).toBeVisible();
   await expect(ev.getByText('payment failed #1')).toBeVisible();
 
+  // Filter by a tag value: navigation, the list and the tag panel narrow to Chrome's events; the URL keeps it.
+  await page.getByRole('tab', { name: 'Event', exact: true }).click();
+  await tags.getByRole('button', { name: /Chrome/ }).click();
+  const filters = page.getByTestId('event-filters');
+  await expect(filters).toContainText('Browser');
+  await expect(filters).toContainText('Chrome');
+  await expect(page).toHaveURL(/tag=browser%3DChrome|tag=browser=Chrome/);
+  await expect(ev.getByText('payment failed #1')).toBeVisible(); // newest Chrome event
+  await expect(tags.getByRole('button', { name: /Safari/ })).toHaveCount(0);
+  await expect(tags.getByRole('button', { name: /Chrome/ })).toHaveAttribute('aria-pressed', 'true');
+  await page.screenshot({ path: 'test-results/issue-filtered.png', fullPage: true });
+  await page.getByRole('button', { name: 'Older event' }).click();
+  await expect(ev.getByText('payment failed #0')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Older event' })).toBeDisabled();
+  await page.getByRole('tab', { name: 'All events' }).click();
+  await expect(list.locator('tbody tr')).toHaveCount(2);
+  // Two filters at once; then a reload keeps them.
+  await tags.getByRole('button', { name: /free/ }).click();
+  await expect(list.locator('tbody tr')).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByTestId('event-filters')).toContainText('free');
+  await expect(page.getByTestId('event')).toContainText('payment failed #0');
+  // Removing the filters brings every event back.
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(page.getByTestId('event-filters')).toHaveCount(0);
+  await expect(page.getByTestId('event')).toContainText('payment failed #2');
+
   // Period toggle: the stats follow.
   await page.getByRole('tab', { name: '24 h' }).click();
   await expect(page).toHaveURL(/period=24h/);

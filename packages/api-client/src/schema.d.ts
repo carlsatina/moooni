@@ -8152,13 +8152,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Occurrences, newest first (`order=desc`, default) or oldest first. `cursor` (a `nextCursor`, or any event's `cursor`) continues after that event in the chosen order: with one event's cursor, `desc` gives the events before it and `asc` the events after it. */
+        /** @description Occurrences, newest first (`order=desc`, default) or oldest first. `cursor` (a `nextCursor`, or any event's `cursor`) continues after that event in the chosen order: with one event's cursor, `desc` gives the events before it and `asc` the events after it. `tag` filters narrow them. */
         get: {
             parameters: {
                 query?: {
                     cursor?: string;
                     limit?: number;
                     order?: "desc" | "asc";
+                    /** @description `key=value`, repeatable: only events whose tag `key` (as returned by `/tags`: `browser`, `release`, `tag:plan`…) has exactly `value` */
+                    tag?: string[];
                 };
                 header?: never;
                 path: {
@@ -8288,11 +8290,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Most common values over `period` (default 14d) of environment, release, browser, os, device, url, service, host and the events' custom tags (`tag:<name>`, at most 12 keys): top 5 values per key, and `total`, the events with a value for the key. Kept for up to 30 s. */
+        /** @description Most common values over `period` (default 14d), among events matching the `tag` filters, of environment, release, browser, os, device, url, service, host and the events' custom tags (`tag:<name>`, at most 12 keys): top 5 values per key, and `total`, the events with a value for the key. Kept for up to 30 s. */
         get: {
             parameters: {
                 query?: {
                     period?: "24h" | "7d" | "14d" | "30d";
+                    /** @description `key=value`, repeatable: only events whose tag `key` (as returned by `/tags`: `browser`, `release`, `tag:plan`…) has exactly `value` */
+                    tag?: string[];
                 };
                 header?: never;
                 path: {

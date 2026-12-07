@@ -291,6 +291,22 @@ describe('error monitoring', () => {
     const events = (await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}/events?limit=10`)).json().data as { data: { client?: unknown } }[];
     expect(events.filter((e) => e.data.client)).toHaveLength(3);
     expect(events.find((e) => e.data.client)!.data.client).toMatchObject({ browser: expect.any(String), os: expect.any(String), device: expect.any(String) });
+    // Filters: events and the breakdown narrow to matching events (built-in keys, URL paths, custom tags incl. numbers).
+    const ev = async (qs: string) => (await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}/events?limit=10&${qs}`)).json().data as { data: { client?: { browser: string }; tags?: { plan?: string } } }[];
+    expect(await ev('tag=browser=Chrome')).toHaveLength(2);
+    expect((await ev('tag=browser=Chrome')).every((e) => e.data.client?.browser === 'Chrome')).toBe(true);
+    expect(await ev('tag=browser=Chrome&tag=tag:plan=pro')).toHaveLength(2);
+    expect(await ev('tag=browser=Safari&tag=tag:plan=pro')).toHaveLength(0);
+    expect(await ev('tag=url=/cart')).toHaveLength(2);
+    expect(await ev('tag=tag:count=3')).toHaveLength(1);
+    expect(await ev('tag=release=1.1.0')).toHaveLength(1);
+    expect(await ev('tag=environment=production&order=asc')).toHaveLength(4);
+    const narrowed = (await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}/tags?period=24h&tag=browser=Chrome`)).json().data as typeof tags;
+    expect(narrowed.find((t) => t.key === 'browser')).toEqual({ key: 'browser', total: 2, values: [{ value: 'Chrome', count: 2 }] });
+    expect(narrowed.find((t) => t.key === 'url')!.values).toEqual([{ value: '/cart', count: 2 }]);
+    expect(narrowed.find((t) => t.key === 'release')!.total).toBe(2);
+    for (const bad of ['tag=nope=x', 'tag=browser', 'tag=browser=', `tag=${'a=b&tag='.repeat(6)}a=b`])
+      expect((await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}/events?${bad}`)).statusCode, bad).toBe(400);
     // Stats follow the period too.
     expect((await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}?period=24h`)).json().stats.series.length).toBeGreaterThan(0);
     expect((await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}?period=1y`)).statusCode).toBe(400);

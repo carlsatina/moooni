@@ -121,6 +121,18 @@ export const BUILTIN_TAG_KEYS = ['environment', 'release', 'browser', 'os', 'dev
 /** Custom tag keys returned at most. */
 export const MAX_CUSTOM_TAG_KEYS = 12;
 
+/** Narrows an issue's events to those whose `key` (a built-in key or `tag:<name>`) has exactly `value`. */
+export interface TagFilter {
+  key: string;
+  value: string;
+}
+/** At most this many filters per request. */
+export const MAX_TAG_FILTERS = 5;
+/** A key the tag breakdown can return: built-in, or `tag:` and a name of 1–100 characters. */
+export function isTagKey(key: string): boolean {
+  return (BUILTIN_TAG_KEYS as readonly string[]).includes(key) || /^tag:.{1,100}$/s.test(key);
+}
+
 /** Rows of (key, value, count, total) → ordered tag list. */
 export function toIssueTags(rows: { k: string; v: string; n: number; total: number }[]): IssueTag[] {
   const byKey = new Map<string, IssueTag>();
@@ -147,12 +159,12 @@ export interface IssueStore {
   /** Hourly series, distinct users and sessions, top releases and environments, all since `from`. */
   stats(scope: TenantScope, issueId: string, from: Date): Promise<{ series: { ts: string; count: number }[]; users: number; sessions: number; releases: { release: string; count: number }[]; environments: { environment: string; count: number }[] }>;
   /** Occurrences newest first (`desc`, default) or oldest first (`asc`), after `cursor` (an event's `[ts, eventId]`) in that order. */
-  events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number, order?: 'asc' | 'desc'): Promise<{ items: ErrorEventRecord[]; nextCursor: string | null }>;
+  events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number, order?: 'asc' | 'desc', filters?: TagFilter[]): Promise<{ items: ErrorEventRecord[]; nextCursor: string | null }>;
   /**
    * Most common values since `from` of the built-in keys (environment, release, service, host, browser, os, device,
    * url) and of the events' custom tags (`tag:<name>`): top 5 values per key, with the number of events having the key.
    */
-  tags(scope: TenantScope, issueId: string, from: Date): Promise<IssueTag[]>;
+  tags(scope: TenantScope, issueId: string, from: Date, filters?: TagFilter[]): Promise<IssueTag[]>;
   event(scope: TenantScope, issueId: string, eventId: string): Promise<ErrorEventRecord | null>;
   update(scope: TenantScope, issueId: string, actorId: string | null, patch: IssueStatusPatch): Promise<Issue | null>;
   /**

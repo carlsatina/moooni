@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { decodeCursor, encodeCursor, uuidv7 } from '@moooni/shared';
 import type { TenantScope } from '../types.ts';
-import { toIssueTags, type ErrorEventRecord, type GroupedErrorEvent, type Issue, type IssueActivity, type IssueListQuery, type IssueStatusPatch, type IssueStore, type SessionError, type StoredIssueStatus } from '../issue-types.ts';
+import { toIssueTags, type TagFilter, type ErrorEventRecord, type GroupedErrorEvent, type Issue, type IssueActivity, type IssueListQuery, type IssueStatusPatch, type IssueStore, type SessionError, type StoredIssueStatus } from '../issue-types.ts';
 
 const HOUR = 3_600_000;
 const ISSUE_COLS = `id, project_id, fingerprint, title, culprit, exception_type, level, status, grouping, first_seen, last_seen,
@@ -13,6 +13,24 @@ const EVENT_COLS = `event_id, issue_id, ts, level, application_id, environment, 
   trace_id, span_id, user_id, title, data, attributes`;
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
+/**
+ * SQL for one tag key over an error_events row (`a` is the table alias, `` or `e.`), the same expression the tag
+ * breakdown groups by, so a filter matches exactly what was counted. `param` adds a bind value and returns its `$n`.
+ */
+function pgTagExpr(key: string, a: string, param: (v: unknown) => string): string {
+  switch (key) {
+    case 'environment': return `${a}environment`;
+    case 'release': return `${a}release`;
+    case 'service': return `${a}service`;
+    case 'host': return `${a}host_id`;
+    case 'browser': case 'os': case 'device': return `${a}data->'client'->>'${key}'`;
+    case 'url':
+      return `coalesce(nullif(${a}data->'request'->>'route', ''), substring(${a}data->'request'->>'url' from '^(?:[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#]*)?([^?#]*)'))`;
+    default: return `(CASE WHEN jsonb_typeof(${a}data->'tags') = 'object' THEN ${a}data->'tags'->>${param(key.slice(4))} END)`;
+  }
+}
+const pgTagFilters = (filters: TagFilter[] | undefined, a: string, param: (v: unknown) => string) =>
+  (filters ?? []).map((f) => ` AND left(${pgTagExpr(f.key, a, param)}, 200) = ${param(f.value)}`).join('');
 /** Search words (whitespace-separated, at most 8). */
 const searchWords = (q: string | undefined) => (q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 8);
 const escapeLike = (w: string) => w.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -374,19 +392,16 @@ export class PgIssueStore implements IssueStore {
     };
   }
 
-  async tags(scope: TenantScope, issueId: string, from: Date) {
-    // The path of a URL: drop scheme, host, query and fragment.
-    const path = `substring(e.data->'request'->>'url' from '^(?:[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#]*)?([^?#]*)')`;
+  async tags(scope: TenantScope, issueId: string, from: Date, filters?: TagFilter[]) {
+    const p: unknown[] = [scope.organizationId, scope.projectId, issueId, from];
+    const add = (v: unknown) => `$${p.push(v)}`;
+    const builtin = (['environment', 'release', 'service', 'host', 'browser', 'os', 'device', 'url'] as const).map((k) => `('${k}', ${pgTagExpr(k, 'e.', add)})`);
     const { rows } = await this.#pool.query(
       `WITH e AS (
          SELECT environment, release, service, host_id, data FROM telemetry.error_events
-         WHERE organization_id = $1 AND project_id = $2 AND issue_id IN ${withMerged(3)} AND ts >= $4
+         WHERE organization_id = $1 AND project_id = $2 AND issue_id IN ${withMerged(3)} AND ts >= $4${pgTagFilters(filters, '', add)}
        ), kv AS (
-         SELECT x.k, x.v FROM e, LATERAL (VALUES
-           ('environment', e.environment), ('release', e.release), ('service', e.service), ('host', e.host_id),
-           ('browser', e.data->'client'->>'browser'), ('os', e.data->'client'->>'os'), ('device', e.data->'client'->>'device'),
-           ('url', coalesce(nullif(e.data->'request'->>'route', ''), ${path}))
-         ) x(k, v)
+         SELECT x.k, x.v FROM e, LATERAL (VALUES ${builtin.join(', ')}) x(k, v)
          UNION ALL
          SELECT 'tag:' || t.key, t.value FROM e,
            jsonb_each_text(CASE WHEN jsonb_typeof(e.data->'tags') = 'object' THEN e.data->'tags' ELSE '{}'::jsonb END) t
@@ -396,20 +411,21 @@ export class PgIssueStore implements IssueStore {
          SELECT k, v, n, sum(n) OVER (PARTITION BY k)::int total, row_number() OVER (PARTITION BY k ORDER BY n DESC, v) rn FROM g
        )
        SELECT k, v, n, total FROM r WHERE rn <= 5`,
-      [scope.organizationId, scope.projectId, issueId, from],
+      p,
     );
     return toIssueTags(rows as { k: string; v: string; n: number; total: number }[]);
   }
 
-  async events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number, order: 'asc' | 'desc' = 'desc') {
+  async events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number, order: 'asc' | 'desc' = 'desc', filters?: TagFilter[]) {
     const p: unknown[] = [scope.organizationId, scope.projectId, issueId];
+    const add = (v: unknown) => `$${p.push(v)}`;
     const [cmp, dir] = order === 'asc' ? ['>', 'ASC'] : ['<', 'DESC'];
     let keyset = '';
     if (cursor) {
       const [ts, id] = decodeCursor(cursor, 2);
-      p.push(String(ts), String(id));
-      keyset = `AND (ts, event_id) ${cmp} ($4::timestamptz, $5::uuid)`;
+      keyset = `AND (ts, event_id) ${cmp} (${add(String(ts))}::timestamptz, ${add(String(id))}::uuid)`;
     }
+    keyset += pgTagFilters(filters, '', add);
     const lim = Math.min(Math.max(limit, 1), 100);
     const { rows } = await this.#pool.query(
       `SELECT ${EVENT_COLS} FROM telemetry.error_events

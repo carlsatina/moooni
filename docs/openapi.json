@@ -18927,7 +18927,7 @@
         "tags": [
           "issues"
         ],
-        "description": "Occurrences, newest first (`order=desc`, default) or oldest first. `cursor` (a `nextCursor`, or any event's `cursor`) continues after that event in the chosen order: with one event's cursor, `desc` gives the events before it and `asc` the events after it.",
+        "description": "Occurrences, newest first (`order=desc`, default) or oldest first. `cursor` (a `nextCursor`, or any event's `cursor`) continues after that event in the chosen order: with one event's cursor, `desc` gives the events before it and `asc` the events after it. `tag` filters narrow them.",
         "parameters": [
           {
             "schema": {
@@ -18968,6 +18968,20 @@
             "in": "query",
             "name": "order",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[^=]{1,104}=.{1,200}$"
+              },
+              "maxItems": 5
+            },
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "description": "`key=value`, repeatable: only events whose tag `key` (as returned by `/tags`: `browser`, `release`, `tag:plan`…) has exactly `value`"
           },
           {
             "schema": {
@@ -19312,7 +19326,7 @@
         "tags": [
           "issues"
         ],
-        "description": "Most common values over `period` (default 14d) of environment, release, browser, os, device, url, service, host and the events' custom tags (`tag:<name>`, at most 12 keys): top 5 values per key, and `total`, the events with a value for the key. Kept for up to 30 s.",
+        "description": "Most common values over `period` (default 14d), among events matching the `tag` filters, of environment, release, browser, os, device, url, service, host and the events' custom tags (`tag:<name>`, at most 12 keys): top 5 values per key, and `total`, the events with a value for the key. Kept for up to 30 s.",
         "parameters": [
           {
             "schema": {
@@ -19346,6 +19360,20 @@
             "in": "query",
             "name": "period",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[^=]{1,104}=.{1,200}$"
+              },
+              "maxItems": 5
+            },
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "description": "`key=value`, repeatable: only events whose tag `key` (as returned by `/tags`: `browser`, `release`, `tag:plan`…) has exactly `value`"
           },
           {
             "schema": {

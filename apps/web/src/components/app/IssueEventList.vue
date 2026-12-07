@@ -6,13 +6,17 @@ import { api, unwrap } from '@/lib/api';
 import { formatDateTime, timeAgo } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 
-const props = defineProps<{ issueId: string; selectedId?: string }>();
+const props = defineProps<{ issueId: string; selectedId?: string; filters: string[] }>();
 const emit = defineEmits<{ select: [eventId: string] }>();
 
 const events = useInfiniteQuery({
-  queryKey: ['issue-event-list', () => props.issueId],
+  queryKey: ['issue-event-list', () => props.issueId, () => props.filters],
   queryFn: ({ pageParam }) =>
-    unwrap(api.GET('/api/v1/issues/{issueId}/events', { params: { path: { issueId: props.issueId }, query: { limit: 25, ...(pageParam ? { cursor: pageParam } : {}) } } })),
+    unwrap(
+      api.GET('/api/v1/issues/{issueId}/events', {
+        params: { path: { issueId: props.issueId }, query: { limit: 25, ...(pageParam ? { cursor: pageParam } : {}), ...(props.filters.length ? { tag: props.filters } : {}) } },
+      }),
+    ),
   initialPageParam: '',
   getNextPageParam: (last) => last.nextCursor ?? undefined,
 });
@@ -35,6 +39,7 @@ const rows = computed(() =>
       </thead>
       <tbody>
         <tr v-if="events.isPending.value"><td colspan="6" class="p-4 text-center text-muted-foreground">Loading…</td></tr>
+        <tr v-else-if="!rows.length"><td colspan="6" class="p-4 text-center text-muted-foreground">No events match the filters.</td></tr>
         <tr
           v-for="r in rows"
           :key="r.e.eventId"

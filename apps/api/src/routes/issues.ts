@@ -1,5 +1,6 @@
 import { Type } from '@fastify/type-provider-typebox';
 import { AppError, encodeCursor, notFound, type OwnerMatch } from '@moooni/shared';
+import { MAX_TAG_FILTERS, isTagKey, type TagFilter } from '@moooni/telemetry-storage';
 import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
 import { projectAccess } from '../plugins/auth.ts';
@@ -54,6 +55,23 @@ const ErrorEvent = Type.Object({
   attributes: Type.Record(Type.String(), Type.Unknown()),
   cursor: Type.String({ description: 'Pass as `cursor` to page on from this event, in either order' }),
 });
+const TagFilters = Type.Optional(
+  Type.Array(Type.String({ pattern: '^[^=]{1,104}=.{1,200}$' }), {
+    maxItems: MAX_TAG_FILTERS,
+    description: '`key=value`, repeatable: only events whose tag `key` (as returned by `/tags`: `browser`, `release`, `tag:plan`…) has exactly `value`',
+  }),
+);
+/** `key=value` strings → filters (split at the first `=`); unknown keys are refused. */
+function parseTagFilters(raw: string[] | undefined): TagFilter[] | undefined {
+  if (!raw?.length) return undefined;
+  return raw.map((r) => {
+    const i = r.indexOf('=');
+    const f = { key: r.slice(0, i), value: r.slice(i + 1) };
+    if (!isTagKey(f.key)) throw new AppError('VALIDATION_FAILED', `Unknown tag key \`${f.key}\`: use one of environment, release, browser, os, device, url, service, host or tag:<name>`);
+    return f;
+  });
+}
+const filterKey = (f: TagFilter[] | undefined) => (f ? JSON.stringify(f.map((x) => [x.key, x.value]).sort()) : '');
 const withCursor = <T extends { ts: string; eventId: string }>(e: T) => ({ ...e, cursor: encodeCursor([e.ts, e.eventId]) });
 
 const Activity = Type.Object({
@@ -290,18 +308,19 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
         tags: ['issues'],
         params: IdParams('issueId'),
         description:
-          'Occurrences, newest first (`order=desc`, default) or oldest first. `cursor` (a `nextCursor`, or any event\'s `cursor`) continues after that event in the chosen order: with one event\'s cursor, `desc` gives the events before it and `asc` the events after it.',
+          'Occurrences, newest first (`order=desc`, default) or oldest first. `cursor` (a `nextCursor`, or any event\'s `cursor`) continues after that event in the chosen order: with one event\'s cursor, `desc` gives the events before it and `asc` the events after it. `tag` filters narrow them.',
         querystring: Type.Object({
           cursor: Type.Optional(Type.String({ maxLength: 500 })),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
           order: Type.Optional(Type.Union([Type.Literal('desc'), Type.Literal('asc')])),
+          tag: TagFilters,
         }),
         response: { 200: Type.Object({ data: Type.Array(ErrorEvent), nextCursor: Nullable(Type.String()) }), ...errorResponses },
       },
     },
     async (req) => {
       const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
-      const page = await s.issues.events(scope, req.params.issueId, req.query.cursor, req.query.limit ?? 20, req.query.order ?? 'desc');
+      const page = await s.issues.events(scope, req.params.issueId, req.query.cursor, req.query.limit ?? 20, req.query.order ?? 'desc', parseTagFilters(req.query.tag));
       return { data: page.items.map(withCursor), nextCursor: page.nextCursor };
     },
   );
@@ -312,9 +331,9 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
       schema: {
         tags: ['issues'],
         description:
-          'Most common values over `period` (default 14d) of environment, release, browser, os, device, url, service, host and the events\' custom tags (`tag:<name>`, at most 12 keys): top 5 values per key, and `total`, the events with a value for the key. Kept for up to 30 s.',
+          'Most common values over `period` (default 14d), among events matching the `tag` filters, of environment, release, browser, os, device, url, service, host and the events\' custom tags (`tag:<name>`, at most 12 keys): top 5 values per key, and `total`, the events with a value for the key. Kept for up to 30 s.',
         params: IdParams('issueId'),
-        querystring: Type.Object({ period: Type.Optional(Period) }),
+        querystring: Type.Object({ period: Type.Optional(Period), tag: TagFilters }),
         response: {
           200: Type.Object({
             data: Type.Array(Type.Object({ key: Type.String(), total: Type.Integer(), values: Type.Array(Type.Object({ value: Type.String(), count: Type.Integer() })) })),
@@ -326,7 +345,10 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
     async (req) => {
       const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
       const period = req.query.period ?? '14d';
-      return { data: await cached(`${req.params.issueId}:tags:${period}`, () => s.issues.tags(scope, req.params.issueId, periodStart(period))) };
+      const filters = parseTagFilters(req.query.tag);
+      return {
+        data: await cached(`${req.params.issueId}:tags:${period}:${filterKey(filters)}`, () => s.issues.tags(scope, req.params.issueId, periodStart(period), filters)),
+      };
     },
   );
 

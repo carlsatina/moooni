@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ArrowLeft, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, EyeOff, GitMerge, RotateCcw } from '@lucide/vue';
+import { ArrowLeft, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, EyeOff, Filter, GitMerge, RotateCcw, X } from '@lucide/vue';
 import { useRoute, useRouter } from 'vue-router';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { api, errorMessage, unwrap, type IssueStatus } from '@/lib/api';
@@ -49,6 +49,25 @@ const issue = useQuery({
   placeholderData: (p) => p,
 });
 
+// Tag filters (`key=value`, at most 5, one value per key) narrow the events, the event list and the tag panel;
+// the chart and the cards stay whole-issue. Kept in the URL (`?tag=`).
+const qTags = route.query.tag;
+const filters = ref<string[]>((Array.isArray(qTags) ? qTags : qTags ? [qTags] : []).filter((t): t is string => typeof t === 'string' && t.includes('=')).slice(0, 5));
+const TAG_LABELS: Record<string, string> = { environment: 'Environment', release: 'Release', browser: 'Browser', os: 'OS', device: 'Device', url: 'URL', service: 'Service', host: 'Host' };
+const chips = computed(() =>
+  filters.value.map((f) => {
+    const i = f.indexOf('=');
+    const key = f.slice(0, i);
+    return { f, label: TAG_LABELS[key] ?? key.replace(/^tag:/, ''), value: f.slice(i + 1) };
+  }),
+);
+function toggleFilter(key: string, value: string) {
+  const f = `${key}=${value}`;
+  if (filters.value.includes(f)) filters.value = filters.value.filter((x) => x !== f);
+  else filters.value = [...filters.value.filter((x) => !x.startsWith(`${key}=`)), f].slice(-5);
+}
+const tagQuery = () => (filters.value.length ? { tag: filters.value } : {});
+
 // The event shown: the newest, the oldest, or one by id (`?event=` in the URL, shareable). Its neighbours are
 // fetched with its cursor in both directions, so stepping is instant and the buttons know where the ends are.
 type ErrorEvent = NonNullable<Awaited<ReturnType<typeof fetchPage>>['data'][number]>;
@@ -56,10 +75,12 @@ type Anchor = { kind: 'newest' } | { kind: 'oldest' } | { kind: 'id'; id: string
 const anchor = ref<Anchor>(q('event') ? { kind: 'id', id: q('event') } : { kind: 'newest' });
 const tab = ref<'event' | 'list'>('event');
 function fetchPage(order: 'asc' | 'desc', cursor?: string) {
-  return unwrap(api.GET('/api/v1/issues/{issueId}/events', { params: { path: { issueId: props.issueId }, query: { limit: 1, order, ...(cursor ? { cursor } : {}) } } }));
+  return unwrap(
+    api.GET('/api/v1/issues/{issueId}/events', { params: { path: { issueId: props.issueId }, query: { limit: 1, order, ...(cursor ? { cursor } : {}), ...tagQuery() } } }),
+  );
 }
 const current = useQuery({
-  queryKey: ['issue-event', () => props.issueId, anchor],
+  queryKey: ['issue-event', () => props.issueId, anchor, filters],
   queryFn: async (): Promise<ErrorEvent | null> => {
     const a = anchor.value;
     if (a.kind === 'id') return (await unwrap(api.GET('/api/v1/issues/{issueId}/events/{eventId}', { params: { path: { issueId: props.issueId, eventId: a.id } } }))).data;
@@ -70,7 +91,7 @@ const current = useQuery({
 const event = computed(() => current.data.value ?? undefined);
 const neighbour = (order: 'asc' | 'desc') =>
   useQuery({
-    queryKey: ['issue-event-step', () => props.issueId, order, () => event.value?.cursor],
+    queryKey: ['issue-event-step', () => props.issueId, order, () => event.value?.cursor, filters],
     queryFn: async () => (await fetchPage(order, event.value!.cursor)).data[0] ?? null,
     enabled: () => !!event.value,
   });
@@ -78,19 +99,22 @@ const olderEvent = neighbour('desc');
 const newerEvent = neighbour('asc');
 function show(e: ErrorEvent | null | undefined) {
   if (!e) return;
-  qc.setQueryData(['issue-event', props.issueId, { kind: 'id', id: e.eventId }], e);
+  qc.setQueryData(['issue-event', props.issueId, { kind: 'id', id: e.eventId }, filters.value], e);
   anchor.value = { kind: 'id', id: e.eventId };
 }
 function select(eventId: string) {
   anchor.value = { kind: 'id', id: eventId };
   tab.value = 'event';
 }
-watch([period, anchor], () =>
+// A new filter starts again from the newest matching event.
+watch(filters, () => (anchor.value = { kind: 'newest' }));
+watch([period, anchor, filters], () =>
   router.replace({
     query: {
       ...route.query,
       period: period.value === '14d' ? undefined : period.value,
       event: anchor.value.kind === 'id' ? anchor.value.id : undefined,
+      tag: filters.value.length ? filters.value : undefined,
     },
   }),
 );
@@ -319,8 +343,25 @@ const statusLabel: Record<string, string> = {
             </div>
           </template>
         </div>
-        <IssueEventList v-if="tab === 'list'" :issue-id="issueId" :selected-id="event?.eventId" @select="select" />
+        <div v-if="chips.length" class="mb-3 flex flex-wrap items-center gap-1.5 rounded-lg border bg-accent/30 px-2 py-1.5 text-xs" data-testid="event-filters">
+          <Filter class="size-3.5 text-muted-foreground" aria-hidden="true" />
+          <span class="text-muted-foreground">Only events with</span>
+          <button
+            v-for="c in chips"
+            :key="c.f"
+            type="button"
+            class="inline-flex items-center gap-1 rounded bg-background px-1.5 py-0.5 ring-1 ring-primary/40 hover:ring-primary"
+            :aria-label="`Remove filter ${c.label} ${c.value}`"
+            @click="filters = filters.filter((x) => x !== c.f)"
+          >
+            <span class="text-muted-foreground">{{ c.label }}</span> <span class="max-w-48 truncate font-mono">{{ c.value }}</span> <X class="size-3" />
+          </button>
+          <button type="button" class="ml-auto text-primary hover:underline" @click="filters = []">Clear</button>
+          <span class="basis-full text-muted-foreground">The chart and totals above count all events.</span>
+        </div>
+        <IssueEventList v-if="tab === 'list'" :issue-id="issueId" :selected-id="event?.eventId" :filters="filters" @select="select" />
         <ErrorState v-else-if="current.error.value" :error="current.error.value" />
+        <p v-else-if="current.isFetched.value && !event" class="py-6 text-center text-sm text-muted-foreground">No events match the filters.</p>
         <template v-else-if="event">
           <StackTrace :exceptions="(data.exceptions ?? []) as never" />
 
@@ -363,7 +404,7 @@ const statusLabel: Record<string, string> = {
       </section>
 
       <aside class="space-y-4">
-        <IssueTags :issue-id="issueId" :period="period" :period-label="`last ${periodInfo.long}`" />
+        <IssueTags :issue-id="issueId" :period="period" :period-label="`last ${periodInfo.long}`" :filters="filters" @toggle="toggleFilter" />
         <section class="rounded-xl border bg-card p-4 text-sm">
           <h2 class="mb-3 font-medium">Activity</h2>
           <ol class="space-y-3">

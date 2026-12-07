@@ -1,7 +1,7 @@
 import { decodeCursor, encodeCursor } from '@moooni/shared';
 import type { NormalizedEvent } from '@moooni/telemetry-schema';
 import type { TenantScope } from '../types.ts';
-import { toIssueTags, type ErrorEventRecord, type GroupedErrorEvent, type IssueStatusPatch, type IssueStore, type IssueListQuery, type SessionError } from '../issue-types.ts';
+import { toIssueTags, type TagFilter, type ErrorEventRecord, type GroupedErrorEvent, type IssueStatusPatch, type IssueStore, type IssueListQuery, type SessionError } from '../issue-types.ts';
 import type { PgIssueStore } from '../pg/issue-store.ts';
 import { type ClickHouseClient, Params, chTime, iso, nz, rows } from './client.ts';
 import { dedupToken, freshEvents } from './dedup.ts';
@@ -18,6 +18,28 @@ function toEvent(r: Record<string, unknown>): ErrorEventRecord {
     attributes: JSON.parse((r.attributes as string) || '{}') as Record<string, unknown>,
   };
 }
+
+const jx = (...path: string[]) => `JSONExtractString(data, ${path.map((x) => `'${x}'`).join(', ')})`;
+/**
+ * ClickHouse SQL for one tag key over an error_events row: the same expression the tag breakdown groups by, so a filter
+ * matches exactly what was counted. Custom tag values as text, like PostgreSQL's `->>` (strings unquoted, others raw).
+ */
+function chTagExpr(key: string, p: Params): string {
+  switch (key) {
+    case 'environment': return 'environment';
+    case 'release': return 'release';
+    case 'service': return 'service';
+    case 'host': return 'host_id';
+    case 'browser': case 'os': case 'device': return jx('client', key);
+    case 'url': return `if(${jx('request', 'route')} != '', ${jx('request', 'route')}, path(${jx('request', 'url')}))`;
+    default: {
+      const name = p.add(key.slice(4), 'String');
+      return `if(JSONType(data, 'tags', ${name}) = 'String', JSONExtractString(data, 'tags', ${name}), JSONExtractRaw(data, 'tags', ${name}))`;
+    }
+  }
+}
+const chTagFilters = (filters: TagFilter[] | undefined, p: Params) =>
+  (filters ?? []).map((f) => ` AND substring(${chTagExpr(f.key, p)}, 1, 200) = ${p.add(f.value, 'String')}`).join('');
 
 /**
  * Issues in PostgreSQL, occurrences in ClickHouse (ADR 0010 / 0019). `record` runs the PostgreSQL issue transaction
@@ -121,18 +143,16 @@ export class ChIssueStore implements IssueStore {
     };
   }
 
-  async tags(scope: TenantScope, issueId: string, from: Date) {
+  async tags(scope: TenantScope, issueId: string, from: Date, filters?: TagFilter[]) {
     const p = new Params();
-    const w = `${await this.#scope(scope, issueId, p)} AND ts >= ${p.time(from)}`;
-    const j = (...path: string[]) => `JSONExtractString(data, ${path.map((x) => `'${x}'`).join(', ')})`;
-    const url = `if(${j('request', 'route')} != '', ${j('request', 'route')}, path(${j('request', 'url')}))`;
+    const w = `${await this.#scope(scope, issueId, p)} AND ts >= ${p.time(from)}${chTagFilters(filters, p)}`;
+    const builtin = (['environment', 'release', 'service', 'host', 'browser', 'os', 'device', 'url'] as const).map((k) => `('${k}', ${chTagExpr(k, p)})`);
     const r = await rows<{ k: string; v: string; n: number; total: number }>(
       this.#ch,
       `SELECT k, v, n, sum(n) OVER (PARTITION BY k) total FROM (
          SELECT kv.1 k, substring(kv.2, 1, 200) v, count() n FROM error_events
          ARRAY JOIN arrayConcat(
-           [('environment', environment), ('release', release), ('service', service), ('host', host_id),
-            ('browser', ${j('client', 'browser')}), ('os', ${j('client', 'os')}), ('device', ${j('client', 'device')}), ('url', ${url})],
+           [${builtin.join(', ')}],
            -- Every tag value as text, like PostgreSQL's jsonb_each_text: strings unquoted, numbers and booleans as written.
            arrayMap(x -> (concat('tag:', x.1), if(startsWith(x.2, '"'), JSONExtractString(x.2), x.2)), JSONExtractKeysAndValuesRaw(data, 'tags'))
          ) AS kv
@@ -144,10 +164,10 @@ export class ChIssueStore implements IssueStore {
     return toIssueTags(r);
   }
 
-  async events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number, order: 'asc' | 'desc' = 'desc') {
+  async events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number, order: 'asc' | 'desc' = 'desc', filters?: TagFilter[]) {
     const p = new Params();
     const [cmp, dir] = order === 'asc' ? ['>', 'ASC'] : ['<', 'DESC'];
-    let w = await this.#scope(scope, issueId, p);
+    let w = (await this.#scope(scope, issueId, p)) + chTagFilters(filters, p);
     if (cursor) {
       const [ts, id] = decodeCursor(cursor, 2);
       w += ` AND (ts, event_id) ${cmp} (${p.time(Date.parse(String(ts)))}, ${p.add(String(id), 'UUID')})`;
