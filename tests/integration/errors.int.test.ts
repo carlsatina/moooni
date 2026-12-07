@@ -234,4 +234,65 @@ describe('error monitoring', () => {
     expect((await issues('?q=CardDeclinedError')).data).toHaveLength(1);
     expect((await issues('?q=nothinglikethis')).data).toHaveLength(0);
   });
+
+  it('searches by substring, filters by environment and lists environments', async () => {
+    const typed = (type: string, value: string, environment = 'production') =>
+      errorEvent({ environment }, { exceptions: [{ type, value, stacktrace: { frames: frames(`fn${type}`, 30) } }] });
+    await send([typed('CardDeclinedError', 'card 4242 declined'), typed('TypeError', "Cannot read properties of undefined (reading 'id')", 'staging')]);
+    await drain(ctx);
+    const types = async (qs: string) => (await issues(qs)).data.map((i: { exceptionType: string }) => i.exceptionType).sort();
+    expect(await types('?q=TypeErr')).toEqual(['TypeError']); // a prefix
+    expect(await types('?q=declined')).toEqual(['CardDeclinedError']); // inside a word, any case
+    expect(await types('?q=read%20undefined')).toEqual(['TypeError']); // every word, in any order
+    expect(await types('?q=payments.js')).toEqual(['CardDeclinedError', 'TypeError']); // the culprit
+    expect(await types('?q=100%25')).toEqual([]); // LIKE wildcards are literal
+    expect(await types('?q=_')).toEqual([]);
+    expect(await types('?environment=staging')).toEqual(['TypeError']);
+    const envs = await call(ctx, s, 'GET', `/api/v1/projects/${project}/issue-environments`);
+    expect(envs.json()).toEqual({ data: ['production', 'staging'] });
+  });
+
+  it('changes the status and assignee of many issues at once', async () => {
+    const typed = (type: string, release: string | null = '1.0.0') =>
+      errorEvent({ release: release ?? undefined }, { exceptions: [{ type, value: 'x', stacktrace: { frames: frames(`fn${type}`, 60) } }] });
+    const sent = await send([typed('AError'), typed('BError'), typed('CError', null)]);
+    expect(sent.rejected ?? []).toEqual([]);
+    await drain(ctx);
+    const ids = new Map<string, string>((await issues()).data.map((i: { exceptionType: string; id: string }) => [i.exceptionType, i.id]));
+    const all = [...ids.values()];
+    const bulk = (body: unknown, as = s) => call(ctx, as, 'POST', `/api/v1/projects/${project}/issues/bulk`, body);
+
+    expect((await bulk({ issueIds: all })).statusCode).toBe(400); // nothing to change
+    expect((await bulk({ issueIds: all, inNextRelease: true })).statusCode).toBe(400);
+    expect((await bulk({ issueIds: all, assigneeId: randomUUID() })).statusCode).toBe(400);
+    const r = await bulk({ issueIds: [...all, randomUUID()], status: 'resolved', assigneeId: s.userId });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().data).toHaveLength(3);
+    expect(r.json().data.every((i: { status: string; assignee: { id: string } }) => i.status === 'resolved' && i.assignee.id === s.userId)).toBe(true);
+    expect(r.json().skipped).toEqual([{ id: expect.any(String), reason: 'not found' }]);
+    expect((await issues('?status=unresolved')).data).toHaveLength(0);
+    const act = (await call(ctx, s, 'GET', `/api/v1/issues/${ids.get('AError')}/activity`)).json().data;
+    expect(act.map((a: { kind: string }) => a.kind)).toEqual(expect.arrayContaining(['status', 'assigned']));
+
+    // Resolve in next release: the issue without release information is skipped, the others change.
+    const next = (await bulk({ issueIds: all, status: 'resolved', inNextRelease: true })).json();
+    expect(next.data.map((i: { exceptionType: string }) => i.exceptionType).sort()).toEqual(['AError', 'BError']);
+    expect(next.skipped).toEqual([{ id: ids.get('CError'), reason: 'no release information' }]);
+
+    const ignored = (await bulk({ issueIds: all, status: 'ignored', ignoreUntil: new Date(Date.now() + 3_600_000).toISOString(), assigneeId: null })).json();
+    expect(ignored.data.every((i: { status: string; ignoreUntil: string; assignee: null }) => i.status === 'ignored' && i.ignoreUntil && i.assignee === null)).toBe(true);
+
+    // Another project's issue is not touched; a viewer may not change issues.
+    const project2 = await createProject(ctx, s, s.orgId, 'Other');
+    const t2 = (await createKey(ctx, s, { type: 'SERVER_INGEST', projectId: project2 })).token;
+    await ingest(ctx, t2, [errorEvent()], { path: 'errors' });
+    await drain(ctx);
+    const foreign = (await call(ctx, s, 'GET', `/api/v1/projects/${project2}/issues`)).json().data[0].id;
+    expect((await bulk({ issueIds: [foreign], status: 'resolved' })).json()).toEqual({ data: [], skipped: [{ id: foreign, reason: 'not found' }] });
+    expect((await call(ctx, s, 'GET', `/api/v1/issues/${foreign}`)).json().data.status).toBe('unresolved');
+    await call(ctx, s, 'POST', `/api/v1/organizations/${s.orgId}/members`, { email: 'viewer@example.com', name: 'V', password: PASSWORD, role: 'VIEWER' });
+    expect((await bulk({ issueIds: all, status: 'unresolved' }, await login(ctx, 'viewer@example.com'))).statusCode).toBe(403);
+    const audit = (await call(ctx, s, 'GET', `/api/v1/organizations/${s.orgId}/audit-logs`)).json().data;
+    expect(audit.filter((a: { action: string }) => a.action === 'issue.bulk_updated')).toHaveLength(3);
+  });
 });

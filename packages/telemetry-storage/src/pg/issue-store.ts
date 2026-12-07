@@ -13,6 +13,9 @@ const EVENT_COLS = `event_id, issue_id, ts, level, application_id, environment, 
   trace_id, span_id, user_id, title, data, attributes`;
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
+/** Search words (whitespace-separated, at most 8). */
+const searchWords = (q: string | undefined) => (q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 8);
+const escapeLike = (w: string) => w.replace(/[\\%_]/g, (c) => `\\${c}`);
 function toIssue(r: Record<string, unknown>): Issue {
   return {
     id: r.id as string,
@@ -290,7 +293,9 @@ export class PgIssueStore implements IssueStore {
     if (q.assigneeId === null) where.push('i.assignee_id IS NULL');
     else if (q.assigneeId) where.push(`i.assignee_id = ${add(q.assigneeId)}`);
     if (q.since) where.push(`i.last_seen >= ${add(q.since)}`);
-    if (q.search) where.push(`to_tsvector('simple', i.title || ' ' || coalesce(i.culprit, '')) @@ plainto_tsquery('simple', ${add(q.search)})`);
+    // Every word must occur somewhere in the title or culprit, case-insensitively and as a substring: `TypeErr`,
+    // `checkout.ts` and `read prop` all match. Issues are few per project (grouped), so no trigram index is needed.
+    for (const word of searchWords(q.search)) where.push(`(i.title || ' ' || coalesce(i.culprit, '')) ILIKE ${add(`%${escapeLike(word)}%`)}`);
     const sortCol = { last_seen: 'i.last_seen', first_seen: 'i.first_seen', events: 'i.times_seen' }[q.sort];
     if (q.cursor) {
       const [k, id] = decodeCursor(q.cursor, 2);
@@ -317,6 +322,15 @@ export class PgIssueStore implements IssueStore {
     return { items, nextCursor };
   }
 
+  async environments(scope: TenantScope) {
+    const { rows } = await this.#pool.query(
+      `SELECT DISTINCT e FROM telemetry.issues, unnest(environments) e
+       WHERE organization_id = $1 AND project_id = $2 AND status <> 'merged' ORDER BY e LIMIT 100`,
+      [scope.organizationId, scope.projectId],
+    );
+    return rows.map((r) => r.e as string);
+  }
+
   async get(scope: TenantScope, issueId: string) {
     const { rows } = await this.#pool.query(
       `SELECT ${ISSUE_COLS} FROM telemetry.issues WHERE organization_id = $1 AND project_id = $2 AND id = $3`,
@@ -337,18 +351,18 @@ export class PgIssueStore implements IssueStore {
     const [series, users, releases, envs] = await Promise.all([
       this.#pool.query(`SELECT hour, count FROM telemetry.issue_hourly WHERE issue_id = $1 AND hour >= $4 AND ${own} ORDER BY hour`, [...args, from]),
       this.#pool.query(
-        `SELECT count(DISTINCT user_id)::int n, count(DISTINCT session_id)::int s FROM telemetry.error_events WHERE ${ids} AND project_id = $3 AND ${own}`,
-        args,
+        `SELECT count(DISTINCT user_id)::int n, count(DISTINCT session_id)::int s FROM telemetry.error_events WHERE ${ids} AND project_id = $3 AND ts >= $4 AND ${own}`,
+        [...args, from],
       ),
       this.#pool.query(
-        `SELECT release, count(*)::int n FROM telemetry.error_events WHERE ${ids} AND project_id = $3 AND release IS NOT NULL AND ${own}
+        `SELECT release, count(*)::int n FROM telemetry.error_events WHERE ${ids} AND project_id = $3 AND ts >= $4 AND release IS NOT NULL AND ${own}
          GROUP BY 1 ORDER BY 2 DESC LIMIT 10`,
-        args,
+        [...args, from],
       ),
       this.#pool.query(
-        `SELECT environment, count(*)::int n FROM telemetry.error_events WHERE ${ids} AND project_id = $3 AND environment IS NOT NULL AND ${own}
+        `SELECT environment, count(*)::int n FROM telemetry.error_events WHERE ${ids} AND project_id = $3 AND ts >= $4 AND environment IS NOT NULL AND ${own}
          GROUP BY 1 ORDER BY 2 DESC LIMIT 10`,
-        args,
+        [...args, from],
       ),
     ]);
     return {
@@ -580,13 +594,13 @@ export class PgIssueStore implements IssueStore {
     return rows.map((r) => ({ eventId: r.event_id, issueId: r.issue_id, ts: (r.ts as Date).toISOString(), title: r.title, level: r.level }));
   }
 
-  async issueSessions(scope: TenantScope, issueId: string, limit: number) {
+  async issueSessions(scope: TenantScope, issueId: string, limit: number, from: Date) {
     if (this.#claims) return [];
     const { rows } = await this.#pool.query(
       `SELECT session_id, max(ts) last_ts FROM telemetry.error_events
-       WHERE organization_id = $1 AND project_id = $2 AND issue_id IN ${withMerged(3)} AND session_id IS NOT NULL
+       WHERE organization_id = $1 AND project_id = $2 AND issue_id IN ${withMerged(3)} AND session_id IS NOT NULL AND ts >= $5
        GROUP BY session_id ORDER BY last_ts DESC LIMIT $4`,
-      [scope.organizationId, scope.projectId, issueId, limit],
+      [scope.organizationId, scope.projectId, issueId, limit, from],
     );
     return rows.map((r) => ({ sessionId: r.session_id as string, lastTs: r.last_ts as Date }));
   }

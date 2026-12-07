@@ -7900,6 +7900,7 @@ export interface paths {
                                 ignoreUntilTimesSeen: number | null;
                                 mergedInto: string | null;
                             };
+                            /** @description Kept for up to 30 s */
                             stats: {
                                 /** @description hourly, last 14 days */
                                 series: {
@@ -7907,8 +7908,9 @@ export interface paths {
                                     ts: string;
                                     count: number;
                                 }[];
+                                /** @description Distinct users in the last 14 days (approximate above ~10,000) */
                                 users: number;
-                                /** @description Distinct sessions (browser SDK: visits) the error happened in */
+                                /** @description Distinct sessions (browser SDK: visits) the error happened in, last 14 days (approximate above ~10,000) */
                                 sessions: number;
                                 sessionOutcome: {
                                     /** @description Most recent sessions looked at (at most 1,000) */
@@ -7918,10 +7920,12 @@ export interface paths {
                                     /** @description Of the tracked, visits with no page view or custom event after the error */
                                     ended: number;
                                 } | null;
+                                /** @description Top 10, last 14 days */
                                 releases: {
                                     release: string;
                                     count: number;
                                 }[];
+                                /** @description Top 10, last 14 days */
                                 environments: {
                                     environment: string;
                                     count: number;
@@ -8322,6 +8326,266 @@ export interface paths {
                                     [key: string]: unknown;
                                 };
                             };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/issues/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Change the status and/or assignee of up to 100 issues of the project at once, with the same options as `PATCH /issues/{issueId}`. Issues that cannot take the change (not in the project, merged, or without release information for `inNextRelease`) are listed in `skipped`; the rest are changed. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        issueIds: string[];
+                        status?: "unresolved" | "resolved" | "ignored";
+                        assigneeId?: string | null;
+                        /** @description With status resolved */
+                        inNextRelease?: boolean;
+                        /** Format: date-time */
+                        ignoreUntil?: string;
+                        /** @description With status ignored */
+                        ignoreForEvents?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                projectId: string;
+                                title: string;
+                                culprit: string | null;
+                                exceptionType: string;
+                                level: string;
+                                status: "unresolved" | "resolved" | "ignored" | "merged";
+                                /** @description custom | stacktrace | message */
+                                grouping: string;
+                                /** Format: date-time */
+                                firstSeen: string;
+                                /** Format: date-time */
+                                lastSeen: string;
+                                timesSeen: number;
+                                firstRelease: string | null;
+                                lastRelease: string | null;
+                                environments: string[];
+                                resolvedAt: string | null;
+                                regressedAt: string | null;
+                                assignee: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    email: string;
+                                } | null;
+                                /** @description Resolved: reopens only when the error happens in a release it was not seen in before */
+                                resolvedInNextRelease: boolean;
+                                ignoreUntil: string | null;
+                                ignoreUntilTimesSeen: number | null;
+                                mergedInto: string | null;
+                            }[];
+                            skipped: {
+                                /** Format: uuid */
+                                id: string;
+                                reason: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/issue-environments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Environments the project's issues were seen in, for filtering the issue list (at most 100). */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    projectId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: string[];
                         };
                     };
                 };

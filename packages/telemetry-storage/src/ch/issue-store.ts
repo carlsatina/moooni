@@ -59,6 +59,9 @@ export class ChIssueStore implements IssueStore {
   list(q: IssueListQuery) {
     return this.#pg.list(q);
   }
+  environments(scope: TenantScope) {
+    return this.#pg.environments(scope);
+  }
   get(scope: TenantScope, issueId: string) {
     return this.#pg.get(scope, issueId);
   }
@@ -100,11 +103,14 @@ export class ChIssueStore implements IssueStore {
     // The hourly series comes from PostgreSQL (issue_hourly); users, releases and environments from the occurrences.
     const p = new Params();
     const w = await this.#scope(scope, issueId, p);
+    // Bounded to the window (the sort key is …, issue_id, ts) and approximate counts (uniq, ~1 % error): an issue with
+    // millions of events must not scan its whole retention on every page view.
+    const t = `${w} AND ts >= ${p.time(from)}`;
     const [base, users, releases, envs] = await Promise.all([
       this.#pg.stats(scope, issueId, from),
-      rows<{ n: number; s: number }>(this.#ch, `SELECT uniqExactIf(user_id, user_id != '') n, uniqExactIf(session_id, session_id != '') s FROM error_events WHERE ${w}`, p),
-      rows<{ v: string; n: number }>(this.#ch, `SELECT release v, count() n FROM error_events WHERE ${w} AND release != '' GROUP BY v ORDER BY n DESC LIMIT 10`, p),
-      rows<{ v: string; n: number }>(this.#ch, `SELECT environment v, count() n FROM error_events WHERE ${w} AND environment != '' GROUP BY v ORDER BY n DESC LIMIT 10`, p),
+      rows<{ n: number; s: number }>(this.#ch, `SELECT uniqIf(user_id, user_id != '') n, uniqIf(session_id, session_id != '') s FROM error_events WHERE ${t}`, p),
+      rows<{ v: string; n: number }>(this.#ch, `SELECT release v, count() n FROM error_events WHERE ${t} AND release != '' GROUP BY v ORDER BY n DESC LIMIT 10`, p),
+      rows<{ v: string; n: number }>(this.#ch, `SELECT environment v, count() n FROM error_events WHERE ${t} AND environment != '' GROUP BY v ORDER BY n DESC LIMIT 10`, p),
     ]);
     return {
       series: base.series,
@@ -157,9 +163,9 @@ export class ChIssueStore implements IssueStore {
     return r.map((x) => ({ eventId: x.eid as string, issueId: x.iid as string, ts: new Date(Number(x.ms)).toISOString(), title: x.title as string, level: x.level as string }));
   }
 
-  async issueSessions(scope: TenantScope, issueId: string, limit: number) {
+  async issueSessions(scope: TenantScope, issueId: string, limit: number, from: Date) {
     const p = new Params();
-    const w = await this.#scope(scope, issueId, p);
+    const w = `${await this.#scope(scope, issueId, p)} AND ts >= ${p.time(from)}`;
     const r = await rows<{ sid: string; ms: string }>(
       this.#ch,
       `SELECT session_id sid, toUnixTimestamp64Milli(max(ts)) ms FROM error_events

@@ -512,4 +512,18 @@ CREATE INDEX app_metrics_name_ts_idx ON telemetry.app_metrics (project_id, name,
 CREATE INDEX app_metrics_series_ts_idx ON telemetry.app_metrics (project_id, series, ts);
 `,
   },
+  {
+    name: '0013_issue_list_indexes',
+    sql: `
+-- The issue list filters by status and sorts by last seen, first seen or event count. Give each sort a matching index;
+-- the full-text index is gone: search is now a case-insensitive substring match over the project's issues.
+DROP INDEX IF EXISTS telemetry.issues_title_fts_idx;
+-- Columns follow ORDER BY <key> DESC, id DESC exactly, so the keyset pages read straight from the index.
+DROP INDEX IF EXISTS telemetry.issues_project_last_seen_idx;
+DROP INDEX IF EXISTS telemetry.issues_project_first_seen_idx;
+CREATE INDEX issues_project_last_seen_idx ON telemetry.issues (project_id, status, last_seen DESC, id DESC);
+CREATE INDEX issues_project_first_seen_idx ON telemetry.issues (project_id, status, first_seen DESC, id DESC);
+CREATE INDEX issues_project_times_seen_idx ON telemetry.issues (project_id, status, times_seen DESC, id DESC);
+`,
+  },
 ];

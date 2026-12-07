@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useInfiniteQuery } from '@tanstack/vue-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { refDebounced } from '@vueuse/core';
-import { Bug, GitMerge, Search, X } from '@lucide/vue';
-import { api, unwrap, type IssueStatus } from '@/lib/api';
+import { Bug, Check, CheckCircle2, ChevronDown, EyeOff, GitMerge, Minus, RotateCcw, Search, UserRound, X } from '@lucide/vue';
+import { api, errorMessage, unwrap, type IssueStatus } from '@/lib/api';
 import { useProjectSelection } from '@/composables/useProjectSelection';
 import { useAuth } from '@/stores/auth';
 import { formatCompact, formatNumber, timeAgo } from '@/lib/format';
@@ -17,6 +17,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
 const auth = useAuth();
 const route = useRoute();
@@ -34,11 +35,12 @@ const status = ref<IssueStatus | 'all'>((qs('status') as IssueStatus) || 'unreso
 const period = ref(qs('period') || '14d');
 const sort = ref<'last_seen' | 'first_seen' | 'events'>((qs('sort') as 'last_seen') || 'last_seen');
 const assignee = ref(qs('assignee') || 'any');
+const environment = ref(qs('env') || 'any');
 const search = ref(qs('q'));
 const searchDebounced = refDebounced(search, 350);
 
 const { projectId, projects } = useProjectSelection(orgId);
-watch([projectId, status, period, sort, assignee, searchDebounced], () =>
+watch([projectId, status, period, sort, assignee, environment, searchDebounced], () =>
   router.replace({
     query: {
       ...(projectId.value ? { project: projectId.value } : {}),
@@ -46,6 +48,7 @@ watch([projectId, status, period, sort, assignee, searchDebounced], () =>
       period: period.value,
       sort: sort.value,
       ...(assignee.value !== 'any' ? { assignee: assignee.value } : {}),
+      ...(environment.value !== 'any' ? { env: environment.value } : {}),
       ...(searchDebounced.value ? { q: searchDebounced.value } : {}),
     },
   }),
@@ -56,8 +59,19 @@ const query = computed(() => ({
   ...(period.value !== 'all' ? { period: period.value as '24h' } : {}),
   sort: sort.value,
   ...(assignee.value !== 'any' ? { assignee: assignee.value } : {}),
+  ...(environment.value !== 'any' ? { environment: environment.value } : {}),
   ...(searchDebounced.value.trim() ? { q: searchDebounced.value.trim() } : {}),
 }));
+const environments = useQuery({
+  queryKey: ['issue-environments', projectId],
+  queryFn: () => unwrap(api.GET('/api/v1/projects/{projectId}/issue-environments', { params: { path: { projectId: projectId.value } } })),
+  enabled: () => !!projectId.value,
+  staleTime: 60_000,
+});
+// A project switch can leave a filter for an environment the new project does not have.
+watch(projectId, (now, before) => {
+  if (before && now !== before) environment.value = 'any';
+});
 const issues = useInfiniteQuery({
   queryKey: ['issues', projectId, query],
   queryFn: ({ pageParam }) =>
@@ -78,7 +92,35 @@ const selected = ref<string[]>([]);
 watch([projectId, query], () => (selected.value = []));
 const toggle = (id: string, on: boolean) => (selected.value = on ? [...selected.value, id] : selected.value.filter((x) => x !== id));
 const selectedIssues = computed(() => rows.value.filter((i) => selected.value.includes(i.id)));
+const allSelected = computed(() => rows.value.length > 0 && rows.value.every((i) => selected.value.includes(i.id)));
+const someSelected = computed(() => selected.value.length > 0 && !allSelected.value);
+const toggleAll = (on: boolean) => (selected.value = on ? rows.value.map((i) => i.id) : []);
 const merging = ref(false);
+
+// Bulk status / assignee changes (POST /issues/bulk).
+const qc = useQueryClient();
+const members = useQuery({
+  queryKey: ['members', orgId],
+  queryFn: () => unwrap(api.GET('/api/v1/organizations/{orgId}/members', { params: { path: { orgId } } })),
+  enabled: canManage,
+});
+type BulkBody = { status?: IssueStatus; assigneeId?: string | null; ignoreUntil?: string };
+const bulkNotice = ref('');
+const bulk = useMutation({
+  mutationFn: (body: BulkBody) =>
+    unwrap(api.POST('/api/v1/projects/{projectId}/issues/bulk', { params: { path: { projectId: projectId.value } }, body: { issueIds: selected.value, ...body } })),
+  onSuccess: (r) => {
+    const n = r.data.length;
+    bulkNotice.value = `${formatNumber(n)} ${n === 1 ? 'issue' : 'issues'} updated` + (r.skipped.length ? `, ${formatNumber(r.skipped.length)} skipped` : '') + '.';
+    selected.value = [];
+    qc.invalidateQueries({ queryKey: ['issues'] });
+    qc.invalidateQueries({ queryKey: ['issue'] });
+  },
+  onError: (e) => (bulkNotice.value = errorMessage(e)),
+});
+const HOUR = 3_600_000;
+const ignoreFor = (ms: number) => bulk.mutate({ status: 'ignored', ignoreUntil: new Date(Date.now() + ms).toISOString() });
+watch(selected, (v) => v.length && (bulkNotice.value = ''));
 /** "Resolved in next release", "Ignored until …" (ADR 0043). */
 function statusLabel(i: (typeof rows.value)[number]): string {
   if (i.status === 'resolved' && i.resolvedInNextRelease) return 'resolved in next release';
@@ -118,6 +160,13 @@ const levelClass: Record<string, string> = { fatal: 'bg-red-600', error: 'bg-red
         <SelectTrigger class="w-36" aria-label="Assignee"><SelectValue /></SelectTrigger>
         <SelectContent><SelectItem value="any">Anyone</SelectItem><SelectItem value="me">Assigned to me</SelectItem><SelectItem value="none">Unassigned</SelectItem></SelectContent>
       </Select>
+      <Select v-if="environments.data.value?.data.length || environment !== 'any'" v-model="environment">
+        <SelectTrigger class="w-40" aria-label="Environment"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="any">All environments</SelectItem>
+          <SelectItem v-for="env in environments.data.value?.data ?? []" :key="env" :value="env">{{ env }}</SelectItem>
+        </SelectContent>
+      </Select>
       <Select v-model="sort">
         <SelectTrigger class="w-36" aria-label="Sort"><SelectValue /></SelectTrigger>
         <SelectContent><SelectItem value="last_seen">Last seen</SelectItem><SelectItem value="first_seen">First seen</SelectItem><SelectItem value="events">Most events</SelectItem></SelectContent>
@@ -132,13 +181,54 @@ const levelClass: Record<string, string> = { fatal: 'bg-red-600', error: 'bg-red
     <div class="overflow-hidden rounded-xl border bg-card">
       <div v-if="selected.length" class="flex items-center gap-3 border-b bg-accent/40 px-4 py-2 text-sm" data-testid="issue-selection">
         <span class="font-medium">{{ selected.length }} selected</span>
+        <Button v-if="status !== 'resolved'" size="sm" variant="outline" :disabled="bulk.isPending.value" @click="bulk.mutate({ status: 'resolved' })">
+          <CheckCircle2 class="size-4" /> Resolve
+        </Button>
+        <Button v-if="status !== 'unresolved'" size="sm" variant="outline" :disabled="bulk.isPending.value" @click="bulk.mutate({ status: 'unresolved' })">
+          <RotateCcw class="size-4" /> Reopen
+        </Button>
+        <DropdownMenu v-if="status !== 'ignored'">
+          <DropdownMenuTrigger as-child>
+            <Button size="sm" variant="outline" :disabled="bulk.isPending.value"><EyeOff class="size-4" /> Ignore <ChevronDown class="size-4" /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" class="w-52">
+            <DropdownMenuItem @select="bulk.mutate({ status: 'ignored' })">Ignore forever</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel class="text-xs font-normal text-muted-foreground">Until it happens after</DropdownMenuLabel>
+            <DropdownMenuItem @select="ignoreFor(HOUR)">1 hour</DropdownMenuItem>
+            <DropdownMenuItem @select="ignoreFor(24 * HOUR)">24 hours</DropdownMenuItem>
+            <DropdownMenuItem @select="ignoreFor(7 * 24 * HOUR)">7 days</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button size="sm" variant="outline" :disabled="bulk.isPending.value"><UserRound class="size-4" /> Assign <ChevronDown class="size-4" /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" class="max-h-72 w-56 overflow-y-auto">
+            <DropdownMenuItem @select="bulk.mutate({ assigneeId: null })">Unassigned</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem v-for="m in members.data.value?.data ?? []" :key="m.userId" @select="bulk.mutate({ assigneeId: m.userId })">{{ m.name }}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button size="sm" variant="outline" :disabled="selected.length < 2" :title="selected.length < 2 ? 'Select at least two issues to merge' : undefined" @click="merging = true">
           <GitMerge class="size-4" /> Merge…
         </Button>
         <Button size="sm" variant="ghost" class="ml-auto" @click="selected = []"><X class="size-4" /> Clear</Button>
       </div>
+      <p v-if="bulkNotice && !selected.length" role="status" class="border-b bg-accent/20 px-4 py-2 text-sm" data-testid="bulk-notice">{{ bulkNotice }}</p>
       <div class="grid grid-cols-[1fr_7rem_6rem_8rem] gap-4 border-b px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground max-md:hidden">
-        <span>Issue</span><span>Last 24 h</span><span class="text-right">Events</span><span>Assignee</span>
+        <span class="flex items-center gap-3">
+          <Checkbox
+            v-if="canManage && rows.length"
+            :model-value="allSelected ? true : someSelected ? 'indeterminate' : false"
+            aria-label="Select all issues shown"
+            class="data-[state=indeterminate]:border-primary data-[state=indeterminate]:bg-primary data-[state=indeterminate]:text-primary-foreground"
+            @update:model-value="(v) => toggleAll(v === true)"
+          >
+            <Minus v-if="someSelected" class="size-3.5" /><Check v-else class="size-3.5" />
+          </Checkbox>
+          Issue
+        </span><span>Last 24 h</span><span class="text-right">Events</span><span>Assignee</span>
       </div>
       <p v-if="issues.isPending.value && projectId" class="p-8 text-center text-sm text-muted-foreground">Loading…</p>
       <p v-else-if="rows.length === 0" class="p-10 text-center text-sm text-muted-foreground">No issues match. 🎉</p>

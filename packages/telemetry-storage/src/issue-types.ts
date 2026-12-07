@@ -113,9 +113,12 @@ export interface IssueStore {
   /** Idempotent: re-recording an already stored event changes nothing. Returns events newly stored. */
   record(events: GroupedErrorEvent[]): Promise<{ stored: number; newIssues: string[]; regressed: string[]; issueIds: Map<string, string> }>;
   list(q: IssueListQuery): Promise<{ items: (Issue & { hourly: number[] })[]; nextCursor: string | null }>;
+  /** Environments the project's issues were seen in, sorted, at most 100. */
+  environments(scope: TenantScope): Promise<string[]>;
   get(scope: TenantScope, issueId: string): Promise<Issue | null>;
   /** Looks an issue up by id alone (for routes addressed by issue id); callers must then authorize its project. */
   findProject(issueId: string): Promise<{ organizationId: string; projectId: string } | null>;
+  /** Hourly series, distinct users and sessions, top releases and environments, all since `from`. */
   stats(scope: TenantScope, issueId: string, from: Date): Promise<{ series: { ts: string; count: number }[]; users: number; sessions: number; releases: { release: string; count: number }[]; environments: { environment: string; count: number }[] }>;
   events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number): Promise<{ items: ErrorEventRecord[]; nextCursor: string | null }>;
   event(scope: TenantScope, issueId: string, eventId: string): Promise<ErrorEventRecord | null>;
@@ -131,8 +134,8 @@ export interface IssueStore {
   activity(scope: TenantScope, issueId: string): Promise<IssueActivity[]>;
   /** Error events of one analytics session (browser SDK session id) in [from, to), oldest first, at most 100. */
   sessionErrors(scope: TenantScope, sessionId: string, from: Date, to: Date): Promise<SessionError[]>;
-  /** The sessions this issue happened in, most recent first, with the last time it happened in each. */
-  issueSessions(scope: TenantScope, issueId: string, limit: number): Promise<{ sessionId: string; lastTs: Date }[]>;
+  /** The sessions this issue happened in since `from`, most recent first, with the last time it happened in each. */
+  issueSessions(scope: TenantScope, issueId: string, limit: number, from: Date): Promise<{ sessionId: string; lastTs: Date }[]>;
   /** Errors in the range for the org overview / correlation (count per project). */
   countSince(organizationId: string, since: Date): Promise<number>;
   /** Alerting: unresolved issues first seen (or regressed) since `since`, in the given projects. */

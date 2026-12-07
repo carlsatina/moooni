@@ -120,4 +120,21 @@ test('ownership rule from project settings assigns new issues (ADR 0044)', async
   }).toPass({ timeout: 15_000 });
   await expect(charge).toContainText('E2E Admin');
   await expect(page.getByRole('link', { name: /ListError/ })).toContainText('—');
+
+  // Search matches part of a word.
+  await page.getByLabel('Search issues').fill('Charg');
+  await expect(page.getByRole('link', { name: /ListError/ })).toHaveCount(0);
+  await expect(charge).toBeVisible();
+  await page.getByLabel('Search issues').fill('');
+  await expect(page.getByRole('link', { name: /ListError/ })).toBeVisible();
+
+  // Select every issue shown and resolve them in one go.
+  await page.getByRole('checkbox', { name: 'Select all issues shown' }).click();
+  await expect(page.getByTestId('issue-selection')).toContainText('2 selected');
+  await page.screenshot({ path: 'test-results/issues-bulk.png' });
+  await page.getByTestId('issue-selection').getByRole('button', { name: 'Resolve' }).click();
+  await expect(page.getByTestId('bulk-notice')).toHaveText('2 issues updated.');
+  await expect(page.getByText('No issues match.')).toBeVisible();
+  await page.getByRole('tab', { name: 'Resolved', exact: true }).click();
+  await expect(page.getByRole('link', { name: /Error/ })).toHaveCount(2);
 });

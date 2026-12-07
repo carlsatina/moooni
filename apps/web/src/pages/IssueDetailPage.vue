@@ -204,14 +204,14 @@ const statusLabel: Record<string, string> = {
     <div class="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
       <div class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">Events</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ formatNumber(issue.data.value.data.timesSeen) }}</div></div>
       <div v-if="issue.data.value.stats.sessions" class="rounded-xl border bg-card p-4" data-testid="issue-sessions">
-        <div class="text-xs uppercase tracking-wide text-muted-foreground" title="Distinct visits (browser SDK sessions) this error happened in">Sessions affected</div>
+        <div class="text-xs uppercase tracking-wide text-muted-foreground" title="Distinct visits (browser SDK sessions) this error happened in during the last 14 days">Sessions · 14 days</div>
         <div class="mt-1 text-2xl font-semibold tabular-nums">{{ formatNumber(issue.data.value.stats.sessions) }}</div>
         <div v-if="outcome" class="text-xs" :class="outcome.share >= 0.5 ? 'text-destructive' : 'text-muted-foreground'" :title="outcome.title">
           {{ formatPercent(outcome.share, 0) }} left right after
         </div>
         <div v-if="issue.data.value.stats.users" class="text-xs text-muted-foreground">{{ formatNumber(issue.data.value.stats.users) }} signed-in {{ issue.data.value.stats.users === 1 ? 'user' : 'users' }}</div>
       </div>
-      <div v-else class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">Users</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ formatNumber(issue.data.value.stats.users) }}</div></div>
+      <div v-else class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground" title="Distinct users this error happened to during the last 14 days">Users · 14 days</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ formatNumber(issue.data.value.stats.users) }}</div></div>
       <div class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">First seen</div><div class="mt-1 font-medium">{{ timeAgo(issue.data.value.data.firstSeen) }}</div><div class="text-xs text-muted-foreground">{{ issue.data.value.data.firstRelease ?? 'no release' }}</div></div>
       <div class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">Last seen</div><div class="mt-1 font-medium">{{ timeAgo(issue.data.value.data.lastSeen) }}</div><div class="text-xs text-muted-foreground">{{ issue.data.value.data.lastRelease ?? 'no release' }}</div></div>
     </div>
@@ -271,7 +271,7 @@ const statusLabel: Record<string, string> = {
 
       <aside class="space-y-4">
         <section v-if="issue.data.value.stats.releases.length" class="rounded-xl border bg-card p-4 text-sm">
-          <h2 class="mb-2 font-medium">Releases</h2>
+          <h2 class="mb-2 font-medium">Releases <span class="text-xs font-normal text-muted-foreground">· last 14 days</span></h2>
           <div v-for="r in issue.data.value.stats.releases" :key="r.release" class="flex justify-between py-0.5"><span class="truncate font-mono text-xs">{{ r.release }}</span><span class="tabular-nums">{{ formatNumber(r.count) }}</span></div>
         </section>
         <section class="rounded-xl border bg-card p-4 text-sm">
