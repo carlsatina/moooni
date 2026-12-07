@@ -350,3 +350,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-07 | Issue tag filters (ADR 0051): click tag values to narrow event navigation, the event list and the tag panel; `tag=key=value` on the events and tags endpoints |
 | 2026-12-07 | Performance per application (ADR 0052): application filter and per-application rows on the Performance and transaction pages, `application_id` in the transactions hourly rollup (migrations PG 0014, ClickHouse 0008) |
 | 2026-12-08 | Application metrics in the Node SDK (ADR 0053): `Monitor.counter()` / `histogram()` / `gauge()`, exported as delta METRIC kind `otel` events to the Metrics page |
+| 2026-12-08 | Release v0.2.0 tagged: `@moooni/node` 0.2.0 with application metrics (ADR 0053); `@moooni/browser`, `@moooni/cli` and the agent re-released unchanged at 0.2.0 |

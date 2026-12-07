@@ -1,6 +1,6 @@
 {
   "name": "@moooni/browser",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Moooni browser SDK: page views, sessions, custom events and logs. Tiny, cookie-free, framework-independent.",
   "license": "MIT",
   "author": "Moooni contributors",
