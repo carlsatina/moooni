@@ -88,7 +88,7 @@ export class Transport {
   }
 
   async #send(batch: OutgoingEvent[]): Promise<boolean> {
-    const body = JSON.stringify({ sdk: { name: 'moooni-browser', version: '0.1.2' }, events: batch });
+    const body = JSON.stringify({ sdk: { name: 'moooni-browser', version: '0.1.3' }, events: batch });
     let res: Response;
     try {
       res = await this.#fetch!(this.#url, {

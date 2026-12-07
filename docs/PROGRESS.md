@@ -331,3 +331,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-06 | Tracker corrected: SDKs 0.1.2 are on npm and agent release v0.1.2 is on GitHub |
 | 2026-12-07 | OpenTelemetry surfaced outside the guides: landing page links the OpenTelemetry guide for other backends and lists application metrics; README gains an "Other backends" section and a current status; SDK table mentions metrics |
 | 2026-12-07 | Agent installer no longer needs cosign on the server (ADR 0048): downloads a pinned, checksum-checked cosign v3.1.6 for the signature check |
+| 2026-12-07 | Release v0.1.3 tagged: SDKs 0.1.3 and agent release whose `install.sh` fetches a pinned cosign (ADR 0048) |
