@@ -1,6 +1,8 @@
 #!/bin/sh
-# Moooni agent installer (ADR 0033). Downloads a release from GitHub, verifies its signature (cosign, keyless) and
-# checksums, then installs the binary, its configuration and the systemd service.
+# Moooni agent installer (ADR 0033, 0048). Downloads a release from GitHub, verifies its signature (cosign, keyless) and
+# checksums, then installs the binary, its configuration and the systemd service. Without cosign on the server it
+# downloads a pinned cosign release into a temporary directory, checks it against the SHA-256 below, uses it and
+# deletes it afterwards.
 #
 #   curl -fsSL https://github.com/carlsatina/moooni/releases/latest/download/install.sh \
 #     | sudo MOOONI_URL=https://monitor.example.com MOOONI_API_KEY=mk_agt_… sh
@@ -9,6 +11,8 @@
 #   MOOONI_URL, MOOONI_API_KEY  written to the agent configuration (kept from an earlier install when omitted)
 #   MOOONI_VERSION              release tag such as v0.2.0 (default: the latest release)
 #   MOOONI_SKIP_SIGNATURE=1     checksums only, without cosign (not recommended)
+#   MOOONI_COSIGN_URL           download the pinned cosign from this URL instead of GitHub (it must still match the
+#                               pinned checksum)
 #   MOOONI_NO_START=1           install without enabling or starting the service
 #   MOOONI_RELEASE_URL          download from this base URL instead of GitHub (mirrors); needs MOOONI_VERSION
 #   MOOONI_ALLOW_HTTP=1         allow a plain-http MOOONI_RELEASE_URL (a mirror on a trusted network only)
@@ -21,6 +25,10 @@ set -eu
 REPO="carlsatina/moooni"
 SIGNER_PREFIX="https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/"
 ISSUER="https://token.actions.githubusercontent.com"
+# Used only when cosign is not installed. Update all three together (cosign_checksums.txt of the release).
+COSIGN_VERSION="v3.1.6"
+COSIGN_SHA256_amd64="318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
+COSIGN_SHA256_arm64="bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334"
 BIN_DIR="${MOOONI_BIN_DIR:-/usr/local/bin}"
 CONFIG_DIR="${MOOONI_CONFIG_DIR:-/etc/moooni-agent}"
 SYSTEMD_DIR="${MOOONI_SYSTEMD_DIR:-/etc/systemd/system}"
@@ -79,6 +87,20 @@ else
 fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi; }
+
+# cosign from PATH, or the pinned release downloaded into $TMP and checked against its pinned checksum.
+COSIGN=""
+find_cosign() {
+  if command -v cosign >/dev/null 2>&1; then COSIGN="cosign"; return; fi
+  url="${MOOONI_COSIGN_URL:-https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${ARCH}}"
+  say "cosign not found; downloading cosign ${COSIGN_VERSION} for this check only"
+  fetch "$url" "${TMP}/cosign" || die "could not download cosign from ${url}; install cosign (https://docs.sigstore.dev/cosign/system_config/installation/) or set MOOONI_SKIP_SIGNATURE=1 to rely on checksums only"
+  eval "want=\$COSIGN_SHA256_${ARCH}"
+  [ "$(sha256 "${TMP}/cosign")" = "$want" ] || die "the downloaded cosign does not match the pinned checksum for ${COSIGN_VERSION}; refusing to install"
+  chmod 0755 "${TMP}/cosign"
+  COSIGN="${TMP}/cosign"
+}
 if [ -z "${MOOONI_RELEASE_URL:-}" ]; then
   if [ "$VERSION" = "latest" ]; then
     fetch "https://api.github.com/repos/${REPO}/releases/latest" "${TMP}/latest.json" || die "could not look up the latest release of ${REPO}"
@@ -99,19 +121,17 @@ done
 cd "$TMP"
 if [ "${MOOONI_SKIP_SIGNATURE:-}" = "1" ]; then
   say "WARNING: signature check skipped (MOOONI_SKIP_SIGNATURE=1); only checksums are verified"
-elif command -v cosign >/dev/null 2>&1; then
-  cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "${SIGNER_PREFIX}${VERSION}" \
+else
+  find_cosign
+  "$COSIGN" verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "${SIGNER_PREFIX}${VERSION}" \
     --certificate-oidc-issuer "$ISSUER" SHA256SUMS >/dev/null 2>&1 \
     || die "SHA256SUMS is not signed by the ${REPO} release workflow for ${VERSION}; refusing to install"
   say "signature verified (release workflow of ${REPO}, ${VERSION})"
-else
-  die "cosign is required to verify the release signature (https://docs.sigstore.dev/cosign/system_config/installation/); set MOOONI_SKIP_SIGNATURE=1 to rely on checksums only"
 fi
 for f in "$BINARY" moooni-agent.service agent.env.example; do
   expected="$(awk -v f="$f" '$2 == f || $2 == "*"f { print $1 }' SHA256SUMS)"
   [ -n "$expected" ] || die "${f} is not listed in SHA256SUMS"
-  if command -v sha256sum >/dev/null 2>&1; then actual="$(sha256sum "$f" | awk '{print $1}')"; else actual="$(shasum -a 256 "$f" | awk '{print $1}')"; fi
-  [ "$expected" = "$actual" ] || die "checksum mismatch for ${f}; refusing to install"
+  [ "$expected" = "$(sha256 "$f")" ] || die "checksum mismatch for ${f}; refusing to install"
 done
 chmod 0755 "$BINARY"
 NEW_VERSION="$(./"$BINARY" -version 2>/dev/null)" || die "the downloaded binary does not run on this system"

@@ -11,7 +11,7 @@ each server registers itself with its first heartbeat (Infrastructure page).
 
 ## 2. Install
 
-Linux (amd64 or arm64) with systemd and [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+Linux (amd64 or arm64) with systemd:
 
 ```sh
 curl -fsSL https://github.com/carlsatina/moooni/releases/latest/download/install.sh \
@@ -20,8 +20,9 @@ curl -fsSL https://github.com/carlsatina/moooni/releases/latest/download/install
 
 The script verifies the release signature (cosign: signed by the project's release workflow for exactly that
 release), every file's checksum and the binary's version before installing, and downloads over HTTPS only; see ADR 0033 and the README for verifying by hand, pinning a version
-(`MOOONI_VERSION=v0.2.0`) or installing without systemd. Without cosign it refuses, unless you set
-`MOOONI_SKIP_SIGNATURE=1` (checksums only).
+(`MOOONI_VERSION=v0.2.0`) or installing without systemd. No need to install cosign: if the server has none, the
+script downloads a pinned cosign release for the check, verifies it against a checksum in the script and deletes it
+afterwards (ADR 0048). `MOOONI_SKIP_SIGNATURE=1` skips the signature (checksums only; not recommended).
 
 Other ways: run the container image built from `agents/infrastructure-go/Dockerfile`, or copy the binary and unit by
 hand (README).

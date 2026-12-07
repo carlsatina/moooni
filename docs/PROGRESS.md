@@ -216,6 +216,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 
 ## Known limitations / open issues
 - Infrastructure: per-device history (each disk/interface) is not charted, only aggregates; container logs are not collected; heartbeat-missing is shown as offline status but does not alert until the Phase 5 alert engine; a removed server re-registers while its agent runs.
+- Agent installer (ADR 0048): without cosign it downloads the pinned cosign from GitHub on every install (air-gapped: install cosign or use `MOOONI_COSIGN_URL`); the pin is bumped by hand; the change reaches users with the next agent release (v0.1.2's `install.sh` still requires cosign).
 - Docker Desktop (macOS/Windows) exposes the Docker socket to containers as root-only, so the non-root agent image reports no containers there (Linux hosts: `--group-add <docker gid>` or a socket proxy).
 - Local test runs: if `TEST_DATABASE_URL` / `E2E_DATABASE_URL` have no user name, Prisma's migrate engine may fail with P1010 on some setups; include the user (`postgresql://<user>@localhost:5432/moooni_test`).
 - Ingestion quotas are shared across replicas only with `QUEUE_DRIVER=redis` (ADR 0021, 2026-12-04); the queue-depth cache and the API login limiter are per process.
@@ -329,3 +330,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-06 | Super administrators managed in the app (ADR 0047): Platform → Accounts with platform activity; Branding on its own page |
 | 2026-12-06 | Tracker corrected: SDKs 0.1.2 are on npm and agent release v0.1.2 is on GitHub |
 | 2026-12-07 | OpenTelemetry surfaced outside the guides: landing page links the OpenTelemetry guide for other backends and lists application metrics; README gains an "Other backends" section and a current status; SDK table mentions metrics |
+| 2026-12-07 | Agent installer no longer needs cosign on the server (ADR 0048): downloads a pinned, checksum-checked cosign v3.1.6 for the signature check |

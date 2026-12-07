@@ -50,13 +50,16 @@ curl -fsSL https://github.com/carlsatina/moooni/releases/latest/download/install
   | sudo MOOONI_URL=https://monitor.example.com MOOONI_API_KEY=mk_agt_… sh
 ```
 The script downloads the release for the server's architecture, verifies `SHA256SUMS` with
-[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) (it must be signed by this repository's
-release workflow for exactly the release being installed, and the binary must report that version), checks every file against it, then installs the binary, `/etc/moooni-agent/agent.env`
+[cosign](https://docs.sigstore.dev/cosign/) (it must be signed by this repository's release workflow for exactly the
+release being installed, and the binary must report that version; if cosign is not installed, a pinned release is
+downloaded into a temporary directory, checked against a SHA-256 in the script and removed afterwards, ADR 0048),
+checks every file against it, then installs the binary, `/etc/moooni-agent/agent.env`
 (0600; kept on upgrades, `MOOONI_URL` / `MOOONI_API_KEY` replaced when given) and the systemd unit, and starts the
 service. Rerun it to upgrade. Downloads use HTTPS only. Options: `MOOONI_VERSION=v0.2.0` (pin a release; default:
 the latest, looked up through the GitHub API), `MOOONI_NO_START=1`, `MOOONI_RELEASE_URL` (a mirror; needs
 `MOOONI_VERSION`, and `MOOONI_ALLOW_HTTP=1` if the mirror is plain http on a trusted network),
-`MOOONI_SKIP_SIGNATURE=1` (checksums only; not recommended).
+`MOOONI_COSIGN_URL` (fetch the pinned cosign from a mirror; same checksum), `MOOONI_SKIP_SIGNATURE=1` (checksums
+only; not recommended).
 
 Verify a release by hand:
 ```sh

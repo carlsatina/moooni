@@ -32,7 +32,7 @@ const containers = computed(() => rows.value.reduce((n, r) => n + r.containers.r
 const hot = computed(
   () => rows.value.filter((r) => r.status === 'online' && ((r.latest?.cpuPct ?? 0) >= 90 || (r.latest?.memPct ?? 0) >= 90 || (r.latest?.diskUsedPct ?? 0) >= 90)).length,
 );
-/** Signed release installer (ADR 0033): verifies the release with cosign, installs the binary and the systemd unit. */
+/** Signed release installer (ADR 0033, 0048): verifies the release with cosign (fetching a pinned one if needed), installs the binary and the systemd unit. */
 const installScript = computed(
   () => `curl -fsSL https://github.com/carlsatina/moooni/releases/latest/download/install.sh \\
   | sudo MOOONI_URL=${location.origin} MOOONI_API_KEY=<agent key> sh`,
@@ -69,7 +69,7 @@ const install = computed(
         with its first heartbeat.
       </p>
       <h3 class="mt-4 text-sm font-medium">Linux server (systemd)</h3>
-      <p class="mt-1 text-xs text-muted-foreground">Checks the release signature with <a href="https://docs.sigstore.dev/cosign/system_config/installation/" target="_blank" rel="noopener" class="underline underline-offset-4">cosign</a> (install it first) and the checksums, then installs and starts the service.</p>
+      <p class="mt-1 text-xs text-muted-foreground">Checks the release signature with <a href="https://docs.sigstore.dev/cosign/" target="_blank" rel="noopener" class="underline underline-offset-4">cosign</a> (a pinned copy is downloaded for the check if the server has none) and the checksums, then installs and starts the service.</p>
       <div class="relative mt-2">
         <pre class="overflow-x-auto rounded-lg bg-muted p-3 pr-12 text-xs">{{ installScript }}</pre>
         <CopyButton :text="installScript" label="Copy install command" class="absolute right-2 top-2" />
