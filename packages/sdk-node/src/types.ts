@@ -38,6 +38,10 @@ export interface NodeMonitorConfig {
   processMetrics?: boolean;
   /** Milliseconds between process metric samples. Default 30 000. */
   processMetricsInterval?: number;
+  /** Send application metrics created with counter() / histogram() / gauge(). Default true. */
+  metrics?: boolean;
+  /** Milliseconds between application metric exports. Default 60 000. */
+  metricsInterval?: number;
   /** Add W3C traceparent to outgoing fetch / http(s) requests made during a request. Default true. */
   tracePropagation?: boolean;
   debug?: boolean;

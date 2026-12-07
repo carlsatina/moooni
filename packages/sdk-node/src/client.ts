@@ -6,6 +6,7 @@ import { toExceptions } from './stack.ts';
 import { addCrumb, currentScope, storage, type Breadcrumb, type IncomingTrace, type Scope } from './context.ts';
 import { Transaction, instrumentOutgoing, newTraceId } from './tracing.ts';
 import { ProcessMetrics } from './process-metrics.ts';
+import { MetricsAggregator, type Counter, type Gauge, type Histogram, type HistogramOptions, type MetricOptions } from './metrics.ts';
 
 const SEVERITY_RANK: Record<Severity, number> = { TRACE: 1, DEBUG: 2, INFO: 3, WARN: 4, ERROR: 5, FATAL: 6 };
 const SENSITIVE = /pass(word|wd)?|secret|token|api[-_]?key|auth|cookie|session[-_]?id|card|cvv|ssn/i;
@@ -35,6 +36,8 @@ export class NodeClient {
   readonly #globalTags: Record<string, unknown> = {};
   #userId: string | null = null;
   #cleanup: (() => void)[] = [];
+  /** Application metrics; null when `metrics: false`. */
+  readonly metrics: MetricsAggregator | null = null;
 
   constructor(cfg: NodeMonitorConfig) {
     this.cfg = cfg;
@@ -52,7 +55,21 @@ export class NodeClient {
       pm.start();
       this.#cleanup.push(() => pm.stop());
     }
-    const beforeExit = () => void this.transport.flush();
+    if (cfg.metrics !== false) {
+      // Exports are not part of any request: emitted outside the current scope (no request / trace ids).
+      const agg = new MetricsAggregator(
+        (data) => storage.exit(() => this.#emit('METRIC', data)),
+        cfg.metricsInterval ?? 60_000,
+        (msg) => cfg.debug && console.warn(`[moooni] ${msg}`),
+      );
+      agg.start();
+      this.metrics = agg;
+      this.#cleanup.push(() => agg.stop());
+    }
+    const beforeExit = () => {
+      this.metrics?.collectPending();
+      void this.transport.flush();
+    };
     process.on('beforeExit', beforeExit);
     this.#cleanup.push(() => process.off('beforeExit', beforeExit));
   }
@@ -89,6 +106,21 @@ export class NodeClient {
       if (id) scope.userId = id;
       else delete scope.userId;
     } else this.#userId = id;
+  }
+
+  /** A counter (delta sum): `counter('sales.completed').add(1, { payment_method: 'cash' })`. */
+  counter(name: string, opts?: MetricOptions): Counter {
+    return { add: (value = 1, attributes) => this.metrics?.add(name, opts, value, attributes) };
+  }
+
+  /** A histogram (durations, amounts): `histogram('checkout.duration', { unit: 'ms' }).record(42)`. */
+  histogram(name: string, opts?: HistogramOptions): Histogram {
+    return { record: (value, attributes) => this.metrics?.record(name, opts, value, attributes) };
+  }
+
+  /** A gauge (a current level, e.g. queue depth), reported every interval until changed. */
+  gauge(name: string, opts?: MetricOptions): Gauge {
+    return { set: (value, attributes) => this.metrics?.set(name, opts, value, attributes) };
   }
 
   get tracingEnabled(): boolean {
@@ -151,6 +183,7 @@ export class NodeClient {
       timer = setTimeout(() => r(false), timeoutMs);
       timer.unref();
     });
+    this.metrics?.collectPending();
     const done = this.transport.flush().then(() => true);
     const ok = await Promise.race([done, timeout]);
     clearTimeout(timer);

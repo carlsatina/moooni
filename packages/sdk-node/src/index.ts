@@ -1,5 +1,5 @@
 /**
- * Moooni Node.js SDK: errors, structured logs and request context.
+ * Moooni Node.js SDK: errors, structured logs, request context, traces and metrics.
  *
  *   import Monitor from '@moooni/node';
  *   Monitor.init({ endpoint: 'https://monitor.example.com', apiKey: process.env.MOOONI_KEY!, service: 'api', release: '1.4.2' });
@@ -12,14 +12,26 @@ import { pinoStream } from './integrations/pino.ts';
 import type { Level, NodeMonitorConfig, Severity } from './types.ts';
 import { currentScope, type Scope } from './context.ts';
 import { instrumentPg, traceparent, withSpan } from './tracing.ts';
+import type { Counter, Gauge, Histogram, HistogramOptions, MetricAttributes, MetricOptions } from './metrics.ts';
 
 export type { NodeMonitorConfig, OutgoingEvent, Severity, Level } from './types.ts';
 export type { CaptureOptions } from './client.ts';
 export { NodeClient } from './client.ts';
 export { Transaction } from './tracing.ts';
+export type { Counter, Gauge, Histogram, HistogramOptions, MetricAttributes, MetricOptions } from './metrics.ts';
 
 let client: NodeClient | null = null;
 const get = () => client;
+
+/** Runs a metric call on the current client; never throws (bad input is reported once with `debug`). */
+function onMetrics(fn: (c: NodeClient) => void): void {
+  if (!client) return;
+  try {
+    fn(client);
+  } catch (err) {
+    if (client.cfg.debug) console.warn('[moooni]', err);
+  }
+}
 
 function safe<A extends unknown[], R>(fn: (c: NodeClient, ...a: A) => R, fallback: R) {
   return (...a: A): R => {
@@ -55,6 +67,22 @@ export const Monitor = {
   addBreadcrumb: safe((c, category: string, message?: string, data?: Record<string, unknown>) => c.addBreadcrumb(category, message, data), undefined),
   setTag: safe((c, key: string, value: unknown) => c.setTag(key, value), undefined),
   setUser: safe((c, id: string | null) => c.setUser(id), undefined),
+  /**
+   * Application metrics, shown on the Metrics page. Instruments can be created at module load, before init(): each
+   * call goes to the client that is current at that moment (nothing is recorded without one).
+   *
+   *   const sales = Monitor.counter('sales.completed', { unit: '{sale}' });
+   *   sales.add(1, { payment_method: 'cash' });
+   */
+  counter(name: string, opts?: MetricOptions): Counter {
+    return { add: (value = 1, attributes?: MetricAttributes) => onMetrics((c) => c.metrics?.add(name, opts, value, attributes)) };
+  },
+  histogram(name: string, opts?: HistogramOptions): Histogram {
+    return { record: (value: number, attributes?: MetricAttributes) => onMetrics((c) => c.metrics?.record(name, opts, value, attributes)) };
+  },
+  gauge(name: string, opts?: MetricOptions): Gauge {
+    return { set: (value: number, attributes?: MetricAttributes) => onMetrics((c) => c.metrics?.set(name, opts, value, attributes)) };
+  },
   /** Run a background job as a transaction (performance monitoring); pass a traceparent to continue a trace. */
   startTransaction<T>(name: string, op: string, fn: () => T, traceparent?: string): T {
     return client ? client.runTransaction(name, op, fn, traceparent) : fn();

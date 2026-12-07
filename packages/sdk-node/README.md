@@ -1,7 +1,7 @@
 # @moooni/node
 
-Moooni's Node.js SDK: errors (grouped into issues), structured logs, and per-request context
-(request id, W3C trace id) for Express, Fastify and pino. Node 20+, no runtime dependencies.
+Moooni's Node.js SDK: errors (grouped into issues), structured logs, per-request context
+(request id, W3C trace id), traces and metrics, for Express, Fastify and pino. Node 20+, no runtime dependencies.
 
 ```ts
 import Monitor from '@moooni/node';
@@ -72,6 +72,25 @@ queue.publish({ ...msg, traceparent: Monitor.traceparent() });                 /
 
 `tracePropagation: false` stops adding the header to outgoing requests.
 
+## Metrics
+Counters, histograms and gauges for your own numbers, shown on the **Metrics** page (rates, increases, percentiles,
+grouped and filtered by attribute). Instruments can be created at module load, before `init()`.
+
+```ts
+const sales = Monitor.counter('sales.completed', { unit: '{sale}' });
+const checkout = Monitor.histogram('checkout.duration', { unit: 'ms' });   // boundaries: [...] to change the buckets
+const openRegisters = Monitor.gauge('registers.open');
+
+sales.add(1, { payment_method: 'cash', channel: 'pos' });
+checkout.record(Date.now() - startedAt, { result: 'ok' });
+openRegisters.set(3);
+```
+
+Values are aggregated in memory and sent every `metricsInterval` (default 60 s) and on `flush()` / `close()`.
+Counters and histograms are sent as deltas; gauges send their last value every interval. Keep attribute values to a
+small set (payment method, status, route): ids, e-mails or URLs make one series each, and more than 1000 combinations
+per metric in an interval are dropped. Calls never throw; with `debug: true` bad input is reported once.
+
 ## Options
 | Option | Default | |
 |---|---|---|
@@ -83,4 +102,5 @@ queue.publish({ ...msg, traceparent: Monitor.traceparent() });                 /
 | `flushInterval` / `maxBatchSize` / `maxQueueSize` | `2000` ms / `100` / `5000` | batching (gzip, retry with backoff + jitter, `Retry-After`) |
 | `tracesSampleRate` / `tracePropagation` | `0` / `true` | performance monitoring; `traceparent` on outgoing calls |
 | `processMetrics` / `processMetricsInterval` | `true` / `30000` ms | CPU, memory, event-loop delay and utilization, GC pauses of this process (Performance → Node.js runtime) |
+| `metrics` / `metricsInterval` | `true` / `60000` ms | application metrics from `counter()`, `histogram()`, `gauge()` (Metrics page) |
 | `ignoreErrors`, `beforeSend`, `debug` | | |

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Compile } from 'typebox/compile';
 import { MetricDataSchema } from '@moooni/telemetry-schema';
 import { exponentialToExplicit, translateMetrics } from '../src/otlp/metrics.ts';
+import { MetricsAggregator } from '../../../packages/sdk-node/src/metrics.ts';
 
 const NOW = Date.UTC(2026, 11, 6, 12, 0, 0);
 const ns = (ms: number) => `${BigInt(ms) * 1_000_000n}`;
@@ -102,5 +103,22 @@ describe('exponential histograms', () => {
     );
     expect((t.events[0]!.data as any).type).toBe('histogram');
     expect((t.events[0]!.data as any).points[0].buckets).toEqual([0, 1, 2, 0]);
+  });
+});
+
+// The Node SDK builds the same METRIC kind=otel events itself (ADR 0053); they must pass the server's schema.
+
+describe('Node SDK application metrics', () => {
+  it('produce events the server accepts', () => {
+    const agg = new MetricsAggregator(() => {}, 60_000);
+    agg.collect(Date.now() - 60_000);
+    agg.add('sales.completed', { unit: '{sale}' }, 2, { payment_method: 'cash' });
+    agg.add('sales.completed', undefined, 1);
+    agg.record('checkout.duration', { unit: 'ms' }, 120, { route: 'POST /sales' });
+    agg.record('order.amount', { boundaries: [100, 500, 1000] }, 750);
+    agg.set('queue.depth', undefined, 3);
+    const out = agg.collect();
+    expect(out.map((d) => d.type)).toEqual(['sum', 'histogram', 'histogram', 'gauge']);
+    for (const d of out) expect(valid.Check(d), JSON.stringify([...valid.Errors(d)][0])).toBe(true);
   });
 });

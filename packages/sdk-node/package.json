@@ -1,7 +1,7 @@
 {
   "name": "@moooni/node",
   "version": "0.1.3",
-  "description": "Moooni Node.js SDK: errors, structured logs, request context (Express, Fastify, pino).",
+  "description": "Moooni Node.js SDK: errors, structured logs, request context, traces and metrics (Express, Fastify, pino).",
   "license": "MIT",
   "author": "Moooni contributors",
   "homepage": "https://github.com/carlsatina/moooni/tree/main/packages/sdk-node#readme",
@@ -20,7 +20,8 @@
     "apm",
     "express",
     "fastify",
-    "pino"
+    "pino",
+    "metrics"
   ],
   "type": "module",
   "exports": {

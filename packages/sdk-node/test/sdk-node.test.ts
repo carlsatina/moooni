@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { gunzipSync } from 'node:zlib';
 import { Writable } from 'node:stream';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { NodeClient, type OutgoingEvent } from '../src/index.ts';
+import { Monitor, NodeClient, type OutgoingEvent } from '../src/index.ts';
 import { parseStack } from '../src/stack.ts';
 import { storage } from '../src/context.ts';
 import { expressErrorHandler, expressRequestHandler } from '../src/integrations/express.ts';
@@ -136,5 +136,46 @@ describe('node SDK', () => {
     expect(() => dead.captureMessage('x')).not.toThrow();
     expect(await dead.flush(500)).toBe(true);
     await dead.close(10);
+  });
+});
+
+describe('application metrics through the client', () => {
+  it('sends METRIC kind=otel events with the envelope, outside the request scope, on flush', async () => {
+    const sales = client.counter('sales.completed', { unit: '{sale}' });
+    client.withScope(() => {
+      sales.add(1, { payment_method: 'cash' });
+      client.histogram('checkout.duration', { unit: 'ms' }).record(42);
+    });
+    await client.withScope(() => client.flush());
+    const metrics = received.filter((e) => e.event_type === 'METRIC' && e.data.kind === 'otel');
+    expect(metrics.map((e) => e.data.name)).toEqual(['sales.completed', 'checkout.duration']);
+    for (const e of metrics) {
+      expect(e).toMatchObject({ service: 'api', release: '2.0.0', environment: 'test', host_id: expect.any(String) });
+      expect(e).not.toHaveProperty('request_id');
+      expect(e).not.toHaveProperty('trace_id');
+    }
+    expect(metrics[0]!.data.points).toEqual([expect.objectContaining({ attrs: { payment_method: 'cash' }, value: 1 })]);
+    // A second flush with nothing new sends nothing more.
+    const before = received.length;
+    await client.flush();
+    expect(received.length).toBe(before);
+  });
+
+  it('is off with metrics: false', async () => {
+    const off = new NodeClient({ endpoint, apiKey: 'mk_srv_test', captureUnhandled: false, processMetrics: false, metrics: false, flushInterval: 10 });
+    off.counter('ignored').add(1);
+    await off.close(100);
+    expect(received.filter((e) => e.data.name === 'ignored')).toEqual([]);
+  });
+
+  it('Monitor instruments created before init() record on the client initialized later', async () => {
+    const early = Monitor.counter('early.counter');
+    early.add(5); // no client yet: dropped, no throw
+    Monitor.init({ endpoint, apiKey: 'mk_srv_test', captureUnhandled: false, processMetrics: false, flushInterval: 10 });
+    early.add(2, { a: 'b' });
+    Monitor.gauge('early.gauge').set(Number.NaN); // bad input never throws
+    await Monitor.close(1000);
+    const e = received.find((x) => x.data.name === 'early.counter');
+    expect(e?.data.points).toEqual([expect.objectContaining({ attrs: { a: 'b' }, value: 2 })]);
   });
 });

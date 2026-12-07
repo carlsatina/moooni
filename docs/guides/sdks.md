@@ -3,7 +3,7 @@
 | Source | Package / endpoint | Key type | Guide |
 |---|---|---|---|
 | Websites (analytics, errors, logs, Web Vitals, traces) | `@moooni/browser` or a script tag | Browser (`mk_pub_…`, allowed origins) | [add it to your web app](web-app-integration.md), [browser SDK](../../packages/sdk-browser/README.md), [website analytics](website-analytics.md) |
-| Node.js services (errors, logs, request context, traces, runtime metrics) | `@moooni/node` | Server (`mk_srv_…`) | [Node SDK](../../packages/sdk-node/README.md) |
+| Node.js services (errors, logs, request context, traces, runtime and application metrics) | `@moooni/node` | Server (`mk_srv_…`) | [Node SDK](../../packages/sdk-node/README.md) |
 | Source maps from CI | `@moooni/cli` | Admin API (`mk_adm_…`) | [source maps](source-maps.md), [CLI](../../packages/cli/README.md) |
 | Servers and containers | `moooni-agent` | Agent (`mk_agt_…`) | [agent](agent.md) |
 | ASP.NET, Java, Python, Go, Ruby, PHP… — anything with OpenTelemetry (errors, logs, traces, metrics) | OTLP/HTTP at `/api/v1/ingest/otlp` | Server | [OpenTelemetry guide](opentelemetry.md), [protocol: OTLP](../protocol/telemetry-v1.md#opentelemetry-otlphttp) |

@@ -3,6 +3,7 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import { AggregationType, InstrumentType, MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { OTLPMetricExporter as ProtoMetricExporter } from '@opentelemetry/exporter-metrics-otlp-proto';
 import { AggregationTemporalityPreference, OTLPMetricExporter as JsonMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
+import { NodeClient } from '../../packages/sdk-node/src/index.ts';
 import { PASSWORD, call, createCtx, createKey, createProject, drain, login, setupAdmin, telemetryRows, type Ctx, type Session } from './helpers.ts';
 
 /** OpenTelemetry metrics (ADR 0046), sent with the official OpenTelemetry JS SDK exporters. */
@@ -147,6 +148,42 @@ describe('OpenTelemetry metrics', () => {
     // Exponential buckets: within a few percent of the largest value.
     expect(v).toBeGreaterThan(1400);
     expect(v).toBeLessThanOrEqual(1600);
+  });
+
+  it('accepts application metrics from the Node SDK (delta counters, histograms, gauges; ADR 0053)', async () => {
+    const endpoint = base.replace(/\/api\/v1\/ingest\/otlp$/, '');
+    const c = new NodeClient({ endpoint, apiKey: token, service: 'pos-api', environment: 'production', hostId: 'web-1', captureUnhandled: false, processMetrics: false, tracePropagation: false });
+    const sales = c.counter('sales.completed', { unit: '{sale}' });
+    const checkout = c.histogram('checkout.duration', { unit: 'ms' });
+    const open = c.gauge('registers.open');
+    sales.add(2, { payment_method: 'cash' });
+    sales.add(1, { payment_method: 'card' });
+    for (const v of [20, 40, 60, 80, 400]) checkout.record(v);
+    open.set(3);
+    await c.flush();
+    sales.add(4, { payment_method: 'cash' });
+    open.set(5);
+    await c.close();
+    await drain(ctx);
+
+    const rows = await telemetryRows(ctx, 'app_metrics', { projectId: project });
+    expect(rows.find((r) => r.name === 'sales.completed')).toMatchObject({ temporality: 'delta', service: 'pos-api' });
+    expect(await ctx.s.prisma.server.count()).toBe(0);
+    const catalog = (await q('app-metrics', range())).json().data;
+    expect(catalog.map((x: { name: string; shape: string }) => [x.name, x.shape])).toEqual([
+      ['checkout.duration', 'histogram'],
+      ['registers.open', 'gauge'],
+      ['sales.completed', 'counter'],
+    ]);
+    const inc = (await q('app-metrics/query', { ...range(), name: 'sales.completed', agg: 'increase', groupBy: 'payment_method' })).json();
+    expect(inc.groups.map((g: { group: string }) => g.group)).toEqual(['cash', 'card']);
+    expect(inc.groups.map(total)).toEqual([6, 1]);
+    const p50 = (await q('app-metrics/query', { ...range(), name: 'checkout.duration', agg: 'p50' })).json();
+    const v50 = p50.groups[0].points.find((p: { value: number | null }) => p.value !== null).value;
+    expect(v50).toBeGreaterThan(50); // median 60, in the (50, 75] bucket
+    expect(v50).toBeLessThanOrEqual(75);
+    const gauge = (await q('app-metrics/query', { ...range(), name: 'registers.open', agg: 'max' })).json();
+    expect(Math.max(...gauge.groups[0].points.map((p: { value: number | null }) => p.value ?? 0))).toBe(5);
   });
 
   it('stores a retried export once, refuses summaries, and keeps metrics to their project', async () => {
