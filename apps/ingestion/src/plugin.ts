@@ -12,7 +12,7 @@ import {
   type Lane,
   type NormalizedEvent,
 } from '@moooni/telemetry-schema';
-import type { Logger } from '@moooni/shared';
+import { parseUserAgent, type Logger } from '@moooni/shared';
 import { LocalRateLimiter, type RateLimiter, type TelemetryQueue } from '@moooni/queue';
 import type { MetricsBuffer } from '@moooni/telemetry-storage';
 import { secondsToNextMonth, type UsageMeter } from './usage-meter.ts';
@@ -254,7 +254,10 @@ export async function ingestionPlugin(app: FastifyInstance, deps: IngestionDeps)
       const t = (e as { event_type?: unknown } | null)?.event_type;
       return t === 'PAGE_VIEW' || t === 'CUSTOM_EVENT';
     });
+    // Errors from the browser SDK come straight from the visitor's browser: its User-Agent says which browser it was.
+    const browserErrors = key.type === 'BROWSER_INGEST' && events.some((e) => (e as { event_type?: unknown } | null)?.event_type === 'ERROR');
     const ctx = {
+      ...(browserErrors ? { client: parseUserAgent(req.headers['user-agent']) } : {}),
       ...(hasAnalytics
         ? { analytics: buildRequestContext(req.ip, req.headers['user-agent'], await deps.salt.get(), deps.geo.country(req.ip)) }
         : {}),

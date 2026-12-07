@@ -83,7 +83,7 @@ test('sessions list, a visit as a timeline, and the setting that turns it off', 
   await expect(page.getByText("Cannot read properties of undefined (reading 'total')").first()).toBeVisible();
 
   // Impact: one visit, and it ended at the error.
-  await expect(page.getByTestId('issue-sessions')).toContainText('Sessions · 14 days');
+  await expect(page.getByTestId('issue-sessions')).toContainText('Sessions · 14 d');
   await expect(page.getByTestId('issue-sessions')).toContainText('1');
   await expect(page.getByTestId('issue-sessions')).toContainText('100% left right after');
   await page.screenshot({ path: 'test-results/issue-sessions.png' });

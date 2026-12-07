@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { decodeCursor, encodeCursor, uuidv7 } from '@moooni/shared';
 import type { TenantScope } from '../types.ts';
-import type { ErrorEventRecord, GroupedErrorEvent, Issue, IssueActivity, IssueListQuery, IssueStatusPatch, IssueStore, SessionError, StoredIssueStatus } from '../issue-types.ts';
+import { toIssueTags, type ErrorEventRecord, type GroupedErrorEvent, type Issue, type IssueActivity, type IssueListQuery, type IssueStatusPatch, type IssueStore, type SessionError, type StoredIssueStatus } from '../issue-types.ts';
 
 const HOUR = 3_600_000;
 const ISSUE_COLS = `id, project_id, fingerprint, title, culprit, exception_type, level, status, grouping, first_seen, last_seen,
@@ -374,19 +374,47 @@ export class PgIssueStore implements IssueStore {
     };
   }
 
-  async events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number) {
+  async tags(scope: TenantScope, issueId: string, from: Date) {
+    // The path of a URL: drop scheme, host, query and fragment.
+    const path = `substring(e.data->'request'->>'url' from '^(?:[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#]*)?([^?#]*)')`;
+    const { rows } = await this.#pool.query(
+      `WITH e AS (
+         SELECT environment, release, service, host_id, data FROM telemetry.error_events
+         WHERE organization_id = $1 AND project_id = $2 AND issue_id IN ${withMerged(3)} AND ts >= $4
+       ), kv AS (
+         SELECT x.k, x.v FROM e, LATERAL (VALUES
+           ('environment', e.environment), ('release', e.release), ('service', e.service), ('host', e.host_id),
+           ('browser', e.data->'client'->>'browser'), ('os', e.data->'client'->>'os'), ('device', e.data->'client'->>'device'),
+           ('url', coalesce(nullif(e.data->'request'->>'route', ''), ${path}))
+         ) x(k, v)
+         UNION ALL
+         SELECT 'tag:' || t.key, t.value FROM e,
+           jsonb_each_text(CASE WHEN jsonb_typeof(e.data->'tags') = 'object' THEN e.data->'tags' ELSE '{}'::jsonb END) t
+       ), g AS (
+         SELECT k, left(v, 200) v, count(*)::int n FROM kv WHERE v IS NOT NULL AND v <> '' GROUP BY 1, 2
+       ), r AS (
+         SELECT k, v, n, sum(n) OVER (PARTITION BY k)::int total, row_number() OVER (PARTITION BY k ORDER BY n DESC, v) rn FROM g
+       )
+       SELECT k, v, n, total FROM r WHERE rn <= 5`,
+      [scope.organizationId, scope.projectId, issueId, from],
+    );
+    return toIssueTags(rows as { k: string; v: string; n: number; total: number }[]);
+  }
+
+  async events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number, order: 'asc' | 'desc' = 'desc') {
     const p: unknown[] = [scope.organizationId, scope.projectId, issueId];
+    const [cmp, dir] = order === 'asc' ? ['>', 'ASC'] : ['<', 'DESC'];
     let keyset = '';
     if (cursor) {
       const [ts, id] = decodeCursor(cursor, 2);
       p.push(String(ts), String(id));
-      keyset = `AND (ts, event_id) < ($4::timestamptz, $5::uuid)`;
+      keyset = `AND (ts, event_id) ${cmp} ($4::timestamptz, $5::uuid)`;
     }
     const lim = Math.min(Math.max(limit, 1), 100);
     const { rows } = await this.#pool.query(
       `SELECT ${EVENT_COLS} FROM telemetry.error_events
        WHERE organization_id = $1 AND project_id = $2 AND issue_id IN ${withMerged(3)} ${keyset}
-       ORDER BY ts DESC, event_id DESC LIMIT ${lim + 1}`,
+       ORDER BY ts ${dir}, event_id ${dir} LIMIT ${lim + 1}`,
       p,
     );
     const items = rows.slice(0, lim).map(toEvent);

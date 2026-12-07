@@ -17953,7 +17953,41 @@
         "tags": [
           "issues"
         ],
+        "description": "An issue with its statistics over `period` (default 14d), kept for up to 30 s.",
         "parameters": [
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "24h"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "7d"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "14d"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "30d"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "period",
+            "required": false
+          },
           {
             "schema": {
               "type": "string",
@@ -18215,15 +18249,15 @@
                               }
                             }
                           },
-                          "description": "hourly, last 14 days"
+                          "description": "hourly, over `period`"
                         },
                         "users": {
                           "type": "integer",
-                          "description": "Distinct users in the last 14 days (approximate above ~10,000)"
+                          "description": "Distinct users over `period` (approximate above ~10,000)"
                         },
                         "sessions": {
                           "type": "integer",
-                          "description": "Distinct sessions (browser SDK: visits) the error happened in, last 14 days (approximate above ~10,000)"
+                          "description": "Distinct sessions (browser SDK: visits) the error happened in over `period` (approximate above ~10,000)"
                         },
                         "sessionOutcome": {
                           "anyOf": [
@@ -18272,7 +18306,7 @@
                               }
                             }
                           },
-                          "description": "Top 10, last 14 days"
+                          "description": "Top 10 over `period`"
                         },
                         "environments": {
                           "type": "array",
@@ -18291,7 +18325,7 @@
                               }
                             }
                           },
-                          "description": "Top 10, last 14 days"
+                          "description": "Top 10 over `period`"
                         }
                       },
                       "description": "Kept for up to 30 s"
@@ -18893,6 +18927,7 @@
         "tags": [
           "issues"
         ],
+        "description": "Occurrences, newest first (`order=desc`, default) or oldest first. `cursor` (a `nextCursor`, or any event's `cursor`) continues after that event in the chosen order: with one event's cursor, `desc` gives the events before it and `asc` the events after it.",
         "parameters": [
           {
             "schema": {
@@ -18911,6 +18946,27 @@
             },
             "in": "query",
             "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "desc"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "asc"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "order",
             "required": false
           },
           {
@@ -18956,7 +19012,8 @@
                           "userId",
                           "title",
                           "data",
-                          "attributes"
+                          "attributes",
+                          "cursor"
                         ],
                         "properties": {
                           "eventId": {
@@ -19084,6 +19141,10 @@
                           "attributes": {
                             "type": "object",
                             "additionalProperties": {}
+                          },
+                          "cursor": {
+                            "type": "string",
+                            "description": "Pass as `cursor` to page on from this event, in either order"
                           }
                         }
                       }
@@ -19097,6 +19158,252 @@
                           "type": "null"
                         }
                       ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/issues/{issueId}/tags": {
+      "get": {
+        "tags": [
+          "issues"
+        ],
+        "description": "Most common values over `period` (default 14d) of environment, release, browser, os, device, url, service, host and the events' custom tags (`tag:<name>`, at most 12 keys): top 5 values per key, and `total`, the events with a value for the key. Kept for up to 30 s.",
+        "parameters": [
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "24h"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "7d"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "14d"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "30d"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "period",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "name": "issueId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "key",
+                          "total",
+                          "values"
+                        ],
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "values": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "value",
+                                "count"
+                              ],
+                              "properties": {
+                                "value": {
+                                  "type": "string"
+                                },
+                                "count": {
+                                  "type": "integer"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -19301,7 +19608,8 @@
                         "userId",
                         "title",
                         "data",
-                        "attributes"
+                        "attributes",
+                        "cursor"
                       ],
                       "properties": {
                         "eventId": {
@@ -19429,6 +19737,10 @@
                         "attributes": {
                           "type": "object",
                           "additionalProperties": {}
+                        },
+                        "cursor": {
+                          "type": "string",
+                          "description": "Pass as `cursor` to page on from this event, in either order"
                         }
                       }
                     }

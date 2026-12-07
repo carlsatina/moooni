@@ -54,3 +54,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0047 | Managing super administrators in the app | Accepted |
 | 0048 | The agent installer fetches a pinned cosign when none is installed | Accepted |
 | 0049 | Issue list: substring search, bulk changes, bounded issue stats | Accepted |
+| 0050 | Issue page: tags, periods, event navigation | Accepted |

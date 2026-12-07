@@ -252,6 +252,71 @@ describe('error monitoring', () => {
     expect(envs.json()).toEqual({ data: ['production', 'staging'] });
   });
 
+  it('breaks an issue down by tags, with browser and OS from the browser SDK (ADR 0050)', async () => {
+    const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+    const browserKey = (await createKey(ctx, s, { type: 'BROWSER_INGEST', projectId: project })).token;
+    const browserError = (url: string, tags: Record<string, unknown>) => ({
+      ...errorEvent({ attributes: undefined }, { request: { url }, tags }),
+      service: undefined,
+    });
+    const viaBrowser = async (ua: string, events: unknown[]) => {
+      const r = await ingest(ctx, browserKey, events, { path: 'errors', headers: { 'user-agent': ua } });
+      expect(r.statusCode, r.body).toBe(202);
+      expect(r.json().rejected ?? []).toEqual([]);
+    };
+    await viaBrowser(CHROME, [
+      browserError('https://shop.test/cart?id=1', { plan: 'pro', region: 'eu' }),
+      browserError('https://shop.test/cart?id=2#x', { plan: 'pro', count: 3 }),
+    ]);
+    await viaBrowser(IPHONE, [browserError('https://shop.test/checkout', { plan: 'free' })]);
+    // A server SDK error says nothing about a browser.
+    await send([errorEvent({ release: '1.1.0' })]);
+    await drain(ctx);
+    const [issue] = (await issues()).data;
+    expect(issue.timesSeen).toBe(4);
+
+    const tags = (await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}/tags?period=24h`)).json().data as { key: string; total: number; values: { value: string; count: number }[] }[];
+    const tag = (k: string) => tags.find((t) => t.key === k);
+    expect(tags.map((t) => t.key)).toEqual(['environment', 'release', 'browser', 'os', 'device', 'url', 'service', 'tag:plan', 'tag:count', 'tag:region']);
+    expect(tag('tag:count')!.values).toEqual([{ value: '3', count: 1 }]);
+    expect(tag('release')).toEqual({ key: 'release', total: 4, values: [{ value: '1.0.0', count: 3 }, { value: '1.1.0', count: 1 }] });
+    expect(tag('browser')).toEqual({ key: 'browser', total: 3, values: [{ value: 'Chrome', count: 2 }, { value: 'Safari', count: 1 }] });
+    expect(tag('os')!.values.map((v) => v.value)).toEqual(['Windows', 'iOS']);
+    expect(tag('device')!.values).toEqual([{ value: 'desktop', count: 2 }, { value: 'mobile', count: 1 }]);
+    // Route when the SDK sends one, else the URL's path without query or fragment.
+    expect(tag('url')!.values).toEqual([{ value: '/cart', count: 2 }, { value: '/checkout', count: 1 }, { value: '/pay', count: 1 }]);
+    expect(tag('tag:plan')).toEqual({ key: 'tag:plan', total: 3, values: [{ value: 'pro', count: 2 }, { value: 'free', count: 1 }] });
+    // The event shows the browser too.
+    const events = (await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}/events?limit=10`)).json().data as { data: { client?: unknown } }[];
+    expect(events.filter((e) => e.data.client)).toHaveLength(3);
+    expect(events.find((e) => e.data.client)!.data.client).toMatchObject({ browser: expect.any(String), os: expect.any(String), device: expect.any(String) });
+    // Stats follow the period too.
+    expect((await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}?period=24h`)).json().stats.series.length).toBeGreaterThan(0);
+    expect((await call(ctx, s, 'GET', `/api/v1/issues/${issue.id}?period=1y`)).statusCode).toBe(400);
+  });
+
+  it('pages through events in both directions from any event', async () => {
+    const base = Date.now() - 10 * 60_000;
+    await send([0, 1, 2, 3, 4].map((i) => errorEvent({ timestamp: new Date(base + i * 1000).toISOString(), release: `r${i}` })));
+    await drain(ctx);
+    const id = (await issues()).data[0].id;
+    type Ev = { release: string; cursor: string; eventId: string };
+    const page = async (qs: string) => (await call(ctx, s, 'GET', `/api/v1/issues/${id}/events?${qs}`)).json() as { data: Ev[]; nextCursor: string | null };
+    expect((await page('limit=5')).data.map((e) => e.release)).toEqual(['r4', 'r3', 'r2', 'r1', 'r0']);
+    const oldest = await page('limit=2&order=asc');
+    expect(oldest.data.map((e) => e.release)).toEqual(['r0', 'r1']);
+    expect((await page(`limit=5&order=asc&cursor=${oldest.nextCursor}`)).data.map((e) => e.release)).toEqual(['r2', 'r3', 'r4']);
+    // From one event (opened by id): the one before and the one after.
+    const middle = (await page('limit=5')).data[2]!;
+    const opened = (await call(ctx, s, 'GET', `/api/v1/issues/${id}/events/${middle.eventId}`)).json().data as Ev;
+    expect(opened.cursor).toBe(middle.cursor);
+    expect((await page(`limit=1&cursor=${opened.cursor}`)).data[0]!.release).toBe('r1');
+    expect((await page(`limit=1&order=asc&cursor=${opened.cursor}`)).data[0]!.release).toBe('r3');
+    const last = await page(`limit=1&order=asc&cursor=${(await page('limit=1')).data[0]!.cursor}`);
+    expect(last).toEqual({ data: [], nextCursor: null });
+  });
+
   it('changes the status and assignee of many issues at once', async () => {
     const typed = (type: string, release: string | null = '1.0.0') =>
       errorEvent({ release: release ?? undefined }, { exceptions: [{ type, value: 'x', stacktrace: { frames: frames(`fn${type}`, 60) } }] });

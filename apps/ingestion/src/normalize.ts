@@ -51,6 +51,8 @@ export interface NormalizeContext {
   analytics?: AnalyticsRequestContext;
   /** Internal-traffic exclusion rules per application id. */
   excludedIps?: ReadonlyMap<string, readonly string[]>;
+  /** Browser keys: the sender's browser, OS and device from its User-Agent, added to error events as `data.client`. */
+  client?: { browser: string; os: string; device: string };
 }
 
 export type NormalizeResult = { ok: true; event: NormalizedEvent } | { ok: false; reason: string };
@@ -115,6 +117,7 @@ export function normalizeEvent(raw: unknown, ctx: NormalizeContext): NormalizeRe
     normalizedData = scrubTransaction(data as TransactionData) as unknown as Record<string, unknown>;
   } else if (e.event_type === 'ERROR') {
     normalizedData = scrubError(data as ErrorData) as unknown as Record<string, unknown>;
+    if (ctx.client) normalizedData = { ...normalizedData, client: ctx.client };
   } else if (e.event_type === 'PAGE_VIEW' || e.event_type === 'CUSTOM_EVENT') {
     if (!ctx.analytics) return { ok: false, reason: 'analytics_context_missing' };
     const r = enrichAnalytics(

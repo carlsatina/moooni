@@ -109,6 +109,32 @@ export interface SessionError {
   level: string;
 }
 
+export interface IssueTag {
+  key: string;
+  /** Events with a value for this key. */
+  total: number;
+  values: { value: string; count: number }[];
+}
+
+/** Keys shown first in the tag breakdown, in this order; custom tags follow, most frequent first. */
+export const BUILTIN_TAG_KEYS = ['environment', 'release', 'browser', 'os', 'device', 'url', 'service', 'host'] as const;
+/** Custom tag keys returned at most. */
+export const MAX_CUSTOM_TAG_KEYS = 12;
+
+/** Rows of (key, value, count, total) → ordered tag list. */
+export function toIssueTags(rows: { k: string; v: string; n: number; total: number }[]): IssueTag[] {
+  const byKey = new Map<string, IssueTag>();
+  for (const r of rows) {
+    let t = byKey.get(r.k);
+    if (!t) byKey.set(r.k, (t = { key: r.k, total: Number(r.total), values: [] }));
+    t.values.push({ value: r.v, count: Number(r.n) });
+  }
+  for (const t of byKey.values()) t.values.sort((a, b) => b.count - a.count || a.value.localeCompare(b.value)).splice(5);
+  const builtin = BUILTIN_TAG_KEYS.map((k) => byKey.get(k)).filter((t): t is IssueTag => !!t);
+  const custom = [...byKey.values()].filter((t) => t.key.startsWith('tag:')).sort((a, b) => b.total - a.total || a.key.localeCompare(b.key)).slice(0, MAX_CUSTOM_TAG_KEYS);
+  return [...builtin, ...custom];
+}
+
 export interface IssueStore {
   /** Idempotent: re-recording an already stored event changes nothing. Returns events newly stored. */
   record(events: GroupedErrorEvent[]): Promise<{ stored: number; newIssues: string[]; regressed: string[]; issueIds: Map<string, string> }>;
@@ -120,7 +146,13 @@ export interface IssueStore {
   findProject(issueId: string): Promise<{ organizationId: string; projectId: string } | null>;
   /** Hourly series, distinct users and sessions, top releases and environments, all since `from`. */
   stats(scope: TenantScope, issueId: string, from: Date): Promise<{ series: { ts: string; count: number }[]; users: number; sessions: number; releases: { release: string; count: number }[]; environments: { environment: string; count: number }[] }>;
-  events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number): Promise<{ items: ErrorEventRecord[]; nextCursor: string | null }>;
+  /** Occurrences newest first (`desc`, default) or oldest first (`asc`), after `cursor` (an event's `[ts, eventId]`) in that order. */
+  events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number, order?: 'asc' | 'desc'): Promise<{ items: ErrorEventRecord[]; nextCursor: string | null }>;
+  /**
+   * Most common values since `from` of the built-in keys (environment, release, service, host, browser, os, device,
+   * url) and of the events' custom tags (`tag:<name>`): top 5 values per key, with the number of events having the key.
+   */
+  tags(scope: TenantScope, issueId: string, from: Date): Promise<IssueTag[]>;
   event(scope: TenantScope, issueId: string, eventId: string): Promise<ErrorEventRecord | null>;
   update(scope: TenantScope, issueId: string, actorId: string | null, patch: IssueStatusPatch): Promise<Issue | null>;
   /**

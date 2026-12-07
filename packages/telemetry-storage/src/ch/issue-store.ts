@@ -1,7 +1,7 @@
 import { decodeCursor, encodeCursor } from '@moooni/shared';
 import type { NormalizedEvent } from '@moooni/telemetry-schema';
 import type { TenantScope } from '../types.ts';
-import type { ErrorEventRecord, GroupedErrorEvent, IssueStatusPatch, IssueStore, IssueListQuery, SessionError } from '../issue-types.ts';
+import { toIssueTags, type ErrorEventRecord, type GroupedErrorEvent, type IssueStatusPatch, type IssueStore, type IssueListQuery, type SessionError } from '../issue-types.ts';
 import type { PgIssueStore } from '../pg/issue-store.ts';
 import { type ClickHouseClient, Params, chTime, iso, nz, rows } from './client.ts';
 import { dedupToken, freshEvents } from './dedup.ts';
@@ -121,15 +121,39 @@ export class ChIssueStore implements IssueStore {
     };
   }
 
-  async events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number) {
+  async tags(scope: TenantScope, issueId: string, from: Date) {
     const p = new Params();
+    const w = `${await this.#scope(scope, issueId, p)} AND ts >= ${p.time(from)}`;
+    const j = (...path: string[]) => `JSONExtractString(data, ${path.map((x) => `'${x}'`).join(', ')})`;
+    const url = `if(${j('request', 'route')} != '', ${j('request', 'route')}, path(${j('request', 'url')}))`;
+    const r = await rows<{ k: string; v: string; n: number; total: number }>(
+      this.#ch,
+      `SELECT k, v, n, sum(n) OVER (PARTITION BY k) total FROM (
+         SELECT kv.1 k, substring(kv.2, 1, 200) v, count() n FROM error_events
+         ARRAY JOIN arrayConcat(
+           [('environment', environment), ('release', release), ('service', service), ('host', host_id),
+            ('browser', ${j('client', 'browser')}), ('os', ${j('client', 'os')}), ('device', ${j('client', 'device')}), ('url', ${url})],
+           -- Every tag value as text, like PostgreSQL's jsonb_each_text: strings unquoted, numbers and booleans as written.
+           arrayMap(x -> (concat('tag:', x.1), if(startsWith(x.2, '"'), JSONExtractString(x.2), x.2)), JSONExtractKeysAndValuesRaw(data, 'tags'))
+         ) AS kv
+         WHERE ${w} AND kv.2 != ''
+         GROUP BY k, v
+       ) ORDER BY k, n DESC, v LIMIT 5 BY k`,
+      p,
+    );
+    return toIssueTags(r);
+  }
+
+  async events(scope: TenantScope, issueId: string, cursor: string | undefined, limit: number, order: 'asc' | 'desc' = 'desc') {
+    const p = new Params();
+    const [cmp, dir] = order === 'asc' ? ['>', 'ASC'] : ['<', 'DESC'];
     let w = await this.#scope(scope, issueId, p);
     if (cursor) {
       const [ts, id] = decodeCursor(cursor, 2);
-      w += ` AND (ts, event_id) < (${p.time(Date.parse(String(ts)))}, ${p.add(String(id), 'UUID')})`;
+      w += ` AND (ts, event_id) ${cmp} (${p.time(Date.parse(String(ts)))}, ${p.add(String(id), 'UUID')})`;
     }
     const lim = Math.min(Math.max(limit, 1), 100);
-    const r = await rows(this.#ch, `SELECT ${EVENT_COLS} FROM error_events WHERE ${w} ORDER BY ts DESC, event_id DESC LIMIT 1 BY event_id LIMIT ${lim + 1}`, p);
+    const r = await rows(this.#ch, `SELECT ${EVENT_COLS} FROM error_events WHERE ${w} ORDER BY ts ${dir}, event_id ${dir} LIMIT 1 BY event_id LIMIT ${lim + 1}`, p);
     const items = r.slice(0, lim).map(toEvent);
     const last = items[items.length - 1];
     return { items, nextCursor: r.length > lim && last ? encodeCursor([last.ts, last.eventId]) : null };

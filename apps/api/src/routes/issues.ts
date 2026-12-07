@@ -1,5 +1,5 @@
 import { Type } from '@fastify/type-provider-typebox';
-import { AppError, notFound, type OwnerMatch } from '@moooni/shared';
+import { AppError, encodeCursor, notFound, type OwnerMatch } from '@moooni/shared';
 import type { App, Services } from '../types.ts';
 import { DateTime, IdParams, Nullable, Uuid, errorResponses } from '../schemas.ts';
 import { projectAccess } from '../plugins/auth.ts';
@@ -52,7 +52,9 @@ const ErrorEvent = Type.Object({
   title: Type.String(),
   data: Type.Record(Type.String(), Type.Unknown()),
   attributes: Type.Record(Type.String(), Type.Unknown()),
+  cursor: Type.String({ description: 'Pass as `cursor` to page on from this event, in either order' }),
 });
+const withCursor = <T extends { ts: string; eventId: string }>(e: T) => ({ ...e, cursor: encodeCursor([e.ts, e.eventId]) });
 
 const Activity = Type.Object({
   id: Uuid,
@@ -71,9 +73,11 @@ const OwnerRule = Type.Object({
 });
 
 const PERIODS = { '24h': 1, '7d': 7, '14d': 14, '30d': 30 } as const;
-/** Detail stats (users, sessions, releases, environments, session outcome) cover the chart window. */
-const STATS_DAYS = 14;
+/** Detail stats (users, sessions, releases, environments, session outcome, tags) cover the chosen chart window. */
 const STATS_TTL_MS = 30_000;
+const Period = Type.Union(Object.keys(PERIODS).map((k) => Type.Literal(k)));
+type PeriodKey = keyof typeof PERIODS;
+const periodStart = (period: string | undefined) => new Date(Date.now() - PERIODS[(period ?? '14d') as PeriodKey] * DAY);
 
 const PatchFields = {
   status: Type.Optional(Status),
@@ -156,18 +160,20 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
   // Detail stats read every occurrence in the window; the page refetches on focus and after every action, so keep
   // the result briefly per issue (per API process). Merging invalidates the target.
   const statsCache = new Map<string, { at: number; value: Promise<unknown> }>();
-  function cachedStats(scope: { organizationId: string; projectId: string }, issueId: string) {
+  function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
     const now = Date.now();
-    const hit = statsCache.get(issueId);
-    if (hit && now - hit.at < STATS_TTL_MS) return hit.value as ReturnType<typeof loadStats>;
-    if (statsCache.size > 500) for (const [k, v] of statsCache) if (now - v.at >= STATS_TTL_MS) statsCache.delete(k);
-    const value = loadStats(scope, issueId);
-    statsCache.set(issueId, { at: now, value });
-    value.catch(() => statsCache.delete(issueId));
+    const hit = statsCache.get(key);
+    if (hit && now - hit.at < STATS_TTL_MS) return hit.value as Promise<T>;
+    if (statsCache.size > 1000) for (const [k, v] of statsCache) if (now - v.at >= STATS_TTL_MS) statsCache.delete(k);
+    const value = load();
+    statsCache.set(key, { at: now, value });
+    value.catch(() => statsCache.delete(key));
     return value;
   }
-  async function loadStats(scope: { organizationId: string; projectId: string }, issueId: string) {
-    const from = new Date(Date.now() - STATS_DAYS * DAY);
+  const forgetIssue = (issueId: string) => {
+    for (const k of statsCache.keys()) if (k.startsWith(`${issueId}:`)) statsCache.delete(k);
+  };
+  async function loadStats(scope: { organizationId: string; projectId: string }, issueId: string, from: Date) {
     const [stats, outcome] = await Promise.all([s.issues.stats(scope, issueId, from), sessionOutcome(scope, issueId, from)]);
     return { ...stats, sessionOutcome: outcome };
   }
@@ -239,14 +245,16 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
     {
       schema: {
         tags: ['issues'],
+        description: 'An issue with its statistics over `period` (default 14d), kept for up to 30 s.',
         params: IdParams('issueId'),
+        querystring: Type.Object({ period: Type.Optional(Period) }),
         response: {
           200: Type.Object({
             data: Issue,
             stats: Type.Object({
-              series: Type.Array(Type.Object({ ts: DateTime, count: Type.Integer() }), { description: 'hourly, last 14 days' }),
-              users: Type.Integer({ description: 'Distinct users in the last 14 days (approximate above ~10,000)' }),
-              sessions: Type.Integer({ description: 'Distinct sessions (browser SDK: visits) the error happened in, last 14 days (approximate above ~10,000)' }),
+              series: Type.Array(Type.Object({ ts: DateTime, count: Type.Integer() }), { description: 'hourly, over `period`' }),
+              users: Type.Integer({ description: 'Distinct users over `period` (approximate above ~10,000)' }),
+              sessions: Type.Integer({ description: 'Distinct sessions (browser SDK: visits) the error happened in over `period` (approximate above ~10,000)' }),
               sessionOutcome: Nullable(
                 Type.Object(
                   {
@@ -257,8 +265,8 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
                   { description: 'Whether visitors carried on after the error; null when no session has analytics data' },
                 ),
               ),
-              releases: Type.Array(Type.Object({ release: Type.String(), count: Type.Integer() }), { description: 'Top 10, last 14 days' }),
-              environments: Type.Array(Type.Object({ environment: Type.String(), count: Type.Integer() }), { description: 'Top 10, last 14 days' }),
+              releases: Type.Array(Type.Object({ release: Type.String(), count: Type.Integer() }), { description: 'Top 10 over `period`' }),
+              environments: Type.Array(Type.Object({ environment: Type.String(), count: Type.Integer() }), { description: 'Top 10 over `period`' }),
             }, { description: 'Kept for up to 30 s' }),
           }),
           ...errorResponses,
@@ -269,7 +277,8 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
       const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
       const issue = await s.issues.get(scope, req.params.issueId);
       if (!issue) throw notFound('Issue');
-      const stats = await cachedStats(scope, issue.id);
+      const period = req.query.period ?? '14d';
+      const stats = await cached(`${issue.id}:stats:${period}`, () => loadStats(scope, issue.id, periodStart(period)));
       return { data: (await withAssignees([issue]))[0]!, stats };
     },
   );
@@ -280,17 +289,44 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
       schema: {
         tags: ['issues'],
         params: IdParams('issueId'),
+        description:
+          'Occurrences, newest first (`order=desc`, default) or oldest first. `cursor` (a `nextCursor`, or any event\'s `cursor`) continues after that event in the chosen order: with one event\'s cursor, `desc` gives the events before it and `asc` the events after it.',
         querystring: Type.Object({
           cursor: Type.Optional(Type.String({ maxLength: 500 })),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+          order: Type.Optional(Type.Union([Type.Literal('desc'), Type.Literal('asc')])),
         }),
         response: { 200: Type.Object({ data: Type.Array(ErrorEvent), nextCursor: Nullable(Type.String()) }), ...errorResponses },
       },
     },
     async (req) => {
       const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
-      const page = await s.issues.events(scope, req.params.issueId, req.query.cursor, req.query.limit ?? 20);
-      return { data: page.items, nextCursor: page.nextCursor };
+      const page = await s.issues.events(scope, req.params.issueId, req.query.cursor, req.query.limit ?? 20, req.query.order ?? 'desc');
+      return { data: page.items.map(withCursor), nextCursor: page.nextCursor };
+    },
+  );
+
+  app.get(
+    '/issues/:issueId/tags',
+    {
+      schema: {
+        tags: ['issues'],
+        description:
+          'Most common values over `period` (default 14d) of environment, release, browser, os, device, url, service, host and the events\' custom tags (`tag:<name>`, at most 12 keys): top 5 values per key, and `total`, the events with a value for the key. Kept for up to 30 s.',
+        params: IdParams('issueId'),
+        querystring: Type.Object({ period: Type.Optional(Period) }),
+        response: {
+          200: Type.Object({
+            data: Type.Array(Type.Object({ key: Type.String(), total: Type.Integer(), values: Type.Array(Type.Object({ value: Type.String(), count: Type.Integer() })) })),
+          }),
+          ...errorResponses,
+        },
+      },
+    },
+    async (req) => {
+      const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
+      const period = req.query.period ?? '14d';
+      return { data: await cached(`${req.params.issueId}:tags:${period}`, () => s.issues.tags(scope, req.params.issueId, periodStart(period))) };
     },
   );
 
@@ -307,7 +343,7 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
       const scope = await issueAccess(req, req.params.issueId, 'telemetry:read');
       const e = await s.issues.event(scope, req.params.issueId, req.params.eventId);
       if (!e) throw notFound('Event');
-      return { data: e };
+      return { data: withCursor(e) };
     },
   );
 
@@ -427,7 +463,7 @@ export async function issueRoutes(app: App, s: Services): Promise<void> {
       const actor = req.principal?.kind === 'user' ? req.principal.userId : null;
       const merged = await s.issues.merge(scope, req.body.into, sources, actor);
       if (!merged) throw notFound('Issue');
-      statsCache.delete(merged.id);
+      forgetIssue(merged.id);
       await audit(s.prisma, req, {
         organizationId: scope.organizationId,
         action: 'issue.merged',

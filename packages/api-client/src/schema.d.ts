@@ -7848,9 +7848,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description An issue with its statistics over `period` (default 14d), kept for up to 30 s. */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    period?: "24h" | "7d" | "14d" | "30d";
+                };
                 header?: never;
                 path: {
                     issueId: string;
@@ -7902,15 +7905,15 @@ export interface paths {
                             };
                             /** @description Kept for up to 30 s */
                             stats: {
-                                /** @description hourly, last 14 days */
+                                /** @description hourly, over `period` */
                                 series: {
                                     /** Format: date-time */
                                     ts: string;
                                     count: number;
                                 }[];
-                                /** @description Distinct users in the last 14 days (approximate above ~10,000) */
+                                /** @description Distinct users over `period` (approximate above ~10,000) */
                                 users: number;
-                                /** @description Distinct sessions (browser SDK: visits) the error happened in, last 14 days (approximate above ~10,000) */
+                                /** @description Distinct sessions (browser SDK: visits) the error happened in over `period` (approximate above ~10,000) */
                                 sessions: number;
                                 sessionOutcome: {
                                     /** @description Most recent sessions looked at (at most 1,000) */
@@ -7920,12 +7923,12 @@ export interface paths {
                                     /** @description Of the tracked, visits with no page view or custom event after the error */
                                     ended: number;
                                 } | null;
-                                /** @description Top 10, last 14 days */
+                                /** @description Top 10 over `period` */
                                 releases: {
                                     release: string;
                                     count: number;
                                 }[];
-                                /** @description Top 10, last 14 days */
+                                /** @description Top 10 over `period` */
                                 environments: {
                                     environment: string;
                                     count: number;
@@ -8149,11 +8152,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Occurrences, newest first (`order=desc`, default) or oldest first. `cursor` (a `nextCursor`, or any event's `cursor`) continues after that event in the chosen order: with one event's cursor, `desc` gives the events before it and `asc` the events after it. */
         get: {
             parameters: {
                 query?: {
                     cursor?: string;
                     limit?: number;
+                    order?: "desc" | "asc";
                 };
                 header?: never;
                 path: {
@@ -8195,8 +8200,123 @@ export interface paths {
                                 attributes: {
                                     [key: string]: unknown;
                                 };
+                                /** @description Pass as `cursor` to page on from this event, in either order */
+                                cursor: string;
                             }[];
                             nextCursor: string | null;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Default Response */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: string;
+                                message: string;
+                                details?: unknown;
+                                requestId: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/issues/{issueId}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Most common values over `period` (default 14d) of environment, release, browser, os, device, url, service, host and the events' custom tags (`tag:<name>`, at most 12 keys): top 5 values per key, and `total`, the events with a value for the key. Kept for up to 30 s. */
+        get: {
+            parameters: {
+                query?: {
+                    period?: "24h" | "7d" | "14d" | "30d";
+                };
+                header?: never;
+                path: {
+                    issueId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            data: {
+                                key: string;
+                                total: number;
+                                values: {
+                                    value: string;
+                                    count: number;
+                                }[];
+                            }[];
                         };
                     };
                 };
@@ -8325,6 +8445,8 @@ export interface paths {
                                 attributes: {
                                     [key: string]: unknown;
                                 };
+                                /** @description Pass as `cursor` to page on from this event, in either order */
+                                cursor: string;
                             };
                         };
                     };

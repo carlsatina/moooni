@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ArrowLeft, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, EyeOff, GitMerge, RotateCcw } from '@lucide/vue';
-import { useRouter } from 'vue-router';
+import { ArrowLeft, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, EyeOff, GitMerge, RotateCcw } from '@lucide/vue';
+import { useRoute, useRouter } from 'vue-router';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { api, errorMessage, unwrap, type IssueStatus } from '@/lib/api';
 import { useAuth } from '@/stores/auth';
@@ -12,6 +12,9 @@ import EChart from '@/components/app/EChart.vue';
 import StackTrace from '@/components/app/StackTrace.vue';
 import CopyButton from '@/components/app/CopyButton.vue';
 import SessionJourney from '@/components/analytics/SessionJourney.vue';
+import IssueTags from '@/components/app/IssueTags.vue';
+import IssueEventList from '@/components/app/IssueEventList.vue';
+import EventBreadcrumbs from '@/components/app/EventBreadcrumbs.vue';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
@@ -25,26 +28,72 @@ const qc = useQueryClient();
 const canManage = computed(() => auth.can('issue:manage'));
 const orgId = auth.currentOrg!.id;
 
+const route = useRoute();
+const router = useRouter();
+const q = (k: string) => (typeof route.query[k] === 'string' ? (route.query[k] as string) : '');
+
+// Period of the chart and of every statistic on the page (users, sessions, tags), kept in the URL.
+type Period = '24h' | '7d' | '14d' | '30d';
+const PERIODS: { value: Period; label: string; long: string; days: number }[] = [
+  { value: '24h', label: '24 h', long: '24 hours', days: 1 },
+  { value: '7d', label: '7 d', long: '7 days', days: 7 },
+  { value: '14d', label: '14 d', long: '14 days', days: 14 },
+  { value: '30d', label: '30 d', long: '30 days', days: 30 },
+];
+const period = ref<Period>(PERIODS.some((p) => p.value === q('period')) ? (q('period') as Period) : '14d');
+const periodInfo = computed(() => PERIODS.find((p) => p.value === period.value)!);
+
 const issue = useQuery({
-  queryKey: ['issue', () => props.issueId],
-  queryFn: () => unwrap(api.GET('/api/v1/issues/{issueId}', { params: { path: { issueId: props.issueId } } })),
-});
-const eventsCursor = ref<string | undefined>(undefined);
-const cursorStack = ref<(string | undefined)[]>([]);
-const events = useQuery({
-  queryKey: ['issue-events', () => props.issueId, eventsCursor],
-  queryFn: () =>
-    unwrap(api.GET('/api/v1/issues/{issueId}/events', { params: { path: { issueId: props.issueId }, query: { limit: 1, ...(eventsCursor.value ? { cursor: eventsCursor.value } : {}) } } })),
+  queryKey: ['issue', () => props.issueId, period],
+  queryFn: () => unwrap(api.GET('/api/v1/issues/{issueId}', { params: { path: { issueId: props.issueId }, query: { period: period.value } } })),
   placeholderData: (p) => p,
 });
-const event = computed(() => events.data.value?.data[0]);
-function older() {
-  cursorStack.value.push(eventsCursor.value);
-  eventsCursor.value = events.data.value?.nextCursor ?? undefined;
+
+// The event shown: the newest, the oldest, or one by id (`?event=` in the URL, shareable). Its neighbours are
+// fetched with its cursor in both directions, so stepping is instant and the buttons know where the ends are.
+type ErrorEvent = NonNullable<Awaited<ReturnType<typeof fetchPage>>['data'][number]>;
+type Anchor = { kind: 'newest' } | { kind: 'oldest' } | { kind: 'id'; id: string };
+const anchor = ref<Anchor>(q('event') ? { kind: 'id', id: q('event') } : { kind: 'newest' });
+const tab = ref<'event' | 'list'>('event');
+function fetchPage(order: 'asc' | 'desc', cursor?: string) {
+  return unwrap(api.GET('/api/v1/issues/{issueId}/events', { params: { path: { issueId: props.issueId }, query: { limit: 1, order, ...(cursor ? { cursor } : {}) } } }));
 }
-function newer() {
-  eventsCursor.value = cursorStack.value.pop();
+const current = useQuery({
+  queryKey: ['issue-event', () => props.issueId, anchor],
+  queryFn: async (): Promise<ErrorEvent | null> => {
+    const a = anchor.value;
+    if (a.kind === 'id') return (await unwrap(api.GET('/api/v1/issues/{issueId}/events/{eventId}', { params: { path: { issueId: props.issueId, eventId: a.id } } }))).data;
+    return (await fetchPage(a.kind === 'oldest' ? 'asc' : 'desc')).data[0] ?? null;
+  },
+  placeholderData: (p) => p,
+});
+const event = computed(() => current.data.value ?? undefined);
+const neighbour = (order: 'asc' | 'desc') =>
+  useQuery({
+    queryKey: ['issue-event-step', () => props.issueId, order, () => event.value?.cursor],
+    queryFn: async () => (await fetchPage(order, event.value!.cursor)).data[0] ?? null,
+    enabled: () => !!event.value,
+  });
+const olderEvent = neighbour('desc');
+const newerEvent = neighbour('asc');
+function show(e: ErrorEvent | null | undefined) {
+  if (!e) return;
+  qc.setQueryData(['issue-event', props.issueId, { kind: 'id', id: e.eventId }], e);
+  anchor.value = { kind: 'id', id: e.eventId };
 }
+function select(eventId: string) {
+  anchor.value = { kind: 'id', id: eventId };
+  tab.value = 'event';
+}
+watch([period, anchor], () =>
+  router.replace({
+    query: {
+      ...route.query,
+      period: period.value === '14d' ? undefined : period.value,
+      event: anchor.value.kind === 'id' ? anchor.value.id : undefined,
+    },
+  }),
+);
 const activity = useQuery({
   queryKey: ['issue-activity', () => props.issueId],
   queryFn: () => unwrap(api.GET('/api/v1/issues/{issueId}/activity', { params: { path: { issueId: props.issueId } } })),
@@ -84,7 +133,6 @@ const statusDetail = computed(() => {
   return null;
 });
 // A merged issue lives on in the one it was merged into.
-const router = useRouter();
 watch(
   () => issue.data.value?.data,
   (i) => {
@@ -108,19 +156,36 @@ const addComment = useMutation({
   onError: (e) => (actionError.value = errorMessage(e)),
 });
 
-const chart = computed(() => ({
-  tooltip: { trigger: 'axis', valueFormatter: (v: number) => formatNumber(v) },
-  series: [{ name: 'Events', type: 'bar', barMaxWidth: 6, itemStyle: { color: '#ef4444' }, data: (issue.data.value?.stats.series ?? []).map((p) => [p.ts, p.count]) }],
-  xAxis: { type: 'time', min: Date.now() - 14 * 86_400_000, max: Date.now() },
-}));
+/** Hourly counts, summed into 6-hour bars over 30 days so the bars stay readable. */
+const chart = computed(() => {
+  const series = issue.data.value?.stats.series ?? [];
+  const bucket = period.value === '30d' ? 6 * 3_600_000 : 3_600_000;
+  const sums = new Map<number, number>();
+  for (const p of series) {
+    const t = Math.floor(Date.parse(p.ts) / bucket) * bucket;
+    sums.set(t, (sums.get(t) ?? 0) + p.count);
+  }
+  return {
+    tooltip: { trigger: 'axis', valueFormatter: (v: number) => formatNumber(v) },
+    series: [{ name: 'Events', type: 'bar', barMaxWidth: 6, itemStyle: { color: '#ef4444' }, data: [...sums].map(([t, n]) => [t, n]) }],
+    xAxis: { type: 'time', min: Date.now() - periodInfo.value.days * 86_400_000, max: Date.now() },
+  };
+});
 
 interface Crumb { timestamp?: string; category?: string; level?: string; message?: string; data?: Record<string, unknown> }
-const data = computed(() => (event.value?.data ?? {}) as { exceptions?: never[]; breadcrumbs?: Crumb[]; request?: Record<string, unknown>; tags?: Record<string, unknown>; user_id?: string });
+const data = computed(
+  () => (event.value?.data ?? {}) as { exceptions?: never[]; breadcrumbs?: Crumb[]; request?: Record<string, unknown>; tags?: Record<string, unknown>; user_id?: string; client?: { browser?: string; os?: string; device?: string } },
+);
+/** Custom tags and attributes as rows; objects shown as JSON. */
+const tagRows = computed(() =>
+  Object.entries({ ...data.value.tags, ...event.value?.attributes }).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)] as [string, string]),
+);
 const context = computed(() => {
   const e = event.value;
   if (!e) return [];
   return ([
     ['Time', formatDateTime(e.ts)], ['Environment', e.environment], ['Release', e.release], ['Service', e.service], ['Host', e.hostId],
+    ['Browser', data.value.client ? [data.value.client.browser, data.value.client.os, data.value.client.device].filter(Boolean).join(' · ') : null],
     ['User', e.userId], ['Session', e.sessionId], ['Request', e.requestId], ['Span', e.spanId], ['Event ID', e.eventId],
   ] as [string, string | null][]).filter(([, v]) => v);
 });
@@ -204,30 +269,59 @@ const statusLabel: Record<string, string> = {
     <div class="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
       <div class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">Events</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ formatNumber(issue.data.value.data.timesSeen) }}</div></div>
       <div v-if="issue.data.value.stats.sessions" class="rounded-xl border bg-card p-4" data-testid="issue-sessions">
-        <div class="text-xs uppercase tracking-wide text-muted-foreground" title="Distinct visits (browser SDK sessions) this error happened in during the last 14 days">Sessions · 14 days</div>
+        <div class="text-xs uppercase tracking-wide text-muted-foreground" :title="`Distinct visits (browser SDK sessions) this error happened in during the last ${periodInfo.long}`">Sessions · {{ periodInfo.label }}</div>
         <div class="mt-1 text-2xl font-semibold tabular-nums">{{ formatNumber(issue.data.value.stats.sessions) }}</div>
         <div v-if="outcome" class="text-xs" :class="outcome.share >= 0.5 ? 'text-destructive' : 'text-muted-foreground'" :title="outcome.title">
           {{ formatPercent(outcome.share, 0) }} left right after
         </div>
         <div v-if="issue.data.value.stats.users" class="text-xs text-muted-foreground">{{ formatNumber(issue.data.value.stats.users) }} signed-in {{ issue.data.value.stats.users === 1 ? 'user' : 'users' }}</div>
       </div>
-      <div v-else class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground" title="Distinct users this error happened to during the last 14 days">Users · 14 days</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ formatNumber(issue.data.value.stats.users) }}</div></div>
+      <div v-else class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground" :title="`Distinct users this error happened to during the last ${periodInfo.long}`">Users · {{ periodInfo.label }}</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ formatNumber(issue.data.value.stats.users) }}</div></div>
       <div class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">First seen</div><div class="mt-1 font-medium">{{ timeAgo(issue.data.value.data.firstSeen) }}</div><div class="text-xs text-muted-foreground">{{ issue.data.value.data.firstRelease ?? 'no release' }}</div></div>
       <div class="rounded-xl border bg-card p-4"><div class="text-xs uppercase tracking-wide text-muted-foreground">Last seen</div><div class="mt-1 font-medium">{{ timeAgo(issue.data.value.data.lastSeen) }}</div><div class="text-xs text-muted-foreground">{{ issue.data.value.data.lastRelease ?? 'no release' }}</div></div>
     </div>
-    <div class="mb-4 rounded-xl border bg-card px-3 pt-2"><EChart :option="chart" height="140px" /></div>
+    <div class="mb-4 rounded-xl border bg-card px-3 pt-2">
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <span class="text-xs text-muted-foreground">Events · last {{ periodInfo.long }}</span>
+        <div class="flex rounded-lg border p-0.5" role="tablist" aria-label="Period">
+          <button
+            v-for="p in PERIODS"
+            :key="p.value"
+            role="tab"
+            :aria-selected="period === p.value"
+            class="rounded-md px-2 py-0.5 text-xs"
+            :class="period === p.value ? 'bg-accent font-medium' : 'text-muted-foreground hover:text-foreground'"
+            @click="period = p.value"
+          >
+            {{ p.label }}
+          </button>
+        </div>
+      </div>
+      <EChart :option="chart" height="140px" />
+    </div>
 
     <div class="grid gap-4 lg:grid-cols-[1fr_340px]">
-      <section class="min-w-0 rounded-xl border bg-card p-4">
-        <div class="mb-3 flex items-center gap-2">
-          <h2 class="font-medium">Event</h2>
-          <span v-if="event" class="text-sm text-muted-foreground">{{ formatDateTime(event.ts) }}</span>
-          <div class="ml-auto flex gap-1">
-            <Button variant="outline" size="icon" aria-label="Newer event" :disabled="cursorStack.length === 0" @click="newer"><ChevronLeft class="size-4" /></Button>
-            <Button variant="outline" size="icon" aria-label="Older event" :disabled="!events.data.value?.nextCursor" @click="older"><ChevronRight class="size-4" /></Button>
+      <section class="min-w-0 rounded-xl border bg-card p-4" data-testid="event">
+        <div class="mb-3 flex flex-wrap items-center gap-2">
+          <div class="flex rounded-lg border p-0.5" role="tablist" aria-label="Events view">
+            <button role="tab" :aria-selected="tab === 'event'" class="rounded-md px-3 py-0.5 text-sm" :class="tab === 'event' ? 'bg-accent font-medium' : 'text-muted-foreground hover:text-foreground'" @click="tab = 'event'">Event</button>
+            <button role="tab" :aria-selected="tab === 'list'" class="rounded-md px-3 py-0.5 text-sm" :class="tab === 'list' ? 'bg-accent font-medium' : 'text-muted-foreground hover:text-foreground'" @click="tab = 'list'">All events</button>
           </div>
+          <template v-if="tab === 'event'">
+            <span v-if="event" class="text-sm text-muted-foreground" data-testid="event-time">{{ formatDateTime(event.ts) }}</span>
+            <span v-if="event && !newerEvent.data.value && newerEvent.isFetched.value" class="rounded bg-muted px-1.5 text-xs text-muted-foreground">latest</span>
+            <span v-else-if="event && !olderEvent.data.value && olderEvent.isFetched.value" class="rounded bg-muted px-1.5 text-xs text-muted-foreground">first</span>
+            <div class="ml-auto flex gap-1">
+              <Button variant="outline" size="icon" aria-label="Newest event" title="Newest" :disabled="!newerEvent.data.value" @click="anchor = { kind: 'newest' }"><ChevronsLeft class="size-4" /></Button>
+              <Button variant="outline" size="icon" aria-label="Newer event" title="Newer" :disabled="!newerEvent.data.value" @click="show(newerEvent.data.value)"><ChevronLeft class="size-4" /></Button>
+              <Button variant="outline" size="icon" aria-label="Older event" title="Older" :disabled="!olderEvent.data.value" @click="show(olderEvent.data.value)"><ChevronRight class="size-4" /></Button>
+              <Button variant="outline" size="icon" aria-label="Oldest event" title="Oldest" :disabled="!olderEvent.data.value" @click="anchor = { kind: 'oldest' }"><ChevronsRight class="size-4" /></Button>
+            </div>
+          </template>
         </div>
-        <template v-if="event">
+        <IssueEventList v-if="tab === 'list'" :issue-id="issueId" :selected-id="event?.eventId" @select="select" />
+        <ErrorState v-else-if="current.error.value" :error="current.error.value" />
+        <template v-else-if="event">
           <StackTrace :exceptions="(data.exceptions ?? []) as never" />
 
           <h3 class="mb-2 mt-6 text-sm font-medium">Context</h3>
@@ -252,28 +346,24 @@ const statusLabel: Record<string, string> = {
           />
 
           <template v-if="data.breadcrumbs?.length">
-            <h3 class="mb-2 mt-6 text-sm font-medium">Breadcrumbs</h3>
-            <ol class="overflow-hidden rounded-lg border text-xs">
-              <li v-for="(b, i) in [...data.breadcrumbs].reverse()" :key="i" class="grid grid-cols-[5.5rem_5.5rem_1fr] gap-2 border-b px-3 py-1.5 last:border-b-0" :class="b.level === 'error' ? 'bg-red-500/5' : ''">
-                <span class="text-muted-foreground">{{ b.timestamp ? new Date(b.timestamp).toLocaleTimeString() : '' }}</span>
-                <span class="font-medium">{{ b.category }}</span>
-                <span class="break-all font-mono">{{ b.message }}<span v-if="b.data" class="text-muted-foreground"> {{ JSON.stringify(b.data) }}</span></span>
-              </li>
-            </ol>
+            <h3 class="mb-2 mt-6 text-sm font-medium">Breadcrumbs <span class="text-xs font-normal text-muted-foreground">· newest first, time before the error</span></h3>
+            <EventBreadcrumbs :key="event.eventId" :crumbs="data.breadcrumbs" :error-ts="event.ts" />
           </template>
 
-          <template v-if="Object.keys(event.attributes).length || data.tags">
-            <div class="mb-2 mt-6 flex items-center justify-between text-sm font-medium">Tags &amp; attributes <CopyButton :text="JSON.stringify({ ...data.tags, ...event.attributes }, null, 2)" /></div>
-            <pre class="max-h-64 overflow-auto rounded-md bg-muted p-2 font-mono text-[11px]">{{ JSON.stringify({ ...data.tags, ...event.attributes }, null, 2) }}</pre>
+          <template v-if="tagRows.length">
+            <div class="mb-2 mt-6 flex items-center justify-between text-sm font-medium">Tags &amp; attributes <CopyButton :text="JSON.stringify({ ...data.tags, ...event.attributes }, null, 2)" label="Copy JSON" /></div>
+            <dl class="grid grid-cols-[minmax(6rem,max-content)_1fr] overflow-hidden rounded-lg border text-xs" data-testid="event-tags">
+              <template v-for="[k, v] in tagRows" :key="k">
+                <dt class="border-b bg-muted/40 px-3 py-1 font-mono text-muted-foreground [&:nth-last-child(2)]:border-b-0">{{ k }}</dt>
+                <dd class="break-all border-b px-3 py-1 font-mono last:border-b-0">{{ v }}</dd>
+              </template>
+            </dl>
           </template>
         </template>
       </section>
 
       <aside class="space-y-4">
-        <section v-if="issue.data.value.stats.releases.length" class="rounded-xl border bg-card p-4 text-sm">
-          <h2 class="mb-2 font-medium">Releases <span class="text-xs font-normal text-muted-foreground">· last 14 days</span></h2>
-          <div v-for="r in issue.data.value.stats.releases" :key="r.release" class="flex justify-between py-0.5"><span class="truncate font-mono text-xs">{{ r.release }}</span><span class="tabular-nums">{{ formatNumber(r.count) }}</span></div>
-        </section>
+        <IssueTags :issue-id="issueId" :period="period" :period-label="`last ${periodInfo.long}`" />
         <section class="rounded-xl border bg-card p-4 text-sm">
           <h2 class="mb-3 font-medium">Activity</h2>
           <ol class="space-y-3">
