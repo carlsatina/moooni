@@ -10,7 +10,13 @@ export interface PerfQuery extends TenantScope {
   ops?: string[];
   excludeOps?: string[];
   name?: string;
+  /** One application of the project; `null` = transactions sent with keys not tied to an application. */
+  applicationId?: string | null;
 }
+
+/** Rollup rows store "no application" as the nil UUID (part of the key, so it cannot be NULL). */
+export const NO_APPLICATION = '00000000-0000-0000-0000-000000000000';
+export const fromRollupApp = (v: unknown): string | null => (!v || v === NO_APPLICATION ? null : String(v));
 
 export interface PerfStats {
   /** Weighted by the SDK sample rate. */
@@ -36,6 +42,8 @@ export interface PerfPoint {
 export interface TransactionRow extends PerfStats {
   name: string;
   op: string;
+  /** The same name in two applications is two rows. */
+  applicationId: string | null;
   /** Share of total time spent in this transaction (count × avg), 0–1. */
   impact: number;
 }
@@ -52,6 +60,7 @@ export interface TransactionSample {
 
 export interface VitalsRow {
   name: string;
+  applicationId: string | null;
   count: number;
   lcp: number | null;
   fcp: number | null;

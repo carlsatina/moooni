@@ -526,4 +526,21 @@ CREATE INDEX issues_project_first_seen_idx ON telemetry.issues (project_id, stat
 CREATE INDEX issues_project_times_seen_idx ON telemetry.issues (project_id, status, times_seen DESC, id DESC);
 `,
   },
+  {
+    name: '0014_transactions_1h_application',
+    sql: `
+-- Performance views filter and group by application (ADR 0052): the hourly rollup keeps it in its key. "No application"
+-- (keys not tied to one) is the nil UUID, since key columns cannot be NULL.
+ALTER TABLE telemetry.transactions_1h ADD COLUMN application_id uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+ALTER TABLE telemetry.transactions_1h DROP CONSTRAINT transactions_1h_pkey;
+ALTER TABLE telemetry.transactions_1h ADD PRIMARY KEY (project_id, hour, environment, name, op, application_id, bucket);
+-- Recompute every hour that still has raw rows, now split by application. Older hours stay as "no application".
+DELETE FROM telemetry.transactions_1h WHERE hour >= (SELECT to_timestamp(floor(extract(epoch FROM min(ts)) / 3600) * 3600) FROM telemetry.transactions);
+INSERT INTO telemetry.transactions_1h (organization_id, project_id, environment, name, op, application_id, hour, bucket, count, errors, duration_sum)
+SELECT organization_id, project_id, environment, name, op, coalesce(application_id, '00000000-0000-0000-0000-000000000000'::uuid),
+       to_timestamp(floor(extract(epoch FROM ts) / 3600) * 3600), LEAST(250, floor(ln(duration_ms + 1) / ln(1.1)))::smallint,
+       sum(sample_weight), coalesce(sum(sample_weight) FILTER (WHERE is_error), 0), sum(duration_ms * sample_weight)
+FROM telemetry.transactions GROUP BY 1, 2, 3, 4, 5, 6, 7, 8;
+`,
+  },
 ];

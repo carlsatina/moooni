@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { Gauge } from '@lucide/vue';
 import { api, unwrap } from '@/lib/api';
 import { useAuth } from '@/stores/auth';
 import { useProjectSelection } from '@/composables/useProjectSelection';
-import { usePerfFilters } from '@/composables/usePerfFilters';
+import { usePerfFilters, useProjectApplications } from '@/composables/usePerfFilters';
 import { formatThroughput, formatCompact, formatMs, formatPercent } from '@/lib/format';
 import PageHeader from '@/components/app/PageHeader.vue';
 import EmptyState from '@/components/app/EmptyState.vue';
@@ -19,7 +19,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 const auth = useAuth();
 const orgId = auth.currentOrg!.id;
 const { projectId, projects } = useProjectSelection(orgId);
-const { range, kind, environment, params, key } = usePerfFilters();
+const { range, kind, application, environment, params, key } = usePerfFilters();
+const applications = useProjectApplications(projectId);
+// Applications belong to one project: another project starts with all of its applications.
+watch(projectId, (_, before) => {
+  if (before) application.value = 'all';
+});
+/** Rows are split per application only when the list spans several. */
+const showApp = computed(() => application.value === 'all' && applications.value.length > 0);
+const appLabel = (r: { applicationName: string | null; applicationId: string | null }) => r.applicationName ?? (r.applicationId ? 'Deleted application' : 'No application');
 const sort = ref<'impact' | 'count' | 'p95' | 'errorRate'>('impact');
 const live = () => (document.hidden ? false : 60_000);
 
@@ -41,13 +49,18 @@ const vitals = useQuery({
   queryFn: () => {
     const p = params();
     if (range.value === '30d') p.from = new Date(Date.now() - 7 * 86_400_000).toISOString();
-    return unwrap(api.GET('/api/v1/projects/{projectId}/performance/vitals', { params: { path: { projectId: projectId.value }, query: { from: p.from, ...(p.environment ? { environment: p.environment } : {}) } } }));
+    const { kind: _k, ...q } = p;
+    return unwrap(api.GET('/api/v1/projects/{projectId}/performance/vitals', { params: { path: { projectId: projectId.value }, query: q } }));
   },
   enabled: () => !!projectId.value,
 });
 const stats = computed(() => overview.data.value?.data.stats);
 const rows = computed(() => list.data.value?.data ?? []);
-const link = (name: string) => ({ path: `/performance/${projectId.value}/transaction`, query: { name, range: range.value, ...(environment.value ? { env: environment.value } : {}) } });
+/** A row's detail page keeps its application, so the same name in another application is not mixed in. */
+const link = (name: string, applicationId: string | null) => {
+  const app = application.value !== 'all' ? application.value : applications.value.length ? (applicationId ?? 'none') : undefined;
+  return { path: `/performance/${projectId.value}/transaction`, query: { name, range: range.value, ...(app ? { app } : {}), ...(environment.value ? { env: environment.value } : {}) } };
+};
 
 /** Web Vitals thresholds (good ≤ first, poor > second), per web.dev. */
 const VITALS = {
@@ -68,7 +81,7 @@ const showVital = (k: VitalKey, v: number | null) => (v === null ? '—' : k ===
   <EmptyState v-if="projects.data.value && projects.data.value.data.length === 0" :icon="Gauge" title="No projects" description="Create a project first." />
   <template v-else>
     <div class="mb-4 flex flex-wrap items-center gap-2">
-      <PerfFilters v-model:range="range" v-model:kind="kind" v-model:environment="environment" />
+      <PerfFilters v-model:range="range" v-model:kind="kind" v-model:application="application" v-model:environment="environment" :applications="applications" />
       <span v-if="stats && !stats.exact" class="text-xs text-muted-foreground" title="Long ranges use hourly histograms: percentiles are within about 5 %.">≈ percentiles from hourly rollups</span>
     </div>
     <ErrorState v-if="overview.error.value" :error="overview.error.value" class="mb-3" />
@@ -113,10 +126,10 @@ const showVital = (k: VitalKey, v: number | null) => (v === null ? '—' : k ===
               </tr>
             </thead>
             <tbody>
-              <tr v-for="t in rows" :key="`${t.op}:${t.name}`" class="border-b last:border-b-0 hover:bg-accent/40">
+              <tr v-for="t in rows" :key="`${t.op}:${t.name}:${t.applicationId}`" class="border-b last:border-b-0 hover:bg-accent/40">
                 <td class="max-w-md px-4 py-2">
-                  <RouterLink :to="link(t.name)" class="block truncate font-medium hover:underline" :title="t.name">{{ t.name }}</RouterLink>
-                  <span class="text-xs text-muted-foreground">{{ t.op }}</span>
+                  <RouterLink :to="link(t.name, t.applicationId)" class="block truncate font-medium hover:underline" :title="t.name">{{ t.name }}</RouterLink>
+                  <span class="text-xs text-muted-foreground">{{ t.op }}<template v-if="showApp"> · <span data-testid="tx-app">{{ appLabel(t) }}</span></template></span>
                 </td>
                 <td class="px-3 py-2 text-right tabular-nums">{{ formatCompact(t.count) }}</td>
                 <td class="px-3 py-2 text-right tabular-nums text-muted-foreground">{{ formatThroughput(t.throughput) }}</td>
@@ -152,8 +165,11 @@ const showVital = (k: VitalKey, v: number | null) => (v === null ? '—' : k ===
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in vitals.data.value.data" :key="r.name" class="border-b last:border-b-0">
-                <td class="max-w-md truncate px-4 py-2 font-medium"><RouterLink :to="link(r.name)" class="hover:underline">{{ r.name }}</RouterLink></td>
+              <tr v-for="r in vitals.data.value.data" :key="`${r.name}:${r.applicationId}`" class="border-b last:border-b-0">
+                <td class="max-w-md truncate px-4 py-2 font-medium">
+                  <RouterLink :to="link(r.name, r.applicationId)" class="hover:underline">{{ r.name }}</RouterLink>
+                  <span v-if="showApp" class="ml-2 text-xs font-normal text-muted-foreground">{{ appLabel(r) }}</span>
+                </td>
                 <td class="px-3 py-2 text-right tabular-nums text-muted-foreground">{{ formatCompact(r.count) }}</td>
                 <td v-for="(_, k) in VITALS" :key="k" class="px-3 py-2 text-right font-medium tabular-nums" :class="rating(k, r[k])">{{ showVital(k, r[k]) }}</td>
               </tr>

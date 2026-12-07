@@ -12,6 +12,11 @@
 Ingestion keys are created per project: Projects → your project → **Ingestion keys** → **New key** (management keys for the CLI: Settings → Management API keys). Ingestion keys can only send data; they cannot read anything.
 Browser keys are public by nature: restrict them to your sites' origins and give them a rate limit.
 
+One project can hold several applications (a website, an API, a worker). Create each one under the project's
+**Applications** and give it its own key tied to that application: the Performance page can then show each application
+separately (**All applications** lists the same route of two APIs as two rows). Data sent with a key that is not tied
+to an application appears under **No application**.
+
 Every SDK batches, compresses, retries with backoff (honouring `Retry-After`) and never throws into your application.
 Send `release` (for example the git commit) so errors are grouped per release, source maps resolve and regressions
 are detected.

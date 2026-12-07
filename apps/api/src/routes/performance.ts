@@ -13,7 +13,10 @@ const Filters = Type.Object({
   environment: Type.Optional(Type.String({ maxLength: 256 })),
   /** backend = everything except page loads / navigations; frontend = only those. */
   kind: Type.Optional(Type.Enum(['all', 'backend', 'frontend'])),
+  /** One application of the project, or `none` for transactions sent with keys not tied to an application. */
+  application: Type.Optional(Type.Union([Uuid, Type.Literal('none')])),
 });
+const AppRef = { applicationId: Nullable(Uuid), applicationName: Nullable(Type.String()) };
 const Stats = Type.Object({
   count: Type.Integer(),
   throughput: Type.Number(),
@@ -38,6 +41,7 @@ function query(q: Static<typeof Filters>, scope: { organizationId: string; proje
     to,
     ...(q.environment ? { environment: q.environment } : {}),
     ...(q.kind === 'frontend' ? { ops: FRONTEND_OPS } : q.kind === 'backend' ? { excludeOps: FRONTEND_OPS } : {}),
+    ...(q.application ? { applicationId: q.application === 'none' ? null : q.application } : {}),
   };
 }
 
@@ -46,6 +50,13 @@ export async function performanceRoutes(app: App, s: Services): Promise<void> {
   const scopeOf = async (req: Parameters<typeof projectAccess>[0], projectId: string) => {
     const { project } = await projectAccess(req, s, projectId, 'telemetry:read');
     return { organizationId: project.organizationId, projectId: project.id };
+  };
+  /** Adds application names to rows grouped by application. */
+  const withAppNames = async <T extends { applicationId: string | null }>(projectId: string, rows: T[]) => {
+    const ids = [...new Set(rows.map((r) => r.applicationId).filter((x): x is string => !!x))];
+    const apps = ids.length ? await s.prisma.application.findMany({ where: { projectId, id: { in: ids } }, select: { id: true, name: true } }) : [];
+    const names = new Map(apps.map((a) => [a.id, a.name]));
+    return rows.map((r) => ({ ...r, applicationName: r.applicationId ? (names.get(r.applicationId) ?? null) : null }));
   };
 
   app.get(
@@ -76,12 +87,12 @@ export async function performanceRoutes(app: App, s: Services): Promise<void> {
           sort: Type.Optional(Type.Enum(['impact', 'count', 'p95', 'errorRate'])),
           limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })),
         }),
-        response: { 200: Type.Object({ data: Type.Array(Type.Intersect([Stats, Type.Object({ name: Type.String(), op: Type.String(), impact: Type.Number() })])) }), ...errorResponses },
+        response: { 200: Type.Object({ data: Type.Array(Type.Intersect([Stats, Type.Object({ name: Type.String(), op: Type.String(), impact: Type.Number(), ...AppRef })])) }), ...errorResponses },
       },
     },
     async (req) => {
       const q = query(req.query, await scopeOf(req, req.params.projectId));
-      return { data: await s.traces.transactions(q, req.query.sort ?? 'impact', req.query.limit ?? 100) };
+      return { data: await withAppNames(q.projectId, await s.traces.transactions(q, req.query.sort ?? 'impact', req.query.limit ?? 100)) };
     },
   );
 
@@ -129,7 +140,7 @@ export async function performanceRoutes(app: App, s: Services): Promise<void> {
         querystring: Filters,
         response: {
           200: Type.Object({
-            data: Type.Array(Type.Object({ name: Type.String(), count: Type.Integer(), lcp: Nullable(Type.Number()), fcp: Nullable(Type.Number()), cls: Nullable(Type.Number()), inp: Nullable(Type.Number()), ttfb: Nullable(Type.Number()) })),
+            data: Type.Array(Type.Object({ name: Type.String(), ...AppRef, count: Type.Integer(), lcp: Nullable(Type.Number()), fcp: Nullable(Type.Number()), cls: Nullable(Type.Number()), inp: Nullable(Type.Number()), ttfb: Nullable(Type.Number()) })),
           }),
           ...errorResponses,
         },
@@ -138,7 +149,7 @@ export async function performanceRoutes(app: App, s: Services): Promise<void> {
     async (req) => {
       const q = query(req.query, await scopeOf(req, req.params.projectId), 7 * DAY);
       if (q.to.getTime() - q.from.getTime() > 7 * DAY) throw new AppError('VALIDATION_FAILED', 'Web Vitals are available for up to 7 days');
-      return { data: await s.traces.vitals({ ...q, ops: FRONTEND_OPS }) };
+      return { data: await withAppNames(q.projectId, await s.traces.vitals({ ...q, ops: FRONTEND_OPS })) };
     },
   );
 

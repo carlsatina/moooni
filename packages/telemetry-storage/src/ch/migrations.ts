@@ -207,6 +207,23 @@ export const CH_MIGRATIONS: ChMigration[] = [
       SETTINGS non_replicated_deduplication_window = 1000`,
     ],
   },
+  {
+    name: '0008_transactions_1h_application',
+    statements: [
+      // Performance views filter and group by application (ADR 0052). A sorting-key column can only be appended when it
+      // is added in the same ALTER; re-running it leaves the key unchanged. "No application" is the nil UUID.
+      `ALTER TABLE transactions_1h ADD COLUMN IF NOT EXISTS application_id UUID AFTER op,
+        MODIFY ORDER BY (organization_id, project_id, hour, environment, name, op, bucket, application_id)`,
+      // Old rows (all "no application") would be counted again next to the split ones, so every hour that still has raw
+      // rows is deleted and recomputed; older hours stay as "no application". Both statements are safe to re-run.
+      `ALTER TABLE transactions_1h DELETE WHERE hour >= (SELECT toStartOfHour(minOrNull(ts)) FROM transactions) SETTINGS mutations_sync = 2`,
+      `INSERT INTO transactions_1h (organization_id, project_id, environment, name, op, application_id, hour, bucket, count, errors, duration_sum, version)
+        SELECT organization_id, project_id, environment, name, op, ifNull(application_id, toUUID('00000000-0000-0000-0000-000000000000')) app,
+          toStartOfHour(ts) h, least(250, toInt16(floor(log(duration_ms + 1) / log(1.1)))) b, sum(sample_weight), sumIf(sample_weight, is_error),
+          sum(duration_ms * sample_weight), toUInt64(toUnixTimestamp64Milli(now64(3)))
+        FROM transactions GROUP BY organization_id, project_id, environment, name, op, app, h, b`,
+    ],
+  },
 ];
 
 /** Applies pending migrations in order; records them in schema_migrations. */

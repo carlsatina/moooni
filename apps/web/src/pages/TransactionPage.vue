@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router';
 import { useQuery } from '@tanstack/vue-query';
 import { ArrowLeft } from '@lucide/vue';
 import { api, unwrap } from '@/lib/api';
-import { usePerfFilters } from '@/composables/usePerfFilters';
+import { usePerfFilters, useProjectApplications } from '@/composables/usePerfFilters';
 import { formatThroughput, formatCompact, formatDateTime, formatMs, formatPercent, timeAgo } from '@/lib/format';
 import PageHeader from '@/components/app/PageHeader.vue';
 import ErrorState from '@/components/app/ErrorState.vue';
@@ -16,7 +16,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 const props = defineProps<{ projectId: string }>();
 const route = useRoute();
 const name = computed(() => (typeof route.query.name === 'string' ? route.query.name : ''));
-const { range, kind, environment, params, key } = usePerfFilters();
+const { range, kind, application, environment, params, key } = usePerfFilters();
+const applications = useProjectApplications(() => props.projectId);
 
 const detail = useQuery({
   queryKey: ['perf-transaction', () => props.projectId, name, key],
@@ -35,12 +36,12 @@ const traceLink = (traceId: string) => `/traces/${traceId}`;
 </script>
 
 <template>
-  <RouterLink :to="{ path: '/performance', query: { project: projectId, range } }" class="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+  <RouterLink :to="{ path: '/performance', query: { project: projectId, range, ...(application !== 'all' ? { app: application } : {}) } }" class="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
     <ArrowLeft class="size-4" /> Performance
   </RouterLink>
   <PageHeader :title="name || 'Transaction'" description="Latency distribution, throughput and sample traces for one transaction." />
   <div class="mb-4 flex flex-wrap items-center gap-2">
-    <PerfFilters v-model:range="range" v-model:kind="kind" v-model:environment="environment" hide-kind />
+    <PerfFilters v-model:range="range" v-model:kind="kind" v-model:application="application" v-model:environment="environment" :applications="applications" hide-kind />
     <span v-if="s && !s.exact" class="text-xs text-muted-foreground">≈ percentiles from hourly rollups</span>
   </div>
   <ErrorState v-if="detail.error.value" :error="detail.error.value" class="mb-3" />

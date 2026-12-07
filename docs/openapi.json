@@ -40923,6 +40923,25 @@
           },
           {
             "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "application",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string",
               "format": "uuid"
             },
@@ -41292,6 +41311,25 @@
           },
           {
             "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "application",
+            "required": false
+          },
+          {
+            "schema": {
               "enum": [
                 "impact",
                 "count",
@@ -41417,7 +41455,9 @@
                             "required": [
                               "name",
                               "op",
-                              "impact"
+                              "impact",
+                              "applicationId",
+                              "applicationName"
                             ],
                             "properties": {
                               "name": {
@@ -41428,6 +41468,27 @@
                               },
                               "impact": {
                                 "type": "number"
+                              },
+                              "applicationId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uuid"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "applicationName": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             }
                           }
@@ -41625,6 +41686,25 @@
             },
             "in": "query",
             "name": "kind",
+            "required": false
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "application",
             "required": false
           },
           {
@@ -42146,6 +42226,25 @@
           },
           {
             "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                }
+              ]
+            },
+            "in": "query",
+            "name": "application",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string",
               "format": "uuid"
             },
@@ -42171,6 +42270,8 @@
                         "type": "object",
                         "required": [
                           "name",
+                          "applicationId",
+                          "applicationName",
                           "count",
                           "lcp",
                           "fcp",
@@ -42181,6 +42282,27 @@
                         "properties": {
                           "name": {
                             "type": "string"
+                          },
+                          "applicationId": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "applicationName": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "count": {
                             "type": "integer"

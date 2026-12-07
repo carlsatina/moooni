@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import type { NormalizedEvent, TransactionData } from '@moooni/telemetry-schema';
 import type { TenantScope } from '../types.ts';
-import type { PerfPoint, PerfQuery, PerfStats, TraceSpan, TraceStore, TraceTransaction, TransactionRow, TransactionSample, VitalsRow } from '../trace-types.ts';
+import { NO_APPLICATION, fromRollupApp, type PerfPoint, type PerfQuery, type PerfStats, type TraceSpan, type TraceStore, type TraceTransaction, type TransactionRow, type TransactionSample, type VitalsRow } from '../trace-types.ts';
 
 const HOUR = 3_600_000;
 /** Requests per minute with 4 significant digits (low rates must not round to 0). */
@@ -62,6 +62,9 @@ export class PgTraceStore implements TraceStore {
     if (q.ops?.length) parts.push(`op = ANY(${p(q.ops)})`);
     if (q.excludeOps?.length) parts.push(`op <> ALL(${p(q.excludeOps)})`);
     if (q.name !== undefined) parts.push(`name = ${p(q.name)}`);
+    // Raw rows keep NULL for "no application"; the rollup key stores the nil UUID instead.
+    if (q.applicationId !== undefined)
+      parts.push(col === 'hour' ? `application_id = ${p(q.applicationId ?? NO_APPLICATION)}` : q.applicationId === null ? 'application_id IS NULL' : `application_id = ${p(q.applicationId)}`);
     return parts.join(' AND ');
   }
 
@@ -222,26 +225,26 @@ export class PgTraceStore implements TraceStore {
     const params: unknown[] = [];
     if (this.#raw(q)) {
       const { rows } = await this.#pool.query(
-        `SELECT name, op, sum(sample_weight) n, coalesce(sum(sample_weight) FILTER (WHERE is_error), 0) e, avg(duration_ms) a,
+        `SELECT name, op, application_id, sum(sample_weight) n, coalesce(sum(sample_weight) FILTER (WHERE is_error), 0) e, avg(duration_ms) a,
                 percentile_cont(ARRAY[0.5, 0.75, 0.95, 0.99]) WITHIN GROUP (ORDER BY duration_ms) p
-         FROM telemetry.transactions WHERE ${this.#where(q, params)} GROUP BY name, op`,
+         FROM telemetry.transactions WHERE ${this.#where(q, params)} GROUP BY name, op, application_id`,
         params,
       );
       out = rows.map((r) => {
         const n = Number(r.n);
         const p = r.p as number[];
-        return { name: r.name, op: r.op, count: Math.round(n), throughput: rate(n / minutes), errorRate: n ? Number(r.e) / n : 0, avg: r1(r.a), p50: r1(p[0]), p75: r1(p[1]), p95: r1(p[2]), p99: r1(p[3]) };
+        return { name: r.name, op: r.op, applicationId: (r.application_id as string | null) ?? null, count: Math.round(n), throughput: rate(n / minutes), errorRate: n ? Number(r.e) / n : 0, avg: r1(r.a), p50: r1(p[0]), p75: r1(p[1]), p95: r1(p[2]), p99: r1(p[3]) };
       });
     } else {
       const { rows } = await this.#pool.query(
-        `SELECT name, op, bucket, sum(count) n, sum(errors) e, sum(duration_sum) d FROM telemetry.transactions_1h WHERE ${this.#where(q, params, 'hour')} GROUP BY 1, 2, 3`,
+        `SELECT name, op, application_id, bucket, sum(count) n, sum(errors) e, sum(duration_sum) d FROM telemetry.transactions_1h WHERE ${this.#where(q, params, 'hour')} GROUP BY 1, 2, 3, 4`,
         params,
       );
-      const by = new Map<string, { name: string; op: string; hist: Map<number, number>; n: number; e: number; d: number }>();
+      const by = new Map<string, { name: string; op: string; applicationId: string | null; hist: Map<number, number>; n: number; e: number; d: number }>();
       for (const r of rows) {
-        const k = `${r.op}\u0000${r.name}`;
+        const k = `${r.op}\u0000${r.name}\u0000${r.application_id}`;
         let x = by.get(k);
-        if (!x) by.set(k, (x = { name: r.name, op: r.op, hist: new Map(), n: 0, e: 0, d: 0 }));
+        if (!x) by.set(k, (x = { name: r.name, op: r.op, applicationId: fromRollupApp(r.application_id), hist: new Map(), n: 0, e: 0, d: 0 }));
         x.hist.set(Number(r.bucket), Number(r.n));
         x.n += Number(r.n);
         x.e += Number(r.e);
@@ -249,7 +252,7 @@ export class PgTraceStore implements TraceStore {
       }
       out = [...by.values()].map((x) => {
         const [p50, p75, p95, p99] = histogramPercentiles(x.hist);
-        return { name: x.name, op: x.op, count: Math.round(x.n), throughput: rate(x.n / minutes), errorRate: x.n ? x.e / x.n : 0, avg: x.n ? r1(x.d / x.n) : null, p50: p50!, p75: p75!, p95: p95!, p99: p99! };
+        return { name: x.name, op: x.op, applicationId: x.applicationId, count: Math.round(x.n), throughput: rate(x.n / minutes), errorRate: x.n ? x.e / x.n : 0, avg: x.n ? r1(x.d / x.n) : null, p50: p50!, p75: p75!, p95: p95!, p99: p99! };
       });
     }
     const total = out.reduce((a, x) => a + x.count * (x.avg ?? 0), 0);
@@ -280,15 +283,15 @@ export class PgTraceStore implements TraceStore {
   async vitals(q: PerfQuery): Promise<VitalsRow[]> {
     const params: unknown[] = [];
     const { rows } = await this.#pool.query(
-      `SELECT name, sum(sample_weight) n,
+      `SELECT name, application_id, sum(sample_weight) n,
               percentile_cont(0.75) WITHIN GROUP (ORDER BY lcp) lcp, percentile_cont(0.75) WITHIN GROUP (ORDER BY fcp) fcp,
               percentile_cont(0.75) WITHIN GROUP (ORDER BY cls) cls, percentile_cont(0.75) WITHIN GROUP (ORDER BY inp) inp,
               percentile_cont(0.75) WITHIN GROUP (ORDER BY ttfb) ttfb
        FROM telemetry.transactions WHERE ${this.#where({ ...q, ops: q.ops?.length ? q.ops : ['pageload', 'navigation'] }, params)}
-       GROUP BY name ORDER BY n DESC LIMIT 200`,
+       GROUP BY name, application_id ORDER BY n DESC LIMIT 200`,
       params,
     );
-    return rows.map((r) => ({ name: r.name, count: Math.round(Number(r.n)), lcp: r1(r.lcp), fcp: r1(r.fcp), cls: r.cls === null ? null : Math.round(Number(r.cls) * 1000) / 1000, inp: r1(r.inp), ttfb: r1(r.ttfb) }));
+    return rows.map((r) => ({ name: r.name, applicationId: (r.application_id as string | null) ?? null, count: Math.round(Number(r.n)), lcp: r1(r.lcp), fcp: r1(r.fcp), cls: r.cls === null ? null : Math.round(Number(r.cls) * 1000) / 1000, inp: r1(r.inp), ttfb: r1(r.ttfb) }));
   }
 
   async trace(organizationId: string, traceId: string): Promise<{ transactions: TraceTransaction[]; spans: TraceSpan[] }> {
@@ -338,10 +341,10 @@ export class PgTraceStore implements TraceStore {
       await client.query('BEGIN');
       await client.query(`DELETE FROM telemetry.transactions_1h WHERE hour = $1`, [from]);
       await client.query(
-        `INSERT INTO telemetry.transactions_1h (organization_id, project_id, environment, name, op, hour, bucket, count, errors, duration_sum)
-         SELECT organization_id, project_id, environment, name, op, $1, ${BUCKET_SQL}, sum(sample_weight), coalesce(sum(sample_weight) FILTER (WHERE is_error), 0),
-                sum(duration_ms * sample_weight)
-         FROM telemetry.transactions WHERE ts >= $1 AND ts < $2 GROUP BY organization_id, project_id, environment, name, op, 7`,
+        `INSERT INTO telemetry.transactions_1h (organization_id, project_id, environment, name, op, application_id, hour, bucket, count, errors, duration_sum)
+         SELECT organization_id, project_id, environment, name, op, coalesce(application_id, '${NO_APPLICATION}'::uuid), $1, ${BUCKET_SQL}, sum(sample_weight),
+                coalesce(sum(sample_weight) FILTER (WHERE is_error), 0), sum(duration_ms * sample_weight)
+         FROM telemetry.transactions WHERE ts >= $1 AND ts < $2 GROUP BY organization_id, project_id, environment, name, op, 6, 8`,
         [from, to],
       );
       await client.query('COMMIT');

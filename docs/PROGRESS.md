@@ -133,6 +133,8 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - [x] Performance + trace waterfall UI — 2026-12-04: `/performance` (filters range/kind/environment, stat cards, throughput + p50/p95 chart, transactions table, Web Vitals tab), transaction detail (stats, chart, status codes, slowest/recent → trace), `/traces/:traceId` waterfall (nested segments and spans across services, collapse, per-service colours, detail panel)
 - [x] Acceptance tests — 2026-12-04: browser → node → node trace as one waterfall (e2e `tests/e2e/performance-tracing.spec.ts`, real Chromium + two Node services with the SDK); percentiles equal `percentile_cont` of a 2 000-sample fixture and the rollup within 6 % (`traces.int.test.ts`); cardinality cap (cap 20 → 20 names + `<other>`)
 
+- [x] Performance per application — 2026-12-07: `application=<id>|none` filter on the performance endpoints, transactions and Web Vitals grouped per application (same name in two APIs = two rows), `application_id` in the hourly rollup (PG `0014_transactions_1h_application`, ClickHouse `0008_transactions_1h_application`, recomputing hours that still have raw rows), application select on the Performance and transaction pages (ADR 0052); tests in `traces.int.test.ts` (both engines, raw and rollup) and `performance-tracing.spec.ts`
+
 **Phase 6 known limitations:** head-based sampling only (no tail sampling); no clock-skew correction between hosts in the waterfall; INP is approximated as the slowest interaction; only `pg` is auto-instrumented among databases (others via `startSpan`); browser transactions end after 1 s network idle, so long-polling pages end at the 30 s cap; percentiles beyond 48 h are approximate (~5 %); trace lookup reads ≤ 500 segments / 10 000 spans.
 
 ## Phase 7 — Scalability & correlation
@@ -229,6 +231,7 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 - Issues (ADR 0049): issue search is an unindexed `ILIKE` within the project (fine for tens of thousands of issues per project); issue page users/sessions/releases cover only the last 14 days and are approximate above ~10 000 on ClickHouse; the 30 s stats cache is per API process; bulk changes run one transaction per issue.
 - Issues (ADR 0050): browser/OS/device only for browser errors received from 2026-12-07; tag values are not clickable filters; the tag query reads all of the issue's events in the period (slower for very large issues over 30 days, cached 30 s).
 - Issues (ADR 0051): tag filters are unindexed (evaluated over the issue's events; event navigation is not bounded by the period); values match on their first 200 characters; keys containing `=` cannot be filtered.
+- Performance (ADR 0052): rollup hours older than the raw trace retention at upgrade time count as "No application"; applications come from the ingest key (project keys = No application), not from the SDK `service`; the Node.js runtime tab ignores the application filter.
 - Log attribute filters (`attr=key:value`) are not indexed.
 - Log histogram, services list and overview severity counts read `log_volume` (5-min slots, ADR 0012) + raw edges; at 20 M rows: histogram 24 h p95 1.8 s → 11 ms, 7 d 8.7 s → 46 ms; services 208 → 8 ms. Histograms with full-text/trace/host/attribute filters still scan raw logs.
 - Retention is global (`RETENTION_LOGS_DAYS`); per-project retention arrives in Phase 8.
@@ -343,3 +346,4 @@ Rule: an item is only `[x]` when the Definition of Done in PLAN.md §9 is met. P
 | 2026-12-07 | Issue page triage upgrade (ADR 0050): browser/OS/device on browser errors, tag breakdown, period toggle (24 h–30 d), event navigation newest/older/newer/oldest with shareable `?event=` links, All events list, readable breadcrumbs and tags, copy stack trace |
 | 2026-12-07 | New Moooni logo: crescent-and-dashboard mark and wordmark (light/dark) in the app, favicon/ICO/apple-touch icon, docs site and README |
 | 2026-12-07 | Issue tag filters (ADR 0051): click tag values to narrow event navigation, the event list and the tag panel; `tag=key=value` on the events and tags endpoints |
+| 2026-12-07 | Performance per application (ADR 0052): application filter and per-application rows on the Performance and transaction pages, `application_id` in the transactions hourly rollup (migrations PG 0014, ClickHouse 0008) |

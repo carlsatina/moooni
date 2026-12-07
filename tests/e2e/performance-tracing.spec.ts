@@ -110,6 +110,21 @@ test('browser → shop → inventory renders as one trace', async ({ page, baseU
   await page.goto(`/performance?project=${project.id}`);
   await expect(page.getByRole('heading', { name: 'Performance' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'GET /api/checkout' })).toBeVisible();
+  // Applications: the page load came with the website's key, the backends with a key not tied to an application.
+  const txRow = (name: string) => page.getByRole('row').filter({ has: page.getByRole('link', { name, exact: true }) });
+  await expect(txRow('/checkout').getByTestId('tx-app')).toHaveText('Shop web');
+  await expect(txRow('GET /api/checkout').getByTestId('tx-app')).toHaveText('No application');
+  await page.getByLabel('Application').click();
+  await page.getByRole('option', { name: 'Shop web' }).click();
+  await expect(page).toHaveURL(new RegExp(`app=${site.id}`));
+  await expect(page.getByRole('link', { name: '/checkout', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'GET /api/checkout' })).toHaveCount(0);
+  await page.getByLabel('Application').click();
+  await page.getByRole('option', { name: 'No application' }).click();
+  await expect(page.getByRole('link', { name: 'GET /stock/:id' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '/checkout', exact: true })).toHaveCount(0);
+  await page.getByLabel('Application').click();
+  await page.getByRole('option', { name: 'All applications' }).click();
   await page.getByRole('tab', { name: 'Web Vitals' }).click();
   await expect(page.getByRole('link', { name: '/checkout', exact: true })).toBeVisible();
   if (process.env.E2E_SHOTS) {
@@ -130,6 +145,9 @@ test('browser → shop → inventory renders as one trace', async ({ page, baseU
   await page.getByRole('tab', { name: 'Transactions' }).click();
   await page.getByRole('link', { name: 'GET /api/checkout' }).click();
   await expect(page.getByRole('heading', { name: 'GET /api/checkout' })).toBeVisible();
+  // The detail keeps the row's application.
+  await expect(page).toHaveURL(/app=none/);
+  await expect(page.getByLabel('Application')).toHaveText('No application');
   await page.getByRole('tab', { name: 'Recent' }).click();
   await page.locator(`a[href="/traces/${traceId}"]`).first().click();
   await expect(page).toHaveURL(new RegExp(`/traces/${traceId}`));

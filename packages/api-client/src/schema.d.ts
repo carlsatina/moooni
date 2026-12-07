@@ -16793,6 +16793,7 @@ export interface paths {
                     to?: string;
                     environment?: string;
                     kind?: "all" | "backend" | "frontend";
+                    application?: string | "none";
                 };
                 header?: never;
                 path: {
@@ -16925,6 +16926,7 @@ export interface paths {
                     to?: string;
                     environment?: string;
                     kind?: "all" | "backend" | "frontend";
+                    application?: string | "none";
                     sort?: "impact" | "count" | "p95" | "errorRate";
                     limit?: number;
                 };
@@ -16956,6 +16958,8 @@ export interface paths {
                                 name: string;
                                 op: string;
                                 impact: number;
+                                applicationId: string | null;
+                                applicationName: string | null;
                             })[];
                         };
                     };
@@ -17048,6 +17052,7 @@ export interface paths {
                     to?: string;
                     environment?: string;
                     kind?: "all" | "backend" | "frontend";
+                    application?: string | "none";
                     name: string;
                 };
                 header?: never;
@@ -17206,6 +17211,7 @@ export interface paths {
                     to?: string;
                     environment?: string;
                     kind?: "all" | "backend" | "frontend";
+                    application?: string | "none";
                 };
                 header?: never;
                 path: {
@@ -17224,6 +17230,8 @@ export interface paths {
                         "application/json": {
                             data: {
                                 name: string;
+                                applicationId: string | null;
+                                applicationName: string | null;
                                 count: number;
                                 lcp: number | null;
                                 fcp: number | null;

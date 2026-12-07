@@ -56,3 +56,4 @@ New decisions get the next number; never rewrite an accepted ADR — supersede i
 | 0049 | Issue list: substring search, bulk changes, bounded issue stats | Accepted |
 | 0050 | Issue page: tags, periods, event navigation | Accepted |
 | 0051 | Filtering an issue's events by tag | Accepted |
+| 0052 | Performance views per application | Accepted |
