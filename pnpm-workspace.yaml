@@ -13,3 +13,5 @@ overrides:
   effect: ^3.22.6
   # Security fix (GHSA-p4f5-76q4-ffq7, GHSA-587h-7wmj-h5pm): vitepress 1.6.4 pins vite 5.4.x; 6.4.6+ is patched.
   vitepress>vite: ^6.4.6
+  # Security fix (GHSA-f763-mv98-7rv9): prisma > @prisma/dev pins mysql2 3.24.4; 3.24.7+ is patched.
+  mysql2: ^3.24.7
